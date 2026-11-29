@@ -1,0 +1,235 @@
+package event
+
+import (
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/response"
+)
+
+// EventHandler 只处理 HTTP 参数与响应，所有数据操作通过注入的 service。
+type EventHandler struct{ service *EventService }
+
+func NewEventHandler(service *EventService) *EventHandler { return &EventHandler{service: service} }
+
+// RegisterRoutes 注册单表单条及批量 CRUD；编排接口可直接调用 service 并传入事务。
+func (h *EventHandler) RegisterRoutes(router gin.IRouter) {
+	group := router.Group("/events")
+	group.POST("", h.create)
+	group.GET("", h.list)
+	group.GET("/:id", h.get)
+	group.PATCH("/:id", h.update)
+	group.DELETE("/:id", h.deleteOne)
+	group.POST("/batch", h.batchCreate)
+	group.PATCH("/batch", h.batchUpdate)
+	group.DELETE("/batch", h.batchDelete)
+}
+
+func (h *EventHandler) ready(c *gin.Context) bool {
+	if h.service == nil {
+		response.Fail(c, 900002, "未配置数据服务")
+		return false
+	}
+	return true
+}
+
+func (h *EventHandler) create(c *gin.Context) {
+	var request EventCreateRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.BindFailure(c, err, true)
+		return
+	}
+	item, err := request.Model()
+	if err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	if !h.ready(c) {
+		return
+	}
+	if err := h.service.Create(c.Request.Context(), nil, item); err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	response.Success(c, item)
+}
+
+func (h *EventHandler) get(c *gin.Context) {
+	var request EventIDRequest
+	if err := c.ShouldBindUri(&request); err != nil {
+		response.BindFailure(c, err, false)
+		return
+	}
+	if !h.ready(c) {
+		return
+	}
+	item, err := h.service.Get(c.Request.Context(), nil, uuid.MustParse(request.ID))
+	if err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	response.Success(c, item)
+}
+
+func (h *EventHandler) list(c *gin.Context) {
+	var request EventListRequest
+	if err := c.ShouldBindQuery(&request); err != nil {
+		response.BindFailure(c, err, false)
+		return
+	}
+	if !h.ready(c) {
+		return
+	}
+	var items []Event
+	var total int64
+	var err error
+	if len(request.IDs) > 0 {
+		if request.Page != nil || request.Limit != nil {
+			response.Fail(c, response.CodeInvalidArgument, "ids 与分页参数不能混用")
+			return
+		}
+		ids, parseErr := parseIDs(request.IDs)
+		if parseErr != nil {
+			response.ServiceFailure(c, parseErr, 100004)
+			return
+		}
+		items, err = h.service.GetBatch(c.Request.Context(), nil, ids)
+		total = int64(len(items))
+	} else {
+		page, limit := 1, 20
+		if request.Page != nil {
+			page = *request.Page
+		}
+		if request.Limit != nil {
+			limit = *request.Limit
+		}
+		items, total, err = h.service.List(c.Request.Context(), nil, page, limit)
+	}
+	if err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	response.Success(c, gin.H{"items": items, "total": total})
+}
+
+func (h *EventHandler) update(c *gin.Context) {
+	var id EventIDRequest
+	if err := c.ShouldBindUri(&id); err != nil {
+		response.BindFailure(c, err, false)
+		return
+	}
+	var request EventUpdateRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.BindFailure(c, err, true)
+		return
+	}
+	fields, err := request.Fields()
+	if err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	if !h.ready(c) {
+		return
+	}
+	if err := h.service.Update(c.Request.Context(), nil, uuid.MustParse(id.ID), fields); err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	response.Success(c, nil)
+}
+
+func (h *EventHandler) deleteOne(c *gin.Context) {
+	var request EventIDRequest
+	if err := c.ShouldBindUri(&request); err != nil {
+		response.BindFailure(c, err, false)
+		return
+	}
+	if !h.ready(c) {
+		return
+	}
+	if err := h.service.Delete(c.Request.Context(), nil, uuid.MustParse(request.ID)); err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	response.Success(c, nil)
+}
+
+func (h *EventHandler) batchCreate(c *gin.Context) {
+	var request EventBatchCreateRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.BindFailure(c, err, true)
+		return
+	}
+	items := make([]Event, 0, len(request.Items))
+	for _, entry := range request.Items {
+		item, err := entry.Model()
+		if err != nil {
+			response.ServiceFailure(c, err, 100004)
+			return
+		}
+		items = append(items, *item)
+	}
+	if !h.ready(c) {
+		return
+	}
+	if err := h.service.CreateBatch(c.Request.Context(), nil, items); err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	response.Success(c, gin.H{"items": items})
+}
+
+func (h *EventHandler) batchUpdate(c *gin.Context) {
+	var request EventBatchUpdateRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.BindFailure(c, err, true)
+		return
+	}
+	updates := make(map[uuid.UUID]map[string]any, len(request.Items))
+	for _, item := range request.Items {
+		fields, err := item.EventUpdateRequest.Fields()
+		if err != nil {
+			response.ServiceFailure(c, err, 100004)
+			return
+		}
+		id := uuid.MustParse(item.ID)
+		if id == uuid.Nil {
+			response.Fail(c, response.CodeInvalidArgument, "ID 不能是空 UUID")
+			return
+		}
+		if _, exists := updates[id]; exists {
+			response.Fail(c, response.CodeInvalidArgument, "批量更新包含重复 ID")
+			return
+		}
+		updates[id] = fields
+	}
+	if !h.ready(c) {
+		return
+	}
+	if err := h.service.UpdateBatch(c.Request.Context(), nil, updates); err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	response.Success(c, nil)
+}
+
+func (h *EventHandler) batchDelete(c *gin.Context) {
+	var request EventBatchDeleteRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.BindFailure(c, err, true)
+		return
+	}
+	ids, err := parseIDs(request.IDs)
+	if err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	if !h.ready(c) {
+		return
+	}
+	if err := h.service.DeleteBatch(c.Request.Context(), nil, ids); err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	response.Success(c, nil)
+}
