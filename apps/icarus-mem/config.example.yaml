@@ -1,0 +1,27 @@
+# 复制为 config.yaml 后按部署情况修改；不要在示例中填写真实凭据。
+# 环境变量优先，例如 ICARUS_MEM_DATABASE_DSN、ICARUS_MEM_FALKORDB_PASSWORD。
+server:
+  host: 127.0.0.1
+  port: 8081
+
+log:
+  level: info
+
+# PostgreSQL：复用现有容器，宿主机映射端口为 15432。
+database:
+  # 填写已存在的数据库和应用账号；留空则跳过 PostgreSQL 连接。
+  # 示例中的账号和库名不代表已经创建，密码请替换或通过环境变量传入完整 DSN。
+  # dsn: "host=127.0.0.1 port=15432 user=icarus_mem password='REPLACE_ME' dbname=icarus_mem sslmode=disable connect_timeout=5"
+  # 若应用在同一 Docker 网络内运行，使用 host=postgres port=5432。
+  dsn: ""
+
+# FalkorDB：复用现有容器，宿主机映射端口为 16379。
+# 当前仅保存配置，尚未初始化 FalkorDB 客户端。
+falkordb:
+  # 若应用在同一 Docker 网络内运行，使用 falkordb:6379。
+  address: "127.0.0.1:16379"
+  # 留空使用默认用户的密码认证；配置 ACL 时填写对应用户名。
+  username: ""
+  password: ""
+  # 使用独立的图名，不复用 rela-mem 的图。
+  graph: "icarus_mem"
