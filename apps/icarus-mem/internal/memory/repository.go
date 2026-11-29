@@ -1,0 +1,204 @@
+package memory
+
+import (
+	"context"
+	"fmt"
+	"sort"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// MemoryRepository 仅操作 memory 主表，不负责跨表一致性或事务编排。
+type MemoryRepository struct {
+	db *gorm.DB
+}
+
+func NewMemoryRepository(db *gorm.DB) *MemoryRepository {
+	return &MemoryRepository{db: db}
+}
+
+// query 优先使用调用方显式传入的 tx，nil 则使用注入的普通连接。
+func (r *MemoryRepository) query(ctx context.Context, tx *gorm.DB) (*gorm.DB, error) {
+	connection := tx
+	if connection == nil && r != nil {
+		connection = r.db
+	}
+	if connection == nil {
+		return nil, gorm.ErrInvalidDB
+	}
+	return connection.Session(&gorm.Session{SkipDefaultTransaction: true}).WithContext(ctx), nil
+}
+
+func (r *MemoryRepository) Create(ctx context.Context, tx *gorm.DB, item *Memory) error {
+	if item == nil || item.ID == uuid.Nil {
+		return gorm.ErrInvalidData
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return err
+	}
+	return query.Create(item).Error
+}
+
+func (r *MemoryRepository) CreateBatch(ctx context.Context, tx *gorm.DB, items []Memory) error {
+	if len(items) == 0 {
+		return gorm.ErrEmptySlice
+	}
+	for _, item := range items {
+		if item.ID == uuid.Nil {
+			return gorm.ErrInvalidData
+		}
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return err
+	}
+	return query.CreateInBatches(&items, 100).Error
+}
+
+// Get 默认仅返回 active 元数据。
+func (r *MemoryRepository) Get(ctx context.Context, tx *gorm.DB, id uuid.UUID) (*Memory, error) {
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	var item Memory
+	if err := query.Where("id = ? AND status = ?", id, "active").First(&item).Error; err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+// GetBatch 不包含缺失或不可见的 ID；空列表返回空数组而非全表数据。
+func (r *MemoryRepository) GetBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Memory, error) {
+	items := make([]Memory, 0)
+	if len(ids) == 0 {
+		return items, nil
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	err = query.Where("id IN ? AND status = ?", ids, "active").
+		Order("created_at DESC").Order("id DESC").Find(&items).Error
+	return items, err
+}
+
+// List 默认第 1 页、每页 20 条，上限 100；状态为空时仅查询 active。
+func (r *MemoryRepository) List(ctx context.Context, tx *gorm.DB, kind, status, tier string, page, limit int) ([]Memory, int64, error) {
+	if status == "" {
+		status = "active"
+	}
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if page-1 > int(^uint(0)>>1)/limit {
+		return nil, 0, gorm.ErrInvalidData
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, 0, err
+	}
+	query = query.Model(&Memory{}).Where("status = ?", status)
+	if kind != "" {
+		query = query.Where("kind = ?", kind)
+	}
+	if tier != "" {
+		query = query.Where("tier = ?", tier)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	items := make([]Memory, 0)
+	err = query.Order("created_at DESC").Order("id DESC").
+		Offset((page - 1) * limit).Limit(limit).Find(&items).Error
+	return items, total, err
+}
+
+// Update 使用 map 保留零值和 NULL，不允许修改身份、类型或创建时间。
+func (r *MemoryRepository) Update(ctx context.Context, tx *gorm.DB, id uuid.UUID, fields map[string]any) error {
+	if id == uuid.Nil || len(fields) == 0 {
+		return gorm.ErrInvalidData
+	}
+	values := make(map[string]any, len(fields))
+	for column, value := range fields {
+		switch column {
+		case "status", "tier", "importance", "source_trust", "source", "source_ref",
+			"decay_days", "last_used_at", "use_count", "embedding":
+			values[column] = value
+		default:
+			return fmt.Errorf("%w: 不支持更新字段 %s", gorm.ErrInvalidData, column)
+		}
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return err
+	}
+	result := query.Model(&Memory{}).Where("id = ?", id).Updates(values)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// UpdateBatch 不自行开启事务；需要整批回滚时必须由编排层传入 tx。
+// tx 为 nil 时，中途失败可能已完成部分更新。
+func (r *MemoryRepository) UpdateBatch(ctx context.Context, tx *gorm.DB, updates map[uuid.UUID]map[string]any) error {
+	if len(updates) == 0 {
+		return gorm.ErrEmptySlice
+	}
+	ids := make([]uuid.UUID, 0, len(updates))
+	for id := range updates {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
+	for _, id := range ids {
+		if err := r.Update(ctx, tx, id, updates[id]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Delete 仅软删除主表，不修改副表或关联关系。
+func (r *MemoryRepository) Delete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
+	return r.Update(ctx, tx, id, map[string]any{"status": "deleted"})
+}
+
+// DeleteBatch 不开启事务；若有缺失 ID，返回错误，由外层决定是否回滚。
+// 未传 tx 时，错误不代表匹配的记录未被修改。
+func (r *MemoryRepository) DeleteBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return gorm.ErrEmptySlice
+	}
+	unique := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			return gorm.ErrInvalidData
+		}
+		unique[id] = struct{}{}
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return err
+	}
+	result := query.Model(&Memory{}).Where("id IN ?", ids).Update("status", "deleted")
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(unique)) {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}

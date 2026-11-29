@@ -1,0 +1,63 @@
+package memory
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+// 只检查关键 SQL，不连接数据库，也不新增测试数据库或驱动依赖。
+func TestMemoryRepositorySQL(t *testing.T) {
+	connection, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=test"), &gorm.Config{
+		DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sql string
+	var vars []any
+	capture := func(tx *gorm.DB) {
+		sql = tx.Statement.SQL.String()
+		vars = append([]any(nil), tx.Statement.Vars...)
+	}
+	if err := connection.Callback().Update().After("gorm:update").Register("test:capture", capture); err != nil {
+		t.Fatal(err)
+	}
+	if err := connection.Callback().Query().After("gorm:query").Register("test:capture", capture); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewMemoryRepository(connection)
+	ctx := context.Background()
+	id := uuid.MustParse("01900000-0000-7000-8000-000000000001")
+
+	// DryRun 不影响真实行数，因此允许返回 ErrRecordNotFound；断言的是生成的查询。
+	err = repo.Update(ctx, nil, id, map[string]any{"importance": float32(0), "source_ref": nil})
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sql, `"importance"=$`) || !strings.Contains(sql, `"source_ref"=$`) ||
+		len(vars) < 2 || vars[0] != float32(0) || vars[1] != nil {
+		t.Fatalf("更新没有保留零值和 NULL: %s %v", sql, vars)
+	}
+	if err := repo.Update(ctx, nil, id, map[string]any{"kind": "rule"}); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("应拒绝修改 kind，得到 %v", err)
+	}
+
+	_ = repo.Delete(ctx, nil, id)
+	if !strings.HasPrefix(sql, `UPDATE "memory"`) || !strings.Contains(sql, `"status"=$`) || vars[0] != "deleted" {
+		t.Fatalf("删除应更新管理状态，而非物理删除: %s %v", sql, vars)
+	}
+
+	_, err = repo.Get(ctx, nil, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sql, "status = $") || len(vars) < 2 || vars[1] != "active" {
+		t.Fatalf("默认查询必须过滤 active: %s %v", sql, vars)
+	}
+}
