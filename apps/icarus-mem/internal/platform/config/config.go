@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -21,6 +23,15 @@ type Config struct {
 	Log      Log      `mapstructure:"log"`
 	Database Database `mapstructure:"database"`
 	FalkorDB FalkorDB `mapstructure:"falkordb"`
+	Wiki     Wiki     `mapstructure:"wiki"`
+}
+
+// Wiki 配置知识文档目录、文件大小上限与 Git 提交作者。
+type Wiki struct {
+	Dir            string `mapstructure:"dir"`
+	MaxFileBytes   int64  `mapstructure:"max_file_bytes"`
+	GitAuthorName  string `mapstructure:"git_author_name"`
+	GitAuthorEmail string `mapstructure:"git_author_email"`
 }
 
 // Server configures the HTTP listener.
@@ -80,6 +91,10 @@ func Load(path string) (Config, error) {
 	v.SetDefault("falkordb.username", "")
 	v.SetDefault("falkordb.password", "")
 	v.SetDefault("falkordb.graph", "icarus_mem")
+	v.SetDefault("wiki.dir", "")
+	v.SetDefault("wiki.max_file_bytes", 50<<20)
+	v.SetDefault("wiki.git_author_name", "icarus-mem")
+	v.SetDefault("wiki.git_author_email", "icarus-mem@local")
 
 	if err := v.ReadInConfig(); err != nil {
 		var notFound viper.ConfigFileNotFoundError
@@ -91,6 +106,11 @@ func Load(path string) (Config, error) {
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
+	}
+	if strings.TrimSpace(cfg.Wiki.Dir) == "" {
+		if dataDir := strings.TrimSpace(os.Getenv("ICARUS_DATA_DIR")); dataDir != "" {
+			cfg.Wiki.Dir = filepath.Join(dataDir, "wiki")
+		}
 	}
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
@@ -109,6 +129,15 @@ func (c Config) validate() error {
 	case "debug", "info", "warn", "error":
 	default:
 		return fmt.Errorf("config: log.level must be one of debug, info, warn, error, got %q", c.Log.Level)
+	}
+	if c.Wiki.MaxFileBytes <= 0 {
+		return errors.New("config: wiki.max_file_bytes 必须大于 0")
+	}
+	if strings.TrimSpace(c.Wiki.GitAuthorName) == "" {
+		return errors.New("config: wiki.git_author_name 不得为空")
+	}
+	if strings.TrimSpace(c.Wiki.GitAuthorEmail) == "" {
+		return errors.New("config: wiki.git_author_email 不得为空")
 	}
 	return nil
 }

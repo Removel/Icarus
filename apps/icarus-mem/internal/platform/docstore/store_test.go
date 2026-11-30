@@ -1,0 +1,794 @@
+package docstore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
+)
+
+func newStore(t *testing.T, root string, limit int64) *LocalGitStore {
+	t.Helper()
+	s, err := NewLocalGitStore(StoreConfig{RootDir: root, MaxFileBytes: limit, GitAuthorName: "Doc Test", GitAuthorEmail: "doc@example.invalid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+func git(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Doc Test", "GIT_AUTHOR_EMAIL=doc@example.invalid", "GIT_COMMITTER_NAME=Doc Test", "GIT_COMMITTER_EMAIL=doc@example.invalid", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+func stage(t *testing.T, s DocumentStore, name, content string) *StagedDocument {
+	t.Helper()
+	d, err := s.Stage(context.Background(), name, strings.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Cleanup() })
+	return d
+}
+func begin(t *testing.T, s DocumentStore, d *StagedDocument, path *string) CommitSession {
+	t.Helper()
+	c, err := s.BeginCommit(context.Background(), d, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+func mustWrite(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+func assertMissing(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected %s absent, got %v", path, err)
+	}
+}
+func assertEmptyStaging(t *testing.T, root string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, ".icarus-mem", "staging"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("staging entries = %v, %v", entries, err)
+	}
+}
+
+type brokenReader struct{}
+
+func (brokenReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestStageStreamsHashAndCleanup(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 3)
+	if s.MaxFileBytes() != 3 {
+		t.Fatal("size limit not retained")
+	}
+	d := stage(t, s, "a.md", "abc")
+	if d.SizeBytes != 3 || d.Filename != "a.md" || d.ContentHash != "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Fatalf("metadata = %+v", d)
+	}
+	data, err := os.ReadFile(d.TempPath)
+	if err != nil || string(data) != "abc" {
+		t.Fatalf("staged data = %q, %v", data, err)
+	}
+	if filepath.Dir(d.TempPath) != filepath.Join(root, ".icarus-mem", "staging") {
+		t.Fatal("wrong staging directory")
+	}
+	for range 2 {
+		if err := d.Cleanup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertMissing(t, d.TempPath)
+}
+
+func TestStageRejectsInvalidContentAndCleansFiles(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 3)
+	for _, tc := range []struct {
+		name   string
+		r      io.Reader
+		target error
+	}{
+		{"nil", nil, apperr.ErrDocumentStore}, {"read failure", brokenReader{}, apperr.ErrDocumentStore}, {"oversize", strings.NewReader("abcd"), apperr.ErrDocumentTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := s.Stage(context.Background(), "a.md", tc.r); !errors.Is(err, tc.target) {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+	_, err := s.Stage(context.Background(), "empty", strings.NewReader(""))
+	var app *apperr.Error
+	if !errors.As(err, &app) || app.Code != apperr.CodeInvalidArgument || app.Message != "上传文件内容不能为空" {
+		t.Fatalf("empty error = %v", err)
+	}
+	assertEmptyStaging(t, root)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Stage(ctx, "a", strings.NewReader("a")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel error = %v", err)
+	}
+	assertEmptyStaging(t, root)
+}
+
+func TestStoreRejectsInvalidConfig(t *testing.T) {
+	for _, cfg := range []StoreConfig{{}, {RootDir: t.TempDir()}, {RootDir: t.TempDir(), MaxFileBytes: -1}, {RootDir: t.TempDir(), MaxFileBytes: 1<<63 - 1}} {
+		if _, err := NewLocalGitStore(cfg); !errors.Is(err, apperr.ErrDocumentStore) {
+			t.Fatalf("invalid config accepted: %+v, %v", cfg, err)
+		}
+	}
+}
+
+func TestBeginCommitInitializesAndVersionsDocument(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "wiki")
+	s := newStore(t, root, 100)
+	d := stage(t, s, `C:\uploads\笔记.md`, "abc")
+	c := begin(t, s, d, nil)
+	saved := c.Saved()
+	if saved.DocumentPath != "raw/笔记.md" || saved.DocumentRevision != git(t, root, "rev-parse", "HEAD") || saved.ContentHash != d.ContentHash || saved.SizeBytes != 3 {
+		t.Fatalf("saved = %+v", saved)
+	}
+	if git(t, root, "rev-list", "--count", "HEAD") != "2" {
+		t.Fatal("missing baseline")
+	}
+	if git(t, root, "log", "-1", "--format=%s", "HEAD~1") != "wiki: initialize repository" {
+		t.Fatal("wrong baseline message")
+	}
+	if git(t, root, "log", "-1", "--format=%s") != "knowledge: add raw/笔记.md" {
+		t.Fatal("wrong document message")
+	}
+	if git(t, root, "log", "-1", "--format=%an <%ae>") != "Doc Test <doc@example.invalid>" {
+		t.Fatal("wrong author")
+	}
+	if git(t, root, "status", "--porcelain") != "" {
+		t.Fatal("dirty repository")
+	}
+	data, _ := os.ReadFile(filepath.Join(root, "index.md"))
+	if string(data) != "# Wiki Index\n\n## Domains\n" {
+		t.Fatalf("index = %q", data)
+	}
+	ignored, _ := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if !strings.Contains(string(ignored), ".icarus-mem/\n") {
+		t.Fatal("staging not ignored")
+	}
+	assertMissing(t, d.TempPath)
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d2 := stage(t, s, "笔记.md", "def")
+	c2 := begin(t, s, d2, nil)
+	if c2.Saved().DocumentPath != "raw/笔记-1.md" {
+		t.Fatal(c2.Saved())
+	}
+}
+
+func TestExplicitPathConflictAndValidation(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	path := "notes//a.md"
+	c := begin(t, s, stage(t, s, "a", "abc"), &path)
+	if c.Saved().DocumentPath != "notes/a.md" {
+		t.Fatal(c.Saved())
+	}
+	_ = c.Close()
+	before := git(t, root, "rev-parse", "HEAD")
+	for _, tc := range []struct {
+		path   string
+		target error
+	}{{"notes/a.md", apperr.ErrDocumentConflict}, {"../escape", apperr.ErrInvalidDocumentPath}, {".git/config", apperr.ErrInvalidDocumentPath}, {"index.md", apperr.ErrDocumentConflict}} {
+		d := stage(t, s, "a", "def")
+		if _, err := s.BeginCommit(context.Background(), d, &tc.path); !errors.Is(err, tc.target) {
+			t.Fatalf("%q: %v", tc.path, err)
+		}
+		if _, err := os.Stat(d.TempPath); err != nil {
+			t.Fatal("conflict consumed staging", err)
+		}
+	}
+	if git(t, root, "rev-parse", "HEAD") != before || git(t, root, "status", "--porcelain") != "" {
+		t.Fatal("failure changed repository")
+	}
+	c = begin(t, s, stage(t, s, "next", "abc"), nil)
+	_ = c.Close()
+}
+
+func TestRollbackFirstBusinessCommitIsIdempotent(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	path := "nested/a.md"
+	c := begin(t, s, stage(t, s, "a", "abc"), &path)
+	parent := git(t, root, "rev-parse", "HEAD~1")
+	for range 2 {
+		if err := c.Rollback(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if git(t, root, "rev-parse", "HEAD") != parent || git(t, root, "status", "--porcelain") != "" {
+		t.Fatal("rollback did not restore baseline")
+	}
+	assertMissing(t, filepath.Join(root, path))
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c = begin(t, s, stage(t, s, "a", "abc"), &path)
+	_ = c.Close()
+}
+
+func TestCommitAndRollbackPreserveUnrelatedChanges(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "seed", "seed"), nil)
+	_ = c.Close()
+	mustWrite(t, filepath.Join(root, "other.txt"), "staged")
+	git(t, root, "add", "--", "other.txt")
+	mustWrite(t, filepath.Join(root, "index.md"), "local index changes")
+	c = begin(t, s, stage(t, s, "a.md", "abc"), nil)
+	if got := git(t, root, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"); got != "raw/a.md" {
+		t.Fatalf("commit included unrelated paths: %s", got)
+	}
+	if err := c.Rollback(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, root, "diff", "--cached", "--name-only"); got != "other.txt" {
+		t.Fatalf("unrelated staging lost: %s", got)
+	}
+	data, _ := os.ReadFile(filepath.Join(root, "index.md"))
+	if string(data) != "local index changes" {
+		t.Fatal("rollback overwrote unrelated file")
+	}
+}
+
+func TestFailedCommitCleansAndReleasesLocks(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "seed", "seed"), nil)
+	_ = c.Close()
+	before := git(t, root, "rev-parse", "HEAD")
+	hook := filepath.Join(root, ".git", "hooks", "pre-commit")
+	mustWrite(t, hook, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hook, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := "nested/a.md"
+	_, err := s.BeginCommit(context.Background(), stage(t, s, "a", "abc"), &path)
+	if !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("commit error = %v", err)
+	}
+	assertMissing(t, filepath.Join(root, path))
+	if git(t, root, "status", "--porcelain") != "" || git(t, root, "rev-parse", "HEAD") != before {
+		t.Fatal("failed commit left changes")
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	c = begin(t, s, stage(t, s, "a", "abc"), &path)
+	_ = c.Close()
+}
+
+func TestRollbackRefusesChangedHead(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "a", "abc"), nil)
+	git(t, root, "commit", "--allow-empty", "-m", "external")
+	head := git(t, root, "rev-parse", "HEAD")
+	if err := c.Rollback(context.Background()); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("rollback = %v", err)
+	}
+	if git(t, root, "rev-parse", "HEAD") != head {
+		t.Fatal("rollback discarded external commit")
+	}
+}
+
+func TestSessionHoldsFileLockAndSerializesStores(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "a.md", "abc"), nil)
+	f, err := os.OpenFile(filepath.Join(root, ".icarus-mem", "ingest.lock"), os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("session did not retain file lock: %v", err)
+	}
+	s2 := newStore(t, filepath.Join(root, "."), 100)
+	d := stage(t, s2, "a.md", "def")
+	done := make(chan error, 1)
+	go func() {
+		c2, err := s2.BeginCommit(context.Background(), d, nil)
+		if err == nil {
+			if c2.Saved().DocumentPath != "raw/a-1.md" {
+				err = fmt.Errorf("collision not deduplicated: %+v", c2.Saved())
+			}
+			err = errors.Join(err, c2.Close())
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("second writer bypassed lock: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	_ = c.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("lock not released")
+	}
+}
+
+func TestConcurrentWritersChooseUniqueNames(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	var wg sync.WaitGroup
+	errs := make(chan error, 6)
+	for range 6 {
+		d := stage(t, s, "same.md", "abc")
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, err := s.BeginCommit(context.Background(), d, nil)
+			if err == nil {
+				err = c.Close()
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"same.md", "same-1.md", "same-2.md", "same-3.md", "same-4.md", "same-5.md"} {
+		if _, err := os.Stat(filepath.Join(root, "raw", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if git(t, root, "rev-list", "--count", "HEAD") != "7" {
+		t.Fatal("lost commit")
+	}
+}
+
+func TestSymlinkCannotEscapeDocumentRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	s := newStore(t, root, 100)
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	path := "escape/a.md"
+	if _, err := s.BeginCommit(context.Background(), stage(t, s, "a", "abc"), &path); !errors.Is(err, apperr.ErrInvalidDocumentPath) {
+		t.Fatalf("symlink escape = %v", err)
+	}
+	assertMissing(t, filepath.Join(outside, "a.md"))
+}
+
+func TestFailedInitializationRestoresControlFilesAndIndex(t *testing.T) {
+	root := t.TempDir()
+	git(t, root, "init")
+	mustWrite(t, filepath.Join(root, ".gitignore"), "*.tmp")
+	hook := filepath.Join(root, ".git", "hooks", "pre-commit")
+	mustWrite(t, hook, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hook, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s := newStore(t, root, 100)
+	if _, err := s.BeginCommit(context.Background(), stage(t, s, "a.md", "abc"), nil); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("initialization error: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil || string(data) != "*.tmp" {
+		t.Fatalf("existing ignore not restored: %q, %v", data, err)
+	}
+	assertMissing(t, filepath.Join(root, "index.md"))
+	assertMissing(t, filepath.Join(root, "raw"))
+	if got := git(t, root, "diff", "--cached", "--name-only"); got != "" {
+		t.Fatalf("failed initialization leaked index entries: %s", got)
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	c := begin(t, s, stage(t, s, "a.md", "abc"), nil)
+	_ = c.Close()
+}
+
+func TestCommitProcessFailureAfterRefUpdateRestoresParent(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "seed", "seed"), nil)
+	_ = c.Close()
+	parent := git(t, root, "rev-parse", "HEAD")
+	hook := filepath.Join(root, ".git", "hooks", "post-commit")
+	mustWrite(t, hook, "#!/bin/sh\nkill -TERM \"$PPID\"\n")
+	if err := os.Chmod(hook, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BeginCommit(context.Background(), stage(t, s, "failed.md", "abc"), nil); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("commit process error: %v", err)
+	}
+	if head := git(t, root, "rev-parse", "HEAD"); head != parent {
+		t.Fatalf("failed commit advanced HEAD: %s", head)
+	}
+	assertMissing(t, filepath.Join(root, "raw", "failed.md"))
+	if got := git(t, root, "status", "--porcelain"); got != "" {
+		t.Fatalf("failed commit left changes: %s", got)
+	}
+}
+
+func TestRejectsRedirectedWorktreeWithoutTouchingExternalFiles(t *testing.T) {
+	root := t.TempDir()
+	external := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "seed", "seed"), nil)
+	_ = c.Close()
+	before := git(t, root, "rev-parse", "HEAD")
+	mustWrite(t, filepath.Join(external, "index.md"), "external sentinel")
+	git(t, root, "config", "core.worktree", external)
+	if got, err := s.git(context.Background(), "rev-parse", "--show-toplevel"); err != nil || got != root {
+		t.Fatalf("Git not pinned to root: %q, %v", got, err)
+	}
+	_, err := s.BeginCommit(context.Background(), stage(t, s, "a.md", "abc"), nil)
+	if !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("redirected worktree accepted: %v", err)
+	}
+	if got := git(t, root, "--work-tree="+root, "rev-parse", "HEAD"); got != before {
+		t.Fatal("HEAD changed")
+	}
+	data, _ := os.ReadFile(filepath.Join(external, "index.md"))
+	if string(data) != "external sentinel" {
+		t.Fatal("external file changed")
+	}
+	assertMissing(t, filepath.Join(root, "raw", "a.md"))
+	assertMissing(t, filepath.Join(external, "raw"))
+	git(t, root, "config", "--unset", "core.worktree")
+	c = begin(t, s, stage(t, s, "a.md", "abc"), nil)
+	_ = c.Close()
+}
+
+func TestRejectsUnsupportedRepositoryLayouts(t *testing.T) {
+	for _, layout := range []string{"gitfile", "bare"} {
+		t.Run(layout, func(t *testing.T) {
+			root := t.TempDir()
+			s := newStore(t, root, 100)
+			if layout == "gitfile" {
+				mustWrite(t, filepath.Join(root, ".git"), "gitdir: /unsupported\n")
+			} else {
+				git(t, root, "init")
+				git(t, root, "config", "core.bare", "true")
+			}
+			if _, err := s.BeginCommit(context.Background(), stage(t, s, "a.md", "abc"), nil); !errors.Is(err, apperr.ErrDocumentStore) {
+				t.Fatalf("layout accepted: %v", err)
+			}
+			assertMissing(t, filepath.Join(root, "index.md"))
+			assertMissing(t, filepath.Join(root, "raw"))
+		})
+	}
+}
+
+func TestLaterBeginFailureRestoresInitializationChanges(t *testing.T) {
+	for _, failure := range []string{"conflict", "commit"} {
+		t.Run(failure, func(t *testing.T) {
+			root := t.TempDir()
+			git(t, root, "init")
+			mustWrite(t, filepath.Join(root, ".gitignore"), "*.tmp")
+			mustWrite(t, filepath.Join(root, "occupied.md"), "existing")
+			git(t, root, "add", "--", ".gitignore", "occupied.md")
+			git(t, root, "commit", "-m", "existing repository")
+			mustWrite(t, filepath.Join(root, "other.txt"), "preexisting staging")
+			git(t, root, "add", "--", "other.txt")
+			beforeStatus := git(t, root, "status", "--porcelain")
+			beforeIndex, err := os.ReadFile(filepath.Join(root, ".git", "index"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeHead := git(t, root, "rev-parse", "HEAD")
+			s := newStore(t, root, 100)
+			path := "occupied.md"
+			want := apperr.ErrDocumentConflict
+			if failure == "commit" {
+				path = "nested/a.md"
+				want = apperr.ErrDocumentStore
+				hook := filepath.Join(root, ".git", "hooks", "pre-commit")
+				mustWrite(t, hook, "#!/bin/sh\nexit 1\n")
+				if err := os.Chmod(hook, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.BeginCommit(context.Background(), stage(t, s, "a", "abc"), &path); !errors.Is(err, want) {
+				t.Fatalf("BeginCommit = %v", err)
+			}
+			data, _ := os.ReadFile(filepath.Join(root, ".gitignore"))
+			if string(data) != "*.tmp" {
+				t.Fatalf("ignore changed: %q", data)
+			}
+			assertMissing(t, filepath.Join(root, "index.md"))
+			assertMissing(t, filepath.Join(root, "raw"))
+			afterIndex, _ := os.ReadFile(filepath.Join(root, ".git", "index"))
+			if string(afterIndex) != string(beforeIndex) {
+				t.Fatal("index bytes changed")
+			}
+			if got := git(t, root, "status", "--porcelain"); got != beforeStatus {
+				t.Fatalf("worktree changed: %q, want %q", got, beforeStatus)
+			}
+			if git(t, root, "rev-parse", "HEAD") != beforeHead {
+				t.Fatal("HEAD changed")
+			}
+		})
+	}
+}
+
+func TestRollbackCanResumeAfterIndexFailure(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "a.md", "abc"), nil)
+	parent := git(t, root, "rev-parse", "HEAD~1")
+	mustWrite(t, filepath.Join(root, "index.md"), "unrelated local edit")
+	lock := filepath.Join(root, ".git", "index.lock")
+	mustWrite(t, lock, "fault injection")
+	if err := c.Rollback(context.Background()); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("expected index failure: %v", err)
+	}
+	if got := git(t, root, "rev-parse", "HEAD"); got != parent {
+		t.Fatalf("fault was not after ref move: %s", got)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := c.Rollback(context.Background()); err != nil {
+			t.Fatalf("retry rollback: %v", err)
+		}
+	}
+	assertMissing(t, filepath.Join(root, "raw", "a.md"))
+	data, _ := os.ReadFile(filepath.Join(root, "index.md"))
+	if string(data) != "unrelated local edit" {
+		t.Fatal("lost unrelated edit")
+	}
+	if got := git(t, root, "diff", "--cached", "--name-only"); got != "" {
+		t.Fatalf("document still staged: %q", got)
+	}
+}
+
+func TestRollbackWithoutParentDeletesRefAndDocument(t *testing.T) {
+	root := t.TempDir()
+	git(t, root, "init")
+	if err := os.Mkdir(filepath.Join(root, "raw"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(root, "raw", "first.md"), "abc")
+	mustWrite(t, filepath.Join(root, ".gitignore"), ".icarus-mem/\n")
+	git(t, root, "add", "--", "raw/first.md")
+	git(t, root, "commit", "-m", "genuine root commit")
+	revision := git(t, root, "rev-parse", "HEAD")
+	s := newStore(t, root, 100)
+	release, err := s.acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &localCommitSession{store: s, saved: SavedDocument{DocumentPath: "raw/first.md", DocumentRevision: revision}, parent: "", release: release}
+	defer c.Close()
+	for range 2 {
+		if err := c.Rollback(context.Background()); err != nil {
+			t.Fatalf("root rollback: %v", err)
+		}
+	}
+	assertMissing(t, filepath.Join(root, "raw", "first.md"))
+	if got := git(t, root, "ls-files"); got != "" {
+		t.Fatalf("root document remains staged: %s", got)
+	}
+	cmd := exec.Command("git", "-C", root, "rev-parse", "--verify", "HEAD")
+	if err := cmd.Run(); err == nil {
+		t.Fatal("root ref still exists")
+	}
+}
+
+func TestBlockingHookTimesOutAndReleasesLocks(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "seed", "seed"), nil)
+	_ = c.Close()
+	parent := git(t, root, "rev-parse", "HEAD")
+	s.cfg.GitCommandTimeout = 150 * time.Millisecond
+	hook := filepath.Join(root, ".git", "hooks", "pre-commit")
+	mustWrite(t, hook, "#!/bin/sh\nsleep 60 &\nprintf '%s' \"$!\" > .icarus-mem/hook-child.pid\nwait\n")
+	if err := os.Chmod(hook, 0700); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	_, err := s.BeginCommit(context.Background(), stage(t, s, "blocked.md", "abc"), nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("hook timeout error: %v", err)
+	}
+	if time.Since(started) > 3*time.Second {
+		t.Fatal("Git/hook execution exceeded bound")
+	}
+	if git(t, root, "rev-parse", "HEAD") != parent {
+		t.Fatal("timeout changed HEAD")
+	}
+	assertMissing(t, filepath.Join(root, "raw", "blocked.md"))
+	assertMissing(t, filepath.Join(root, ".git", "index.lock"))
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	c = begin(t, s, stage(t, s, "after.md", "abc"), nil)
+	_ = c.Close()
+}
+
+func TestRollbackResumesAfterFileCleanupFailure(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "a.md", "abc"), nil)
+	parent := git(t, root, "rev-parse", "HEAD~1")
+	target := filepath.Join(root, "raw", "a.md")
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(target, "obstruction"), "fault")
+	if err := c.Rollback(context.Background()); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("cleanup failure: %v", err)
+	}
+	if git(t, root, "rev-parse", "HEAD") != parent {
+		t.Fatal("fault did not follow ref move")
+	}
+	if err := os.Remove(filepath.Join(target, "obstruction")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := c.Rollback(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertMissing(t, target)
+}
+
+func TestRollbackRetryRejectsUnrelatedHeadAfterPartialFailure(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "a.md", "abc"), nil)
+	lock := filepath.Join(root, ".git", "index.lock")
+	mustWrite(t, lock, "fault")
+	if err := c.Rollback(context.Background()); err == nil {
+		t.Fatal("expected failure")
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	git(t, root, "commit", "--allow-empty", "-m", "external after partial rollback")
+	head := git(t, root, "rev-parse", "HEAD")
+	if err := c.Rollback(context.Background()); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("external HEAD not rejected: %v", err)
+	}
+	if git(t, root, "rev-parse", "HEAD") != head {
+		t.Fatal("external HEAD overwritten")
+	}
+}
+
+func TestPostCommitTimeoutCompensatesPublishedRevision(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "seed", "seed"), nil)
+	_ = c.Close()
+	parent := git(t, root, "rev-parse", "HEAD")
+	s.cfg.GitCommandTimeout = 150 * time.Millisecond
+	hook := filepath.Join(root, ".git", "hooks", "post-commit")
+	mustWrite(t, hook, "#!/bin/sh\nsleep 60\n")
+	if err := os.Chmod(hook, 0700); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	_, err := s.BeginCommit(context.Background(), stage(t, s, "a.md", "abc"), nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("post-commit timeout: %v", err)
+	}
+	if time.Since(started) > 3*time.Second {
+		t.Fatal("timeout recovery exceeded bound")
+	}
+	if git(t, root, "rev-parse", "HEAD") != parent {
+		t.Fatal("published commit was not compensated")
+	}
+	assertMissing(t, filepath.Join(root, "raw", "a.md"))
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	c = begin(t, s, stage(t, s, "after.md", "abc"), nil)
+	_ = c.Close()
+}
+
+func TestDetachedHookChildCannotHoldOutputPipe(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	c := begin(t, s, stage(t, s, "seed", "seed"), nil)
+	_ = c.Close()
+	s.cfg.GitCommandTimeout = time.Second
+	hook := filepath.Join(root, ".git", "hooks", "pre-commit")
+	mustWrite(t, hook, "#!/bin/sh\nsleep 60 &\nprintf '%s' \"$!\" > .icarus-mem/detached.pid\nexit 0\n")
+	if err := os.Chmod(hook, 0700); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	_, err := s.BeginCommit(context.Background(), stage(t, s, "a.md", "abc"), nil)
+	if !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("expected inherited pipe timeout: %v", err)
+	}
+	if time.Since(started) > 3*time.Second {
+		t.Fatal("inherited output pipe exceeded bound")
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".icarus-mem", "detached.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	deadline := time.NewTimer(500 * time.Millisecond)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		status, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+		if errors.Is(readErr, os.ErrNotExist) || strings.Contains(string(status), "State:\tZ") {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("hook child %d still executing after pipe timeout", pid)
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestBeginCommitInvalidStageAndCancellationReleaseLocks(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	if _, err := s.BeginCommit(context.Background(), nil, nil); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("nil stage: %v", err)
+	}
+	d := stage(t, s, "a", "abc")
+	if err := d.Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BeginCommit(context.Background(), d, nil); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("missing stage: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.BeginCommit(ctx, stage(t, s, "a", "abc"), nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled commit: %v", err)
+	}
+	c := begin(t, s, stage(t, s, "a", "abc"), nil)
+	_ = c.Close()
+}

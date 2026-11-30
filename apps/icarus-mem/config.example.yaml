@@ -25,3 +25,13 @@ falkordb:
   password: ""
   # 使用独立的图名，不复用 rela-mem 的图。
   graph: "icarus_mem"
+
+# 知识文档存储：ICARUS_MEM_WIKI_DIR 优先于 dir；均为空时回退到 ICARUS_DATA_DIR/wiki。
+wiki:
+  # 留空且未设置 ICARUS_DATA_DIR 时保持未配置，不自动创建目录。
+  dir: ""
+  # 单文件上限为 50 MiB，必须大于 0。
+  max_file_bytes: 52428800
+  # 文档 Git 提交的作者信息，不得为空或仅含空白。
+  git_author_name: "icarus-mem"
+  git_author_email: "icarus-mem@local"
