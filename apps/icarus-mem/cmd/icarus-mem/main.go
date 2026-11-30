@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -22,6 +23,8 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/rule"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/config"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/db"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/docstore"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/response"
 )
 
 func main() {
@@ -67,12 +70,24 @@ func run() error {
 		}()
 	}
 
-	// 使用 Gin 默认中间件，分别注册单表和业务编排路由。
-	router := gin.Default()
+	var docStore docstore.DocumentStore
+	if strings.TrimSpace(cfg.Wiki.Dir) != "" {
+		docStore, err = docstore.NewLocalGitStore(docstore.StoreConfig{
+			RootDir: cfg.Wiki.Dir, MaxFileBytes: cfg.Wiki.MaxFileBytes,
+			GitAuthorName: cfg.Wiki.GitAuthorName, GitAuthorEmail: cfg.Wiki.GitAuthorEmail,
+		})
+		if err != nil {
+			return fmt.Errorf("初始化知识文档存储: %w", err)
+		}
+	}
+
+	// 使用统一业务错误与 panic 恢复中间件，分别注册单表和业务编排路由。
+	router := gin.New()
+	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
 	if err := router.SetTrustedProxies(nil); err != nil {
 		return fmt.Errorf("配置可信代理: %w", err)
 	}
-	registerRoutes(router, connection)
+	registerRoutes(router, connection, docStore)
 
 	if err := router.Run(cfg.Addr()); err != nil {
 		return fmt.Errorf("启动 HTTP 服务: %w", err)
@@ -81,7 +96,7 @@ func run() error {
 }
 
 // registerRoutes 在组合入口装配依赖，两个前缀只在此处设置，不保留旧根路径别名。
-func registerRoutes(router gin.IRouter, connection *gorm.DB) {
+func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.DocumentStore) {
 	var (
 		memoryService       *memory.MemoryService
 		entityService       *entity.EntityService
@@ -106,6 +121,7 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB) {
 		ruleCreateService = createservice.NewRuleCreateService(connection, memoryService, ruleService)
 		entityCreateService = createservice.NewEntityCreateService(connection, memoryService, entityService)
 	}
+	knowledgeCreateService := createservice.NewKnowledgeCreateService(connection, memoryService, knowledgeService, docStore)
 	domainRoutes := router.Group("/api/domain")
 	memory.NewMemoryHandler(memoryService).RegisterRoutes(domainRoutes)
 	entity.NewEntityHandler(entityService).RegisterRoutes(domainRoutes)
@@ -118,4 +134,5 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB) {
 	createhandler.NewEventCreateHandler(eventCreateService).RegisterRoutes(appRoutes)
 	createhandler.NewRuleCreateHandler(ruleCreateService).RegisterRoutes(appRoutes)
 	createhandler.NewEntityCreateHandler(entityCreateService).RegisterRoutes(appRoutes)
+	createhandler.NewKnowledgeCreateHandler(knowledgeCreateService).RegisterRoutes(appRoutes)
 }

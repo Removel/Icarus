@@ -46,18 +46,24 @@ func decodeCreateRequest(reader io.Reader, request any) error {
 	return nil
 }
 
+func decodeErrorField(err error, defaultPath string) string {
+	var typeError *json.UnmarshalTypeError
+	if errors.As(err, &typeError) {
+		return typeError.Field
+	}
+	if quoted, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		field, _ := strconv.Unquote(quoted)
+		return field
+	}
+	return defaultPath
+}
+
 func createDecodeFailure(c *gin.Context, err error, index *int, objectType string) {
 	code, reason := response.CodeInvalidRequestBody, err.Error()
 	if errors.Is(err, io.EOF) {
 		code, reason = response.CodeMissingArgument, "缺少 JSON 请求体"
 	}
-	path := ""
-	var typeError *json.UnmarshalTypeError
-	if errors.As(err, &typeError) {
-		path = typeError.Field
-	} else if quoted, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
-		path, _ = strconv.Unquote(quoted)
-	}
+	path := decodeErrorField(err, "")
 	if index != nil {
 		prefix := fmt.Sprintf("items[%d]", *index)
 		if path != "" {

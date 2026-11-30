@@ -1,17 +1,90 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"mime/multipart"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/response"
 )
+
+func TestKnowledgeRouteUnavailable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if err := form.WriteField("metadata", `{"title":"知识","description":"摘要","importance":0,"source_trust":1,"source":"conversation","decay_days":null}`); err != nil {
+		t.Fatal(err)
+	}
+	file, err := form.CreateFormFile("file", "a.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("abc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=unused"), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		connection *gorm.DB
+	}{
+		{"no database", nil},
+		{"database without document store", db},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := gin.New()
+			router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
+			registerRoutes(router, tc.connection, nil)
+			request := httptest.NewRequest("POST", "/api/app/knowledge", bytes.NewReader(body.Bytes()))
+			request.Header.Set("Content-Type", form.FormDataContentType())
+			writer := httptest.NewRecorder()
+			router.ServeHTTP(writer, request)
+			var result struct {
+				Code  int `json:"code"`
+				Error struct {
+					Stage string `json:"stage"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(writer.Body.Bytes(), &result); err != nil || writer.Code != 200 || result.Code != 900002 || result.Error.Stage != "begin" {
+				t.Fatalf("缺少依赖应优雅返回不可用: HTTP %d %s, %v", writer.Code, writer.Body, err)
+			}
+		})
+	}
+}
+
+func TestRecoveryAndErrorMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
+	registerRoutes(router, nil, nil)
+	router.GET("/panic", func(*gin.Context) { panic("private panic detail") })
+	writer := httptest.NewRecorder()
+	router.ServeHTTP(writer, httptest.NewRequest("GET", "/panic", nil))
+	var result struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(writer.Body.Bytes(), &result); err != nil || writer.Code != 200 || result.Code != 900001 || strings.Contains(writer.Body.String(), "private panic detail") {
+		t.Fatalf("panic 必须返回安全业务响应: HTTP %d %s, %v", writer.Code, writer.Body, err)
+	}
+}
 
 func TestRouteGroups(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	registerRoutes(router, nil)
+	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
+	registerRoutes(router, nil, nil)
 	for _, tc := range []struct {
 		method, path, body string
 		status             int
@@ -31,6 +104,9 @@ func TestRouteGroups(t *testing.T) {
 		{"GET", "/events", "", 404},
 		{"GET", "/memories", "", 404},
 		{"GET", "/api/app/events", "", 404},
+		{"GET", "/api/app/knowledge", "", 404},
+		{"POST", "/api/app/knowledge/batch", "", 404},
+		{"POST", "/knowledge", "", 404},
 	} {
 		writer := httptest.NewRecorder()
 		router.ServeHTTP(writer, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
