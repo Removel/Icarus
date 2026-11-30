@@ -83,15 +83,16 @@ func run() error {
 // registerRoutes 在组合入口装配依赖，两个前缀只在此处设置，不保留旧根路径别名。
 func registerRoutes(router gin.IRouter, connection *gorm.DB) {
 	var (
-		memoryService      *memory.MemoryService
-		entityService      *entity.EntityService
-		eventService       *event.EventService
-		ruleService        *rule.RuleService
-		knowledgeService   *knowledge.KnowledgeService
-		linkService        *link.LinkService
-		channelService     *channel.ChannelService
-		eventCreateService *createservice.EventCreateService
-		ruleCreateService  *createservice.RuleCreateService
+		memoryService       *memory.MemoryService
+		entityService       *entity.EntityService
+		eventService        *event.EventService
+		ruleService         *rule.RuleService
+		knowledgeService    *knowledge.KnowledgeService
+		linkService         *link.LinkService
+		channelService      *channel.ChannelService
+		eventCreateService  *createservice.EventCreateService
+		ruleCreateService   *createservice.RuleCreateService
+		entityCreateService *createservice.EntityCreateService
 	)
 	if connection != nil {
 		memoryService = memory.NewMemoryService(memory.NewMemoryRepository(connection))
@@ -103,6 +104,7 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB) {
 		channelService = channel.NewChannelService(channel.NewChannelRepository(connection))
 		eventCreateService = createservice.NewEventCreateService(connection, memoryService, eventService)
 		ruleCreateService = createservice.NewRuleCreateService(connection, memoryService, ruleService)
+		entityCreateService = createservice.NewEntityCreateService(connection, memoryService, entityService)
 	}
 	domainRoutes := router.Group("/api/domain")
 	memory.NewMemoryHandler(memoryService).RegisterRoutes(domainRoutes)
@@ -115,4 +117,5 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB) {
 	appRoutes := router.Group("/api/app")
 	createhandler.NewEventCreateHandler(eventCreateService).RegisterRoutes(appRoutes)
 	createhandler.NewRuleCreateHandler(ruleCreateService).RegisterRoutes(appRoutes)
+	createhandler.NewEntityCreateHandler(entityCreateService).RegisterRoutes(appRoutes)
 }
