@@ -69,10 +69,10 @@ func (r MemoryCreateRequest) Validate() error {
 	if strings.TrimSpace(r.Source) == "" {
 		return errors.New("source 不能全为空白")
 	}
-	if err := validateDecayDays(r.DecayDays); err != nil {
+	if err := ValidateDecayDays(r.DecayDays); err != nil {
 		return err
 	}
-	return validateEmbedding(r.Embedding)
+	return ValidateEmbedding(r.Embedding)
 }
 
 // Model 将单表新建请求转为元数据；不自动创建副表或生成 embedding。
@@ -132,10 +132,10 @@ func (r MemoryUpdateRequest) Validate() error {
 			return errors.New("source_ref 必须是字符串或 null")
 		}
 	}
-	if err := validateDecayDays(r.DecayDays); err != nil {
+	if err := ValidateDecayDays(r.DecayDays); err != nil {
 		return err
 	}
-	return validateEmbedding(r.Embedding)
+	return ValidateEmbedding(r.Embedding)
 }
 
 // Fields 转换为 repo 的部分更新参数，保留零值和显式 NULL，不包含未传字段。
@@ -219,7 +219,8 @@ type MemoryBatchDeleteRequest struct {
 	IDs []string `json:"ids" binding:"required,min=1,max=100,unique,dive,uuid_rfc4122"`
 }
 
-func validateDecayDays(raw json.RawMessage) error {
+// ValidateDecayDays 校验显式衰减值；是否允许漏传由具体请求决定。
+func ValidateDecayDays(raw json.RawMessage) error {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil
 	}
@@ -230,7 +231,8 @@ func validateDecayDays(raw json.RawMessage) error {
 	return nil
 }
 
-func validateEmbedding(raw json.RawMessage) error {
+// ValidateEmbedding 校验可空数值数组，不推断模型或向量维度。
+func ValidateEmbedding(raw json.RawMessage) error {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil
 	}

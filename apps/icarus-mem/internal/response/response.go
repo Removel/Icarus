@@ -28,6 +28,7 @@ type Response struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    any    `json:"data"`
+	Error   any    `json:"error,omitempty"`
 }
 
 // Success 返回 HTTP 200 和成功数据；data 为 nil 时输出 null。
@@ -42,28 +43,38 @@ func Success(c *gin.Context, data any) {
 // Fail 返回 HTTP 200 和调用方指定的非零业务状态码，不将其用作 HTTP 状态码。
 // 响应写出后，调用方应 return；本函数不负责中止 Gin 处理链。
 func Fail(c *gin.Context, code int, message string) {
+	FailWithDetails(c, code, message, nil)
+}
+
+// FailWithDetails 可选附加结构化业务错误，失败结果 data 仍为 null。
+func FailWithDetails(c *gin.Context, code int, message string, details any) {
 	c.JSON(http.StatusOK, Response{
-		Code:    code,
-		Message: message,
-		Data:    nil,
+		Code: code, Message: message, Data: nil, Error: details,
 	})
 }
 
 // ServiceFailure 统一处理数据访问错误，notFoundCode 由具体接口指定。
 // 原始错误只交给 Gin 日志，不暴露数据库连接或 SQL 等内部信息。
 func ServiceFailure(c *gin.Context, err error, notFoundCode int) {
+	ServiceFailureWithDetails(c, err, notFoundCode, nil)
+}
+
+// ServiceFailureWithDetails 复用存储错误映射；details 必须是已脱敏的业务说明。
+func ServiceFailureWithDetails(c *gin.Context, err error, notFoundCode int, details any) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		Fail(c, notFoundCode, "资源不存在")
+		FailWithDetails(c, notFoundCode, "资源不存在", details)
 	case errors.Is(err, gorm.ErrInvalidData), errors.Is(err, gorm.ErrEmptySlice):
-		Fail(c, CodeInvalidArgument, "参数错误")
+		FailWithDetails(c, CodeInvalidArgument, "参数错误", details)
+	case errors.Is(err, gorm.ErrInvalidDB):
+		FailWithDetails(c, CodeServiceUnavailable, "未配置数据服务", details)
 	case errors.Is(err, gorm.ErrDuplicatedKey), errors.Is(err, gorm.ErrForeignKeyViolated):
-		Fail(c, CodeResourceConflict, "资源冲突")
+		FailWithDetails(c, CodeResourceConflict, "资源冲突", details)
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		Fail(c, CodeOperationTimeout, "操作超时或已取消")
+		FailWithDetails(c, CodeOperationTimeout, "操作超时或已取消", details)
 	default:
 		_ = c.Error(err)
-		Fail(c, CodeDatabaseError, "数据存储服务异常")
+		FailWithDetails(c, CodeDatabaseError, "数据存储服务异常", details)
 	}
 }
 

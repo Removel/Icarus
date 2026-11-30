@@ -35,6 +35,11 @@ func TestResponses(t *testing.T) {
 			send: func(c *gin.Context) { Fail(c, 1001, "参数错误") },
 			want: map[string]any{"code": float64(1001), "message": "参数错误", "data": nil},
 		},
+		{
+			name: "可选错误详情不改变业务码和null数据",
+			send: func(c *gin.Context) { FailWithDetails(c, 100001, "参数错误", map[string]any{"stage": "validate"}) },
+			want: map[string]any{"code": float64(100001), "message": "参数错误", "data": nil, "error": map[string]any{"stage": "validate"}},
+		},
 	}
 
 	for _, tt := range tests {
