@@ -56,6 +56,15 @@ func (s *LinkService) UpdateBatch(ctx context.Context, tx *gorm.DB, updates map[
 	return s.repo.UpdateBatch(ctx, tx, updates)
 }
 
+// HardDelete 仅物理删除关系自身，不修改端点；事务由调用方管理。
+func (s *LinkService) HardDelete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
+	return s.repo.HardDelete(ctx, tx, id)
+}
+
+func (s *LinkService) HardDeleteBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) error {
+	return s.repo.HardDeleteBatch(ctx, tx, ids)
+}
+
 // Delete 软删除只改变本表状态，不修改端点或传播状态。
 func (s *LinkService) Delete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
 	return s.repo.Delete(ctx, tx, id)

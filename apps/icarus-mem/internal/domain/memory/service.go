@@ -60,6 +60,15 @@ func (s *MemoryService) UpdateBatch(ctx context.Context, tx *gorm.DB, updates ma
 	return s.repo.UpdateBatch(ctx, tx, updates)
 }
 
+// HardDelete 仅物理删除主表，事务和跨表一致性由调用方负责。
+func (s *MemoryService) HardDelete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
+	return s.repo.HardDelete(ctx, tx, id)
+}
+
+func (s *MemoryService) HardDeleteBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) error {
+	return s.repo.HardDeleteBatch(ctx, tx, ids)
+}
+
 func (s *MemoryService) Delete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
 	return s.repo.Delete(ctx, tx, id)
 }

@@ -187,6 +187,47 @@ func (r *ChannelRepository) UpdateBatch(ctx context.Context, tx *gorm.DB, update
 	return nil
 }
 
+// HardDelete 仅物理删除主题自身，不主动删除关联关系。
+func (r *ChannelRepository) HardDelete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
+	if id == uuid.Nil {
+		return gorm.ErrInvalidData
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return err
+	}
+	result := query.Where("id = ?", id).Delete(&Channel{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// HardDeleteBatch 不开启事务；缺失 ID 返回未找到，已删除行是否回滚由调用方决定。
+func (r *ChannelRepository) HardDeleteBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return gorm.ErrEmptySlice
+	}
+	if err := validateIDs(ids); err != nil {
+		return err
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return err
+	}
+	result := query.Where("id IN ?", ids).Delete(&Channel{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(ids)) {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
 // Delete 软删除只改变本表状态，不修改端点或传播状态。
 func (r *ChannelRepository) Delete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
 	if id == uuid.Nil {

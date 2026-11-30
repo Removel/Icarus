@@ -28,6 +28,8 @@ func TestLinkHandlerRoutes(t *testing.T) {
 		{"PATCH", "/links/batch", `{"items":[{"id":"` + id + `","status":"archived"}]}`, 900002},
 		{"POST", "/links/batch", `{"items":[]}`, 100001},
 		{"DELETE", "/links/" + id, "", 900002},
+		{"DELETE", "/links/" + id + "/hard", "", 900002},
+		{"DELETE", "/links/batch/hard", `{"ids":["` + id + `"]}`, 900002},
 	} {
 		request := httptest.NewRequest(tc.method, tc.url, strings.NewReader(tc.body))
 		request.Header.Set("Content-Type", "application/json")

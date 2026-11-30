@@ -26,6 +26,8 @@ func (h *ChannelHandler) RegisterRoutes(router gin.IRouter) {
 	group.GET("/:id", h.get)
 	group.PATCH("/:id", h.update)
 	group.DELETE("/:id", h.deleteOne)
+	group.DELETE("/:id/hard", h.hardDeleteOne)
+	group.DELETE("/batch/hard", h.batchHardDelete)
 }
 
 func (h *ChannelHandler) create(c *gin.Context) {
@@ -244,6 +246,48 @@ func (h *ChannelHandler) batchDelete(c *gin.Context) {
 		return
 	}
 	if err := h.service.DeleteBatch(c.Request.Context(), nil, ids); err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	response.Success(c, nil)
+}
+
+func (h *ChannelHandler) hardDeleteOne(c *gin.Context) {
+	var request ChannelIDRequest
+	if err := c.ShouldBindUri(&request); err != nil {
+		response.BindFailure(c, err, false)
+		return
+	}
+	id, err := parseID(request.ID)
+	if err != nil {
+		response.Fail(c, response.CodeInvalidArgument, "参数错误")
+		return
+	}
+	if !h.ready(c) {
+		return
+	}
+	if err := h.service.HardDelete(c.Request.Context(), nil, id); err != nil {
+		response.ServiceFailure(c, err, 100004)
+		return
+	}
+	response.Success(c, nil)
+}
+
+func (h *ChannelHandler) batchHardDelete(c *gin.Context) {
+	var request ChannelBatchDeleteRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.BindFailure(c, err, true)
+		return
+	}
+	ids, err := parseIDs(request.IDs)
+	if err != nil {
+		response.Fail(c, response.CodeInvalidArgument, "ids 必须是非空且不重复的 UUID")
+		return
+	}
+	if !h.ready(c) {
+		return
+	}
+	if err := h.service.HardDeleteBatch(c.Request.Context(), nil, ids); err != nil {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}

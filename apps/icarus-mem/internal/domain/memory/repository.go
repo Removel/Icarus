@@ -171,6 +171,51 @@ func (r *MemoryRepository) UpdateBatch(ctx context.Context, tx *gorm.DB, updates
 	return nil
 }
 
+// HardDelete 仅物理删除主表行，不主动删除副表或关联关系。
+func (r *MemoryRepository) HardDelete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
+	if id == uuid.Nil {
+		return gorm.ErrInvalidData
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return err
+	}
+	result := query.Where("id = ?", id).Delete(&Memory{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// HardDeleteBatch 不开启事务；缺失 ID 返回未找到，已删除行是否回滚由调用方决定。
+func (r *MemoryRepository) HardDeleteBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return gorm.ErrEmptySlice
+	}
+	unique := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			return gorm.ErrInvalidData
+		}
+		unique[id] = struct{}{}
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return err
+	}
+	result := query.Where("id IN ?", ids).Delete(&Memory{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(unique)) {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
 // Delete 仅软删除主表，不修改副表或关联关系。
 func (r *MemoryRepository) Delete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
 	return r.Update(ctx, tx, id, map[string]any{"status": "deleted"})

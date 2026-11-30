@@ -28,6 +28,8 @@ func TestChannelHandlerRoutes(t *testing.T) {
 		{"PATCH", "/channels/" + id, `{"name":0}`, 100001},
 		{"PATCH", "/channels/batch", `{"items":[{"id":"` + id + `","status":"deleted"}]}`, 900002},
 		{"DELETE", "/channels/batch", `{"ids":["` + id + `"]}`, 900002},
+		{"DELETE", "/channels/" + id + "/hard", "", 900002},
+		{"DELETE", "/channels/batch/hard", `{"ids":["` + id + `"]}`, 900002},
 	} {
 		request := httptest.NewRequest(tc.method, tc.url, strings.NewReader(tc.body))
 		request.Header.Set("Content-Type", "application/json")

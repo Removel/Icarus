@@ -61,6 +61,8 @@ func TestMemoryHandlers(t *testing.T) {
 		{"GET", "/memories/" + id, "", 900002},
 		{"PATCH", "/memories/" + id, `{"importance":0,"decay_days":null}`, 900002},
 		{"DELETE", "/memories/" + id, "", 900002},
+		{"DELETE", "/memories/" + id + "/hard", "", 900002},
+		{"DELETE", "/memories/batch/hard", `{"ids":["` + id + `"]}`, 900002},
 		{"POST", "/memories/batch", `{"items":[` + createBody + `]}`, 900002},
 		{"GET", "/memories?ids=" + id + "&ids=01900000-0000-7000-8000-000000000002", "", 900002},
 		{"PATCH", "/memories/batch", `{"items":[{"id":"` + id + `","importance":0}]}`, 900002},

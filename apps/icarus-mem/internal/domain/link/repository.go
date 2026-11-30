@@ -187,6 +187,47 @@ func (r *LinkRepository) UpdateBatch(ctx context.Context, tx *gorm.DB, updates m
 	return nil
 }
 
+// HardDelete 仅物理删除关系自身，不修改或删除端点。
+func (r *LinkRepository) HardDelete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
+	if id == uuid.Nil {
+		return gorm.ErrInvalidData
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return err
+	}
+	result := query.Where("id = ?", id).Delete(&Link{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// HardDeleteBatch 不开启事务；缺失 ID 返回未找到，已删除行是否回滚由调用方决定。
+func (r *LinkRepository) HardDeleteBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return gorm.ErrEmptySlice
+	}
+	if err := validateIDs(ids); err != nil {
+		return err
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return err
+	}
+	result := query.Where("id IN ?", ids).Delete(&Link{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(ids)) {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
 // Delete 软删除只改变本表状态，不修改端点或传播状态。
 func (r *LinkRepository) Delete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
 	if id == uuid.Nil {

@@ -56,6 +56,15 @@ func (s *ChannelService) UpdateBatch(ctx context.Context, tx *gorm.DB, updates m
 	return s.repo.UpdateBatch(ctx, tx, updates)
 }
 
+// HardDelete 仅物理删除主题自身，事务和跨表一致性由调用方负责。
+func (s *ChannelService) HardDelete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
+	return s.repo.HardDelete(ctx, tx, id)
+}
+
+func (s *ChannelService) HardDeleteBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) error {
+	return s.repo.HardDeleteBatch(ctx, tx, ids)
+}
+
 // Delete 软删除只改变本表状态，不修改端点或传播状态。
 func (s *ChannelService) Delete(ctx context.Context, tx *gorm.DB, id uuid.UUID) error {
 	return s.repo.Delete(ctx, tx, id)

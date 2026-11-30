@@ -30,6 +30,8 @@ func (h *MemoryHandler) RegisterRoutes(router gin.IRouter) {
 	memories.GET("/:id", h.get)
 	memories.PATCH("/:id", h.update)
 	memories.DELETE("/:id", h.deleteOne)
+	memories.DELETE("/:id/hard", h.hardDeleteOne)
+	memories.DELETE("/batch/hard", h.batchHardDelete)
 	memories.POST("/batch", h.batchCreate)
 	memories.PATCH("/batch", h.batchUpdate)
 	memories.DELETE("/batch", h.batchDelete)
@@ -234,6 +236,48 @@ func (h *MemoryHandler) batchDelete(c *gin.Context) {
 		return
 	}
 	if err := h.service.DeleteBatch(c.Request.Context(), nil, ids); err != nil {
+		memoryFailure(c, err)
+		return
+	}
+	response.Success(c, nil)
+}
+
+func (h *MemoryHandler) hardDeleteOne(c *gin.Context) {
+	var request MemoryIDRequest
+	if err := c.ShouldBindUri(&request); err != nil {
+		response.BindFailure(c, err, false)
+		return
+	}
+	id := uuid.MustParse(request.ID)
+	if id == uuid.Nil {
+		response.Fail(c, response.CodeInvalidArgument, "ID 不能是空 UUID")
+		return
+	}
+	if !h.ready(c) {
+		return
+	}
+	if err := h.service.HardDelete(c.Request.Context(), nil, id); err != nil {
+		memoryFailure(c, err)
+		return
+	}
+	response.Success(c, nil)
+}
+
+func (h *MemoryHandler) batchHardDelete(c *gin.Context) {
+	var request MemoryBatchDeleteRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.BindFailure(c, err, true)
+		return
+	}
+	ids, err := parseIDs(request.IDs)
+	if err != nil {
+		response.Fail(c, response.CodeInvalidArgument, err.Error())
+		return
+	}
+	if !h.ready(c) {
+		return
+	}
+	if err := h.service.HardDeleteBatch(c.Request.Context(), nil, ids); err != nil {
 		memoryFailure(c, err)
 		return
 	}
