@@ -2,25 +2,28 @@
 package response
 
 import (
-	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"runtime/debug"
 
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
-	"gorm.io/gorm"
 )
 
 const (
-	CodeInvalidArgument    = 100001
-	CodeMissingArgument    = 100002
-	CodeInvalidRequestBody = 100003
-	CodeResourceNotFound   = 100004
-	CodeResourceConflict   = 100005
-	CodeServiceUnavailable = 900002
-	CodeOperationTimeout   = 900003
-	CodeDatabaseError      = 900004
+	CodeInvalidArgument    = apperr.CodeInvalidArgument
+	CodeMissingArgument    = apperr.CodeMissingArgument
+	CodeInvalidRequestBody = apperr.CodeInvalidRequestBody
+	CodeResourceNotFound   = apperr.CodeResourceNotFound
+	CodeResourceConflict   = apperr.CodeResourceConflict
+	CodeInternalError      = apperr.CodeInternalError
+	CodeServiceUnavailable = apperr.CodeServiceUnavailable
+	CodeOperationTimeout   = apperr.CodeOperationTimeout
+	CodeDatabaseError      = apperr.CodeDatabaseError
+	CodeDocumentStoreError = apperr.CodeDocumentStoreError
 )
 
 // Response 是接口通用响应；Code 为 0 表示成功，非零表示业务失败。
@@ -61,20 +64,51 @@ func ServiceFailure(c *gin.Context, err error, notFoundCode int) {
 
 // ServiceFailureWithDetails 复用存储错误映射；details 必须是已脱敏的业务说明。
 func ServiceFailureWithDetails(c *gin.Context, err error, notFoundCode int, details any) {
-	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		FailWithDetails(c, notFoundCode, "资源不存在", details)
-	case errors.Is(err, gorm.ErrInvalidData), errors.Is(err, gorm.ErrEmptySlice):
-		FailWithDetails(c, CodeInvalidArgument, "参数错误", details)
-	case errors.Is(err, gorm.ErrInvalidDB):
-		FailWithDetails(c, CodeServiceUnavailable, "未配置数据服务", details)
-	case errors.Is(err, gorm.ErrDuplicatedKey), errors.Is(err, gorm.ErrForeignKeyViolated):
-		FailWithDetails(c, CodeResourceConflict, "资源冲突", details)
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		FailWithDetails(c, CodeOperationTimeout, "操作超时或已取消", details)
-	default:
+	code, message, resolvedDetails, internal := apperr.Resolve(err, notFoundCode)
+	if details == nil {
+		details = resolvedDetails
+	}
+	if internal {
 		_ = c.Error(err)
-		FailWithDetails(c, CodeDatabaseError, "数据存储服务异常", details)
+	}
+	FailWithDetails(c, code, message, details)
+}
+
+// Wrap 将返回错误的处理函数适配为 Gin 处理器，交由中间件统一响应。
+func Wrap(h func(*gin.Context) error) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if err := h(c); err != nil {
+			_ = c.Error(err)
+		}
+	}
+}
+
+// ErrorMiddleware 为未写出响应的最后一个错误生成 JSON，兼容自行响应的旧处理器。
+func ErrorMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Next()
+		if c.Writer.Written() || len(c.Errors) == 0 {
+			return
+		}
+		code, message, details, _ := apperr.Resolve(c.Errors.Last().Err, apperr.CodeResourceNotFound)
+		FailWithDetails(c, code, message, details)
+	}
+}
+
+// RecoveryMiddleware 记录 panic 并中止处理链，仅在尚未响应时返回安全的内部错误。
+func RecoveryMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				_ = c.Error(fmt.Errorf("请求处理异常: %v", rec))
+				_, _ = fmt.Fprintf(gin.DefaultErrorWriter, "请求处理异常: %v\n%s", rec, debug.Stack())
+				if !c.Writer.Written() {
+					Fail(c, apperr.CodeInternalError, "服务内部错误")
+				}
+				c.Abort()
+			}
+		}()
+		c.Next()
 	}
 }
 
