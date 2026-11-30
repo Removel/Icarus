@@ -46,7 +46,7 @@ func (h *LinkHandler) create(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewLinkResponse(*item))
 }
 
 func (h *LinkHandler) get(c *gin.Context) {
@@ -68,7 +68,7 @@ func (h *LinkHandler) get(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewLinkResponse(*item))
 }
 
 func (h *LinkHandler) list(c *gin.Context) {
@@ -115,7 +115,7 @@ func (h *LinkHandler) list(c *gin.Context) {
 	if items == nil {
 		items = make([]Link, 0)
 	}
-	response.Success(c, gin.H{"items": items, "total": total})
+	response.Success(c, LinkListResponse{Items: linkResponses(items), Total: total})
 }
 
 func (h *LinkHandler) update(c *gin.Context) {
@@ -192,7 +192,7 @@ func (h *LinkHandler) batchCreate(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, gin.H{"items": items, "total": len(items)})
+	response.Success(c, LinkListResponse{Items: linkResponses(items), Total: int64(len(items))})
 }
 
 func (h *LinkHandler) batchUpdate(c *gin.Context) {

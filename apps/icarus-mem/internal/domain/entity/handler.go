@@ -51,7 +51,7 @@ func (h *EntityHandler) create(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewEntityResponse(*item))
 }
 
 func (h *EntityHandler) get(c *gin.Context) {
@@ -68,7 +68,7 @@ func (h *EntityHandler) get(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewEntityResponse(*item))
 }
 
 func (h *EntityHandler) list(c *gin.Context) {
@@ -109,7 +109,7 @@ func (h *EntityHandler) list(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, gin.H{"items": items, "total": total})
+	response.Success(c, EntityListResponse{Items: entityResponses(items), Total: total})
 }
 
 func (h *EntityHandler) update(c *gin.Context) {
@@ -176,7 +176,7 @@ func (h *EntityHandler) batchCreate(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, gin.H{"items": items})
+	response.Success(c, EntityBatchCreateResponse{Items: entityResponses(items)})
 }
 
 func (h *EntityHandler) batchUpdate(c *gin.Context) {

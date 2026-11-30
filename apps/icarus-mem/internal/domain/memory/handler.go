@@ -55,7 +55,7 @@ func (h *MemoryHandler) create(c *gin.Context) {
 		memoryFailure(c, err)
 		return
 	}
-	response.Success(c, memoryData(*item))
+	response.Success(c, NewMemoryResponse(*item))
 }
 
 func (h *MemoryHandler) get(c *gin.Context) {
@@ -72,7 +72,7 @@ func (h *MemoryHandler) get(c *gin.Context) {
 		memoryFailure(c, err)
 		return
 	}
-	response.Success(c, memoryData(*item))
+	response.Success(c, NewMemoryResponse(*item))
 }
 
 func (h *MemoryHandler) list(c *gin.Context) {
@@ -113,11 +113,7 @@ func (h *MemoryHandler) list(c *gin.Context) {
 		memoryFailure(c, err)
 		return
 	}
-	data := make([]gin.H, 0, len(items))
-	for _, item := range items {
-		data = append(data, memoryData(item))
-	}
-	response.Success(c, gin.H{"items": data, "total": total})
+	response.Success(c, MemoryListResponse{Items: memoryResponses(items), Total: total})
 }
 
 func (h *MemoryHandler) update(c *gin.Context) {
@@ -184,11 +180,7 @@ func (h *MemoryHandler) batchCreate(c *gin.Context) {
 		memoryFailure(c, err)
 		return
 	}
-	data := make([]gin.H, 0, len(items))
-	for _, item := range items {
-		data = append(data, memoryData(item))
-	}
-	response.Success(c, data)
+	response.Success(c, memoryResponses(items))
 }
 
 func (h *MemoryHandler) batchUpdate(c *gin.Context) {
@@ -308,15 +300,4 @@ func parseIDs(values []string) ([]uuid.UUID, error) {
 		ids = append(ids, id)
 	}
 	return ids, nil
-}
-
-// memoryData 显式定义 JSON 字段，不直接将 GORM 模型作为响应结构。
-func memoryData(item Memory) gin.H {
-	return gin.H{
-		"id": item.ID, "kind": item.Kind, "status": item.Status, "tier": item.Tier,
-		"importance": item.Importance, "source_trust": item.SourceTrust,
-		"source": item.Source, "source_ref": item.SourceRef, "decay_days": item.DecayDays,
-		"last_used_at": item.LastUsedAt, "use_count": item.UseCount,
-		"created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "embedding": item.Embedding,
-	}
 }

@@ -7,6 +7,35 @@ import (
 	"gorm.io/gorm"
 )
 
+// EventResponse 显式定义单表响应，不暴露持久化模型。
+type EventResponse struct {
+	MemoryID  uuid.UUID `json:"memory_id"`
+	Content   string    `json:"content"`
+	TimeText  *string   `json:"time_text"`
+	TimeRange *string   `json:"time_range"`
+}
+
+type EventListResponse struct {
+	Items []EventResponse `json:"items"`
+	Total int64           `json:"total"`
+}
+
+type EventBatchCreateResponse struct {
+	Items []EventResponse `json:"items"`
+}
+
+func NewEventResponse(item Event) EventResponse {
+	return EventResponse{MemoryID: item.MemoryID, Content: item.Content, TimeText: item.TimeText, TimeRange: item.TimeRange}
+}
+
+func eventResponses(items []Event) []EventResponse {
+	data := make([]EventResponse, 0, len(items))
+	for _, item := range items {
+		data = append(data, NewEventResponse(item))
+	}
+	return data
+}
+
 // EventCreateRequest 只包含事件单表字段，主键必须由调用方提供。
 type EventCreateRequest struct {
 	MemoryID  string  `json:"memory_id" binding:"required,uuid_rfc4122"`

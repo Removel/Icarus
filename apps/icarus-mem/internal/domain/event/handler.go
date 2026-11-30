@@ -51,7 +51,7 @@ func (h *EventHandler) create(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewEventResponse(*item))
 }
 
 func (h *EventHandler) get(c *gin.Context) {
@@ -68,7 +68,7 @@ func (h *EventHandler) get(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewEventResponse(*item))
 }
 
 func (h *EventHandler) list(c *gin.Context) {
@@ -109,7 +109,7 @@ func (h *EventHandler) list(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, gin.H{"items": items, "total": total})
+	response.Success(c, EventListResponse{Items: eventResponses(items), Total: total})
 }
 
 func (h *EventHandler) update(c *gin.Context) {
@@ -176,7 +176,7 @@ func (h *EventHandler) batchCreate(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, gin.H{"items": items})
+	response.Success(c, EventBatchCreateResponse{Items: eventResponses(items)})
 }
 
 func (h *EventHandler) batchUpdate(c *gin.Context) {

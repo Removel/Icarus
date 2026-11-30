@@ -51,7 +51,7 @@ func (h *RuleHandler) create(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewRuleResponse(*item))
 }
 
 func (h *RuleHandler) get(c *gin.Context) {
@@ -68,7 +68,7 @@ func (h *RuleHandler) get(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewRuleResponse(*item))
 }
 
 func (h *RuleHandler) list(c *gin.Context) {
@@ -109,7 +109,7 @@ func (h *RuleHandler) list(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, gin.H{"items": items, "total": total})
+	response.Success(c, RuleListResponse{Items: ruleResponses(items), Total: total})
 }
 
 func (h *RuleHandler) update(c *gin.Context) {
@@ -176,7 +176,7 @@ func (h *RuleHandler) batchCreate(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, gin.H{"items": items})
+	response.Success(c, RuleBatchCreateResponse{Items: ruleResponses(items)})
 }
 
 func (h *RuleHandler) batchUpdate(c *gin.Context) {

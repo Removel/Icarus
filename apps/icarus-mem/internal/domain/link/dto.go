@@ -5,10 +5,48 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+// LinkResponse 显式定义关系响应，不展开端点对象。
+type LinkResponse struct {
+	ID          uuid.UUID `json:"id"`
+	FromKind    string    `json:"from_kind"`
+	FromRef     uuid.UUID `json:"from_ref"`
+	ToKind      string    `json:"to_kind"`
+	ToRef       uuid.UUID `json:"to_ref"`
+	Category    string    `json:"category"`
+	Description string    `json:"description"`
+	Status      string    `json:"status"`
+	Source      string    `json:"source"`
+	SourceRef   *string   `json:"source_ref"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type LinkListResponse struct {
+	Items []LinkResponse `json:"items"`
+	Total int64          `json:"total"`
+}
+
+func NewLinkResponse(item Link) LinkResponse {
+	return LinkResponse{
+		ID: item.ID, FromKind: item.FromKind, FromRef: item.FromRef, ToKind: item.ToKind, ToRef: item.ToRef,
+		Category: item.Category, Description: item.Description, Status: item.Status,
+		Source: item.Source, SourceRef: item.SourceRef, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
+	}
+}
+
+func linkResponses(items []Link) []LinkResponse {
+	data := make([]LinkResponse, 0, len(items))
+	for _, item := range items {
+		data = append(data, NewLinkResponse(item))
+	}
+	return data
+}
 
 // LinkCreateRequest 只校验本行，不跨表确认端点存在性或类别语义。
 type LinkCreateRequest struct {

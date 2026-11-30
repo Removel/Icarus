@@ -8,6 +8,40 @@ import (
 	"gorm.io/gorm"
 )
 
+// EntityResponse 显式定义单表响应，不暴露持久化模型。
+type EntityResponse struct {
+	MemoryID   uuid.UUID       `json:"memory_id"`
+	NodeType   string          `json:"node_type"`
+	EntityType *string         `json:"entity_type"`
+	Name       *string         `json:"name"`
+	AttrKey    *string         `json:"attr_key"`
+	AttrValue  json.RawMessage `json:"attr_value"`
+}
+
+type EntityListResponse struct {
+	Items []EntityResponse `json:"items"`
+	Total int64            `json:"total"`
+}
+
+type EntityBatchCreateResponse struct {
+	Items []EntityResponse `json:"items"`
+}
+
+func NewEntityResponse(item Entity) EntityResponse {
+	return EntityResponse{
+		MemoryID: item.MemoryID, NodeType: item.NodeType, EntityType: item.EntityType,
+		Name: item.Name, AttrKey: item.AttrKey, AttrValue: json.RawMessage(item.AttrValue),
+	}
+}
+
+func entityResponses(items []Entity) []EntityResponse {
+	data := make([]EntityResponse, 0, len(items))
+	for _, item := range items {
+		data = append(data, NewEntityResponse(item))
+	}
+	return data
+}
+
 // EntityCreateRequest 的 attr_value 使用原始 JSON，缺失为 SQL NULL，显式 null 为 JSON null。
 type EntityCreateRequest struct {
 	MemoryID   string          `json:"memory_id" binding:"required,uuid_rfc4122"`

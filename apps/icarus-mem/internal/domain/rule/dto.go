@@ -7,6 +7,34 @@ import (
 	"gorm.io/gorm"
 )
 
+// RuleResponse 显式定义单表响应，不暴露持久化模型。
+type RuleResponse struct {
+	MemoryID  uuid.UUID `json:"memory_id"`
+	Content   string    `json:"content"`
+	Condition *string   `json:"condition"`
+}
+
+type RuleListResponse struct {
+	Items []RuleResponse `json:"items"`
+	Total int64          `json:"total"`
+}
+
+type RuleBatchCreateResponse struct {
+	Items []RuleResponse `json:"items"`
+}
+
+func NewRuleResponse(item Rule) RuleResponse {
+	return RuleResponse{MemoryID: item.MemoryID, Content: item.Content, Condition: item.Condition}
+}
+
+func ruleResponses(items []Rule) []RuleResponse {
+	data := make([]RuleResponse, 0, len(items))
+	for _, item := range items {
+		data = append(data, NewRuleResponse(item))
+	}
+	return data
+}
+
 // RuleCreateRequest 只包含规则单表字段，主键必须由调用方提供。
 type RuleCreateRequest struct {
 	MemoryID  string  `json:"memory_id" binding:"required,uuid_rfc4122"`

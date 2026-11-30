@@ -46,7 +46,7 @@ func (h *KnowledgeHandler) create(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewKnowledgeResponse(*item))
 }
 
 func (h *KnowledgeHandler) get(c *gin.Context) {
@@ -68,7 +68,7 @@ func (h *KnowledgeHandler) get(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewKnowledgeResponse(*item))
 }
 
 func (h *KnowledgeHandler) list(c *gin.Context) {
@@ -115,7 +115,7 @@ func (h *KnowledgeHandler) list(c *gin.Context) {
 	if items == nil {
 		items = make([]Knowledge, 0)
 	}
-	response.Success(c, gin.H{"items": items, "total": total})
+	response.Success(c, KnowledgeListResponse{Items: knowledgeResponses(items), Total: total})
 }
 
 func (h *KnowledgeHandler) update(c *gin.Context) {
@@ -192,7 +192,7 @@ func (h *KnowledgeHandler) batchCreate(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, gin.H{"items": items, "total": len(items)})
+	response.Success(c, KnowledgeListResponse{Items: knowledgeResponses(items), Total: int64(len(items))})
 }
 
 func (h *KnowledgeHandler) batchUpdate(c *gin.Context) {

@@ -5,10 +5,41 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+// ChannelResponse 显式定义主题响应，不包含成员或关系。
+type ChannelResponse struct {
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type ChannelListResponse struct {
+	Items []ChannelResponse `json:"items"`
+	Total int64             `json:"total"`
+}
+
+func NewChannelResponse(item Channel) ChannelResponse {
+	return ChannelResponse{
+		ID: item.ID, Name: item.Name, Description: item.Description, Status: item.Status,
+		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
+	}
+}
+
+func channelResponses(items []Channel) []ChannelResponse {
+	data := make([]ChannelResponse, 0, len(items))
+	for _, item := range items {
+		data = append(data, NewChannelResponse(item))
+	}
+	return data
+}
 
 // ChannelCreateRequest 不接受客户端指定主键或写入时间。
 type ChannelCreateRequest struct {

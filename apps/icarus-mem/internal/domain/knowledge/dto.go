@@ -14,6 +14,37 @@ import (
 	"gorm.io/gorm"
 )
 
+// KnowledgeResponse 显式定义登记行响应，不包含文件正文或关联对象。
+type KnowledgeResponse struct {
+	MemoryID         uuid.UUID `json:"memory_id"`
+	Title            string    `json:"title"`
+	Description      string    `json:"description"`
+	Tags             []string  `json:"tags"`
+	DocumentPath     string    `json:"document_path"`
+	DocumentRevision string    `json:"document_revision"`
+	ContentHash      string    `json:"content_hash"`
+}
+
+type KnowledgeListResponse struct {
+	Items []KnowledgeResponse `json:"items"`
+	Total int64               `json:"total"`
+}
+
+func NewKnowledgeResponse(item Knowledge) KnowledgeResponse {
+	return KnowledgeResponse{
+		MemoryID: item.MemoryID, Title: item.Title, Description: item.Description, Tags: []string(item.Tags),
+		DocumentPath: item.DocumentPath, DocumentRevision: item.DocumentRevision, ContentHash: item.ContentHash,
+	}
+}
+
+func knowledgeResponses(items []Knowledge) []KnowledgeResponse {
+	data := make([]KnowledgeResponse, 0, len(items))
+	for _, item := range items {
+		data = append(data, NewKnowledgeResponse(item))
+	}
+	return data
+}
+
 // KnowledgeCreateRequest 使用既有记忆的共享主键，不在此生成身份。
 type KnowledgeCreateRequest struct {
 	MemoryID         string   `json:"memory_id" binding:"required,uuid_rfc4122"`

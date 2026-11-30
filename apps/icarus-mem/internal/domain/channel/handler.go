@@ -48,7 +48,7 @@ func (h *ChannelHandler) create(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewChannelResponse(*item))
 }
 
 func (h *ChannelHandler) get(c *gin.Context) {
@@ -70,7 +70,7 @@ func (h *ChannelHandler) get(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, item)
+	response.Success(c, NewChannelResponse(*item))
 }
 
 func (h *ChannelHandler) list(c *gin.Context) {
@@ -117,7 +117,7 @@ func (h *ChannelHandler) list(c *gin.Context) {
 	if items == nil {
 		items = make([]Channel, 0)
 	}
-	response.Success(c, gin.H{"items": items, "total": total})
+	response.Success(c, ChannelListResponse{Items: channelResponses(items), Total: total})
 }
 
 func (h *ChannelHandler) update(c *gin.Context) {
@@ -194,7 +194,7 @@ func (h *ChannelHandler) batchCreate(c *gin.Context) {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
-	response.Success(c, gin.H{"items": items, "total": len(items)})
+	response.Success(c, ChannelListResponse{Items: channelResponses(items), Total: int64(len(items))})
 }
 
 func (h *ChannelHandler) batchUpdate(c *gin.Context) {

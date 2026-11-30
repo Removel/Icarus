@@ -21,3 +21,21 @@ func TestMemoryUpdateRequestFields(t *testing.T) {
 		t.Fatal("显式 null 必须转成数据库 NULL 更新")
 	}
 }
+
+func TestMemoryResponseJSON(t *testing.T) {
+	raw, err := json.Marshal(NewMemoryResponse(Memory{Kind: "event", UseCount: 1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 14 || fields["kind"] != "event" || fields["use_count"] != float64(1) || fields["decay_days"] != nil {
+		t.Fatalf("响应字段或可空值发生变化: %s", raw)
+	}
+	raw, err = json.Marshal(MemoryListResponse{Items: memoryResponses(nil)})
+	if err != nil || string(raw) != `{"items":[],"total":0}` {
+		t.Fatalf("空列表应保持数组响应: %s, %v", raw, err)
+	}
+}

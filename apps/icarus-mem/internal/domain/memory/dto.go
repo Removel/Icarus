@@ -5,9 +5,51 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
 )
+
+// MemoryResponse 显式定义元数据响应，不直接序列化持久化模型。
+type MemoryResponse struct {
+	ID          uuid.UUID        `json:"id"`
+	Kind        string           `json:"kind"`
+	Status      string           `json:"status"`
+	Tier        string           `json:"tier"`
+	Importance  float32          `json:"importance"`
+	SourceTrust float32          `json:"source_trust"`
+	Source      string           `json:"source"`
+	SourceRef   *string          `json:"source_ref"`
+	DecayDays   *float32         `json:"decay_days"`
+	LastUsedAt  *time.Time       `json:"last_used_at"`
+	UseCount    int32            `json:"use_count"`
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+	Embedding   *pgvector.Vector `json:"embedding"`
+}
+
+type MemoryListResponse struct {
+	Items []MemoryResponse `json:"items"`
+	Total int64            `json:"total"`
+}
+
+func NewMemoryResponse(item Memory) MemoryResponse {
+	return MemoryResponse{
+		ID: item.ID, Kind: item.Kind, Status: item.Status, Tier: item.Tier,
+		Importance: item.Importance, SourceTrust: item.SourceTrust, Source: item.Source,
+		SourceRef: item.SourceRef, DecayDays: item.DecayDays, LastUsedAt: item.LastUsedAt,
+		UseCount: item.UseCount, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, Embedding: item.Embedding,
+	}
+}
+
+func memoryResponses(items []Memory) []MemoryResponse {
+	data := make([]MemoryResponse, 0, len(items))
+	for _, item := range items {
+		data = append(data, NewMemoryResponse(item))
+	}
+	return data
+}
 
 // MemoryCreateRequest 是新建记忆元数据的请求，不包含副表正文或服务端生成的字段。
 // 评分使用指针，区分缺失与合法的 0；衰减配置必须明确传正数或 null。
