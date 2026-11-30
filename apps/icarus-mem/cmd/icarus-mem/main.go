@@ -9,15 +9,15 @@ import (
 	"github.com/gin-gonic/gin"
 	gormlogger "gorm.io/gorm/logger"
 
-	"github.com/Removel/Icarus/apps/icarus-mem/internal/channel"
-	"github.com/Removel/Icarus/apps/icarus-mem/internal/entity"
-	"github.com/Removel/Icarus/apps/icarus-mem/internal/event"
-	"github.com/Removel/Icarus/apps/icarus-mem/internal/knowledge"
-	"github.com/Removel/Icarus/apps/icarus-mem/internal/link"
-	"github.com/Removel/Icarus/apps/icarus-mem/internal/memory"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/channel"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/entity"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/event"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/knowledge"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/link"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/rule"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/config"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/db"
-	"github.com/Removel/Icarus/apps/icarus-mem/internal/rule"
 )
 
 func main() {
