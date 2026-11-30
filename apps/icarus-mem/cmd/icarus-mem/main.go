@@ -7,7 +7,11 @@ import (
 	"os"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
+
+	createhandler "github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/handler"
+	createservice "github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/service"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/channel"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/entity"
@@ -37,16 +41,8 @@ func run() error {
 		return err
 	}
 
-	var (
-		memoryService    *memory.MemoryService
-		entityService    *entity.EntityService
-		eventService     *event.EventService
-		ruleService      *rule.RuleService
-		knowledgeService *knowledge.KnowledgeService
-		linkService      *link.LinkService
-		channelService   *channel.ChannelService
-	)
-	// 配置了 DSN 才连接 PostgreSQL，并依次装配 repo 和 service。
+	var connection *gorm.DB
+	// 配置了 DSN 才连接 PostgreSQL；事务由 app 用例编排。
 	if cfg.Database.DSN != "" {
 		level := gormlogger.Warn
 		switch cfg.Log.Level {
@@ -56,7 +52,7 @@ func run() error {
 			level = gormlogger.Error
 		}
 
-		connection, err := db.Open(cfg.Database.DSN, level)
+		connection, err = db.Open(cfg.Database.DSN, level)
 		if err != nil {
 			return err
 		}
@@ -69,6 +65,34 @@ func run() error {
 				fmt.Fprintf(os.Stderr, "关闭数据库连接池: %v\n", err)
 			}
 		}()
+	}
+
+	// 使用 Gin 默认中间件，分别注册单表和业务编排路由。
+	router := gin.Default()
+	if err := router.SetTrustedProxies(nil); err != nil {
+		return fmt.Errorf("配置可信代理: %w", err)
+	}
+	registerRoutes(router, connection)
+
+	if err := router.Run(cfg.Addr()); err != nil {
+		return fmt.Errorf("启动 HTTP 服务: %w", err)
+	}
+	return nil
+}
+
+// registerRoutes 在组合入口装配依赖，两个前缀只在此处设置，不保留旧根路径别名。
+func registerRoutes(router gin.IRouter, connection *gorm.DB) {
+	var (
+		memoryService      *memory.MemoryService
+		entityService      *entity.EntityService
+		eventService       *event.EventService
+		ruleService        *rule.RuleService
+		knowledgeService   *knowledge.KnowledgeService
+		linkService        *link.LinkService
+		channelService     *channel.ChannelService
+		eventCreateService *createservice.EventCreateService
+	)
+	if connection != nil {
 		memoryService = memory.NewMemoryService(memory.NewMemoryRepository(connection))
 		entityService = entity.NewEntityService(entity.NewEntityRepository(connection))
 		eventService = event.NewEventService(event.NewEventRepository(connection))
@@ -76,23 +100,16 @@ func run() error {
 		knowledgeService = knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(connection))
 		linkService = link.NewLinkService(link.NewLinkRepository(connection))
 		channelService = channel.NewChannelService(channel.NewChannelRepository(connection))
+		eventCreateService = createservice.NewEventCreateService(connection, memoryService, eventService)
 	}
-
-	// 使用 Gin 默认中间件，注册七张表的独立 CRUD 接口。
-	router := gin.Default()
-	if err := router.SetTrustedProxies(nil); err != nil {
-		return fmt.Errorf("配置可信代理: %w", err)
-	}
-	memory.NewMemoryHandler(memoryService).RegisterRoutes(router)
-	entity.NewEntityHandler(entityService).RegisterRoutes(router)
-	event.NewEventHandler(eventService).RegisterRoutes(router)
-	rule.NewRuleHandler(ruleService).RegisterRoutes(router)
-	knowledge.NewKnowledgeHandler(knowledgeService).RegisterRoutes(router)
-	link.NewLinkHandler(linkService).RegisterRoutes(router)
-	channel.NewChannelHandler(channelService).RegisterRoutes(router)
-
-	if err := router.Run(cfg.Addr()); err != nil {
-		return fmt.Errorf("启动 HTTP 服务: %w", err)
-	}
-	return nil
+	domainRoutes := router.Group("/api/domain")
+	memory.NewMemoryHandler(memoryService).RegisterRoutes(domainRoutes)
+	entity.NewEntityHandler(entityService).RegisterRoutes(domainRoutes)
+	event.NewEventHandler(eventService).RegisterRoutes(domainRoutes)
+	rule.NewRuleHandler(ruleService).RegisterRoutes(domainRoutes)
+	knowledge.NewKnowledgeHandler(knowledgeService).RegisterRoutes(domainRoutes)
+	link.NewLinkHandler(linkService).RegisterRoutes(domainRoutes)
+	channel.NewChannelHandler(channelService).RegisterRoutes(domainRoutes)
+	appRoutes := router.Group("/api/app")
+	createhandler.NewEventCreateHandler(eventCreateService).RegisterRoutes(appRoutes)
 }

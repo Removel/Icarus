@@ -1,0 +1,85 @@
+// Package service 编排完整记忆创建，事务边界仅包含 PostgreSQL。
+package service
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/dto"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/utils"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/event"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
+)
+
+type EventCreateService struct {
+	db     *gorm.DB
+	memory *memory.MemoryService
+	event  *event.EventService
+}
+
+func NewEventCreateService(db *gorm.DB, memoryService *memory.MemoryService, eventService *event.EventService) *EventCreateService {
+	return &EventCreateService{db: db, memory: memoryService, event: eventService}
+}
+
+func (s *EventCreateService) CreateEvent(ctx context.Context, request dto.EventCreateRequest) (*dto.EventCreateResponse, error) {
+	metadata, detail, err := request.Models()
+	if err != nil {
+		return nil, err
+	}
+	results, err := s.write(ctx, []memory.Memory{*metadata}, []event.Event{*detail}, false)
+	if err != nil {
+		return nil, err
+	}
+	return &results[0], nil
+}
+
+// CreateEventBatch 先检查整批输入，再用一个事务按输入顺序逐条双写。
+func (s *EventCreateService) CreateEventBatch(ctx context.Context, requests []dto.EventCreateRequest) ([]dto.EventCreateResponse, error) {
+	if len(requests) == 0 || len(requests) > 100 {
+		return nil, &dto.CreateError{
+			Stage: "validate", Outcome: "not_applied", Cause: gorm.ErrInvalidData,
+			Issues: []dto.CreateIssue{{ObjectType: "event", Path: "items", Reason: "一次必须提供 1 到 100 条事件", Suggestion: "调整批量条目数后重新提交"}},
+		}
+	}
+	metadata := make([]memory.Memory, 0, len(requests))
+	details := make([]event.Event, 0, len(requests))
+	issues := make([]dto.CreateIssue, 0)
+	for i, request := range requests {
+		item, detail, err := request.Models()
+		if err != nil {
+			var failure *dto.CreateError
+			if !errors.As(err, &failure) {
+				return nil, err
+			}
+			issues = append(issues, indexCreateIssues(failure.Issues, i)...)
+			continue
+		}
+		metadata = append(metadata, *item)
+		details = append(details, *detail)
+	}
+	if len(issues) > 0 {
+		return nil, &dto.CreateError{Stage: "validate", Outcome: "not_applied", Issues: issues, Cause: gorm.ErrInvalidData}
+	}
+	return s.write(ctx, metadata, details, true)
+}
+
+func (s *EventCreateService) write(ctx context.Context, metadata []memory.Memory, details []event.Event, batch bool) ([]dto.EventCreateResponse, error) {
+	if s == nil || s.event == nil {
+		return nil, utils.UnavailableCreate("event")
+	}
+	err := utils.WriteCreate(ctx, s.db, s.memory, "event", metadata, batch, func(tx *gorm.DB, i int, id uuid.UUID) error {
+		details[i].MemoryID = id
+		return s.event.Create(ctx, tx, &details[i])
+	})
+	if err != nil {
+		return nil, err
+	}
+	results := make([]dto.EventCreateResponse, len(metadata))
+	for i := range metadata {
+		results[i] = dto.EventCreateResponse{Memory: memory.NewMemoryResponse(metadata[i]), Event: event.NewEventResponse(details[i])}
+	}
+	return results, nil
+}

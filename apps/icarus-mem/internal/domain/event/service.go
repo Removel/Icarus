@@ -2,6 +2,7 @@ package event
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -14,24 +15,27 @@ type EventService struct{ repo *EventRepository }
 
 func NewEventService(repo *EventRepository) *EventService { return &EventService{repo: repo} }
 
-// validateRange 使用驱动原生 codec 校验范围文本与时间戳，不连接数据库。
+// ValidateTimeRange 使用驱动原生 codec 校验范围文本与时间戳，供单表和编排层复用。
 // PostgreSQL 的规范化、特殊无穷边界及最终非空范围约束仍由数据库保证。
-func validateRange(value *string) error {
+func ValidateTimeRange(value *string) error {
 	if value == nil {
 		return nil
 	}
+	// pgx 文本 codec 读取服务端输出格式（空格分隔），PG 输入也接受 ISO 的 T 分隔。
+	// 仅规范化校验副本，不改变写入方提供的范围、时区偏移或开闭边界。
+	text := strings.ReplaceAll(*value, "T", " ")
 	var parsed pgtype.Range[pgtype.Timestamptz]
-	if err := pgtype.NewMap().Scan(pgtype.TstzrangeOID, pgtype.TextFormatCode, []byte(*value), &parsed); err != nil {
-		return gorm.ErrInvalidData
+	if err := pgtype.NewMap().Scan(pgtype.TstzrangeOID, pgtype.TextFormatCode, []byte(text), &parsed); err != nil {
+		return fmt.Errorf("time_range 格式无效，需要绝对时间的 PostgreSQL 范围文本: %w", gorm.ErrInvalidData)
 	}
 	if !parsed.Valid || parsed.LowerType == pgtype.Empty || parsed.UpperType == pgtype.Empty {
-		return gorm.ErrInvalidData
+		return fmt.Errorf("time_range 不允许空范围: %w", gorm.ErrInvalidData)
 	}
 	if parsed.LowerType != pgtype.Unbounded && parsed.UpperType != pgtype.Unbounded &&
 		parsed.Lower.InfinityModifier == pgtype.Finite && parsed.Upper.InfinityModifier == pgtype.Finite {
 		if parsed.Lower.Time.After(parsed.Upper.Time) || (parsed.Lower.Time.Equal(parsed.Upper.Time) &&
 			(parsed.LowerType != pgtype.Inclusive || parsed.UpperType != pgtype.Inclusive)) {
-			return gorm.ErrInvalidData
+			return fmt.Errorf("time_range 起点不得晚于终点；同一时刻须使用闭区间以避免空范围: %w", gorm.ErrInvalidData)
 		}
 	}
 	return nil
@@ -41,7 +45,7 @@ func validateModel(item *Event) error {
 	if item == nil || item.MemoryID == uuid.Nil || strings.TrimSpace(item.Content) == "" {
 		return gorm.ErrInvalidData
 	}
-	return validateRange(item.TimeRange)
+	return ValidateTimeRange(item.TimeRange)
 }
 
 func (s *EventService) Create(ctx context.Context, tx *gorm.DB, item *Event) error {
@@ -107,7 +111,7 @@ func normalizeFields(fields map[string]any) (map[string]any, error) {
 			return nil, gorm.ErrInvalidData
 		}
 		if key == "time_range" {
-			if err := validateRange(v); err != nil {
+			if err := ValidateTimeRange(v); err != nil {
 				return nil, err
 			}
 		}

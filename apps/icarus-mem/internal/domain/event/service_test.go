@@ -11,13 +11,13 @@ import (
 )
 
 func TestEventServiceTimeRange(t *testing.T) {
-	for _, value := range []string{`["2026-01-01 00:00:00+00","2026-01-02 00:00:00+00")`, `(,"2026-01-02 00:00:00+00"]`, `(,)`} {
-		if err := validateRange(&value); err != nil {
+	for _, value := range []string{`["2026-01-01 00:00:00+00","2026-01-02 00:00:00+00")`, `["2026-01-01T00:00:00Z","2026-01-02T00:00:00Z")`, `(,"2026-01-02 00:00:00+00"]`, `(,)`} {
+		if err := ValidateTimeRange(&value); err != nil {
 			t.Fatalf("合法范围 %s: %v", value, err)
 		}
 	}
 	for _, value := range []string{"empty", "invalid", `["2026-01-02 00:00:00+00","2026-01-01 00:00:00+00")`} {
-		if !errors.Is(validateRange(&value), gorm.ErrInvalidData) {
+		if !errors.Is(ValidateTimeRange(&value), gorm.ErrInvalidData) {
 			t.Fatalf("应拒绝范围 %s", value)
 		}
 	}
