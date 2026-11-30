@@ -91,6 +91,7 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB) {
 		linkService        *link.LinkService
 		channelService     *channel.ChannelService
 		eventCreateService *createservice.EventCreateService
+		ruleCreateService  *createservice.RuleCreateService
 	)
 	if connection != nil {
 		memoryService = memory.NewMemoryService(memory.NewMemoryRepository(connection))
@@ -101,6 +102,7 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB) {
 		linkService = link.NewLinkService(link.NewLinkRepository(connection))
 		channelService = channel.NewChannelService(channel.NewChannelRepository(connection))
 		eventCreateService = createservice.NewEventCreateService(connection, memoryService, eventService)
+		ruleCreateService = createservice.NewRuleCreateService(connection, memoryService, ruleService)
 	}
 	domainRoutes := router.Group("/api/domain")
 	memory.NewMemoryHandler(memoryService).RegisterRoutes(domainRoutes)
@@ -112,4 +114,5 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB) {
 	channel.NewChannelHandler(channelService).RegisterRoutes(domainRoutes)
 	appRoutes := router.Group("/api/app")
 	createhandler.NewEventCreateHandler(eventCreateService).RegisterRoutes(appRoutes)
+	createhandler.NewRuleCreateHandler(ruleCreateService).RegisterRoutes(appRoutes)
 }
