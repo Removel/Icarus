@@ -98,16 +98,18 @@ func run() error {
 // registerRoutes 在组合入口装配依赖，两个前缀只在此处设置，不保留旧根路径别名。
 func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.DocumentStore) {
 	var (
-		memoryService       *memory.MemoryService
-		entityService       *entity.EntityService
-		eventService        *event.EventService
-		ruleService         *rule.RuleService
-		knowledgeService    *knowledge.KnowledgeService
-		linkService         *link.LinkService
-		channelService      *channel.ChannelService
-		eventCreateService  *createservice.EventCreateService
-		ruleCreateService   *createservice.RuleCreateService
-		entityCreateService *createservice.EntityCreateService
+		memoryService        *memory.MemoryService
+		entityService        *entity.EntityService
+		eventService         *event.EventService
+		ruleService          *rule.RuleService
+		knowledgeService     *knowledge.KnowledgeService
+		linkService          *link.LinkService
+		channelService       *channel.ChannelService
+		eventCreateService   *createservice.EventCreateService
+		ruleCreateService    *createservice.RuleCreateService
+		entityCreateService  *createservice.EntityCreateService
+		channelCreateService *createservice.ChannelCreateService
+		linkCreateService    *createservice.LinkCreateService
 	)
 	if connection != nil {
 		memoryService = memory.NewMemoryService(memory.NewMemoryRepository(connection))
@@ -120,6 +122,8 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 		eventCreateService = createservice.NewEventCreateService(connection, memoryService, eventService)
 		ruleCreateService = createservice.NewRuleCreateService(connection, memoryService, ruleService)
 		entityCreateService = createservice.NewEntityCreateService(connection, memoryService, entityService)
+		channelCreateService = createservice.NewChannelCreateService(connection, channelService)
+		linkCreateService = createservice.NewLinkCreateService(connection, memoryService, channelService, linkService)
 	}
 	knowledgeCreateService := createservice.NewKnowledgeCreateService(connection, memoryService, knowledgeService, docStore)
 	domainRoutes := router.Group("/api/domain")
@@ -135,4 +139,6 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 	createhandler.NewRuleCreateHandler(ruleCreateService).RegisterRoutes(appRoutes)
 	createhandler.NewEntityCreateHandler(entityCreateService).RegisterRoutes(appRoutes)
 	createhandler.NewKnowledgeCreateHandler(knowledgeCreateService).RegisterRoutes(appRoutes)
+	createhandler.NewChannelCreateHandler(channelCreateService).RegisterRoutes(appRoutes)
+	createhandler.NewLinkCreateHandler(linkCreateService).RegisterRoutes(appRoutes)
 }

@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/dto"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 )
 
@@ -82,6 +83,79 @@ func WriteCreate(ctx context.Context, db *gorm.DB, memoryService *memory.MemoryS
 			Stage: "commit", Outcome: "unknown", IDs: ids(), Cause: err,
 			Issues: []dto.CreateIssue{{ObjectType: objectType, Path: "", Reason: "事务提交结果无法确认", Suggestion: "先按返回的 ID 核对数据库，勿直接重复创建"}},
 		}
+	}
+	closed = true
+	return nil
+}
+
+// WriteStandalone 为不写 memory 主表的独立对象（如 channel、link）提供统一事务生命周期与安全错误封装。
+func WriteStandalone(ctx context.Context, db *gorm.DB, objectType string, batch bool, writeFn func(tx *gorm.DB) error) error {
+	if db == nil {
+		return UnavailableCreate(objectType)
+	}
+	tx := db.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return &dto.CreateError{
+			Stage: "begin", Outcome: "not_applied", Cause: tx.Error,
+			Issues: []dto.CreateIssue{{ObjectType: objectType, Path: "", Reason: "无法开启创建事务"}},
+		}
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			tx.Rollback()
+		}
+	}()
+
+	if err := writeFn(tx); err != nil {
+		var existing *dto.CreateError
+		var structured *apperr.Error
+		hasDetails := false
+		if errors.As(err, &existing) {
+			hasDetails = true
+		} else if errors.As(err, &structured) {
+			if det, ok := structured.Details.(*dto.CreateError); ok && det != nil {
+				existing = det
+				hasDetails = true
+			}
+		}
+
+		rbErr := tx.Rollback().Error
+		closed = true
+		if hasDetails {
+			if rbErr != nil {
+				existing.Outcome = "unknown"
+				existing.Cause = errors.Join(existing.Cause, rbErr)
+			}
+			return err
+		}
+
+		issue := dto.CreateIssue{
+			ObjectType: objectType,
+			Reason:     objectType + " 写入失败",
+			Suggestion: "根据业务码检查冲突或存储状态后重新提交",
+		}
+		if batch {
+			issue.Suggestion = "根据业务码检查冲突或存储状态后重新提交整组请求"
+		}
+		failure := &dto.CreateError{
+			Stage: "write_" + objectType, Outcome: "rolled_back",
+			Issues: []dto.CreateIssue{issue}, Cause: err,
+		}
+		if rbErr != nil {
+			failure.Outcome = "unknown"
+			failure.Cause = errors.Join(err, rbErr)
+			failure.Issues[0].Suggestion = "回滚结果无法确认；先核对数据库状态，勿直接重复创建"
+		}
+		return apperr.WithDetails(failure, failure)
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		failure := &dto.CreateError{
+			Stage: "commit", Outcome: "unknown", Cause: err,
+			Issues: []dto.CreateIssue{{ObjectType: objectType, Path: "", Reason: "事务提交结果无法确认", Suggestion: "先核对数据库状态，勿直接重复创建"}},
+		}
+		return apperr.WithDetails(failure, failure)
 	}
 	closed = true
 	return nil

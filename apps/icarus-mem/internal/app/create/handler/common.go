@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/dto"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/response"
 )
 
@@ -75,4 +76,33 @@ func createDecodeFailure(c *gin.Context, err error, index *int, objectType strin
 		Stage: "decode", Outcome: "not_applied", Cause: err,
 		Issues: []dto.CreateIssue{{ObjectType: objectType, Index: index, Path: path, Reason: reason, Suggestion: "按接口字段提供单个有效 JSON 对象，不要传入身份、状态或层级字段"}},
 	})
+}
+
+func bindCreateRequestErr(c *gin.Context, request any, objectType string) error {
+	if err := decodeCreateRequest(c.Request.Body, request); err != nil {
+		return decodeCreateErr(err, nil, objectType)
+	}
+	return nil
+}
+
+func decodeCreateErr(err error, index *int, objectType string) error {
+	code, reason := apperr.CodeInvalidRequestBody, err.Error()
+	if errors.Is(err, io.EOF) {
+		code, reason = apperr.CodeMissingArgument, "缺少 JSON 请求体"
+	}
+	path := decodeErrorField(err, "")
+	if index != nil {
+		prefix := fmt.Sprintf("items[%d]", *index)
+		if path != "" {
+			prefix += "." + path
+		}
+		path = prefix
+	}
+	return &apperr.Error{
+		Code: code, Message: "创建请求格式错误", Cause: err,
+		Details: &dto.CreateError{
+			Stage: "decode", Outcome: "not_applied", Cause: err,
+			Issues: []dto.CreateIssue{{ObjectType: objectType, Index: index, Path: path, Reason: reason, Suggestion: "按接口字段提供单个有效 JSON 对象，不要传入身份、状态或层级字段"}},
+		},
+	}
 }
