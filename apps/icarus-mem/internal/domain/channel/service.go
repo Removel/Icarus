@@ -42,6 +42,14 @@ func (s *ChannelService) GetBatch(ctx context.Context, tx *gorm.DB, ids []uuid.U
 	return s.repo.GetBatch(ctx, tx, ids)
 }
 
+func (s *ChannelService) FindActiveByNames(ctx context.Context, tx *gorm.DB, names []string) ([]Channel, error) {
+	return s.repo.FindActiveByNames(ctx, tx, names)
+}
+
+func (s *ChannelService) GetBatchActiveForShare(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Channel, error) {
+	return s.repo.GetBatchActiveForShare(ctx, tx, ids)
+}
+
 func (s *ChannelService) List(ctx context.Context, tx *gorm.DB, status string, page, limit int) ([]Channel, int64, error) {
 	return s.repo.List(ctx, tx, status, page, limit)
 }

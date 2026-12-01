@@ -42,6 +42,10 @@ func (s *LinkService) GetBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UUID
 	return s.repo.GetBatch(ctx, tx, ids)
 }
 
+func (s *LinkService) FindActiveDuplicates(ctx context.Context, tx *gorm.DB, keys []LinkKey) ([]Link, error) {
+	return s.repo.FindActiveDuplicates(ctx, tx, keys)
+}
+
 func (s *LinkService) List(ctx context.Context, tx *gorm.DB, status string, page, limit int) ([]Link, int64, error) {
 	return s.repo.List(ctx, tx, status, page, limit)
 }

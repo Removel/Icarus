@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // MemoryRepository 仅操作 memory 主表，不负责跨表一致性或事务编排。
@@ -82,6 +83,38 @@ func (r *MemoryRepository) GetBatch(ctx context.Context, tx *gorm.DB, ids []uuid
 	}
 	err = query.Where("id IN ? AND status = ?", ids, "active").
 		Order("created_at DESC").Order("id DESC").Find(&items).Error
+	return items, err
+}
+
+// GetBatchActiveForShare 按 UUID 升序加行级共享锁并读取活跃记忆元数据，用于关系端点防并发失效校验。
+func (r *MemoryRepository) GetBatchActiveForShare(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Memory, error) {
+	items := make([]Memory, 0)
+	if len(ids) == 0 {
+		return items, nil
+	}
+	seen := make(map[uuid.UUID]bool, len(ids))
+	sorted := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			return nil, gorm.ErrInvalidData
+		}
+		if !seen[id] {
+			seen[id] = true
+			sorted = append(sorted, id)
+		}
+	}
+	if len(sorted) > 100 {
+		return nil, gorm.ErrInvalidData
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].String() < sorted[j].String() })
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if tx != nil {
+		query = query.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	err = query.Where("id IN ? AND status = ?", sorted, "active").Order("id ASC").Find(&items).Error
 	return items, err
 }
 

@@ -47,6 +47,10 @@ func (s *MemoryService) GetBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UU
 	return s.repo.GetBatch(ctx, tx, ids)
 }
 
+func (s *MemoryService) GetBatchActiveForShare(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Memory, error) {
+	return s.repo.GetBatchActiveForShare(ctx, tx, ids)
+}
+
 func (s *MemoryService) List(ctx context.Context, tx *gorm.DB, kind, status, tier string, page, limit int) ([]Memory, int64, error) {
 	return s.repo.List(ctx, tx, kind, status, tier, page, limit)
 }

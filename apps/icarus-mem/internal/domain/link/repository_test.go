@@ -44,3 +44,50 @@ func TestLinkRepositoryHardDelete(t *testing.T) {
 		t.Fatalf("必须拒绝空批量硬删除: %v", err)
 	}
 }
+
+func TestLinkRepositoryFindActiveDuplicates(t *testing.T) {
+	tx, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=test"), &gorm.Config{
+		DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sql string
+	var vars []any
+	if err := tx.Callback().Query().After("gorm:query").Register("test:capture", func(db *gorm.DB) {
+		sql = db.Statement.SQL.String()
+		vars = append([]any(nil), db.Statement.Vars...)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := NewLinkRepository(nil)
+	ctx := context.Background()
+
+	if items, err := repo.FindActiveDuplicates(ctx, tx, nil); err != nil || len(items) != 0 {
+		t.Fatalf("空列表期望空切片: items=%v err=%v", items, err)
+	}
+	if _, err := repo.FindActiveDuplicates(ctx, tx, []LinkKey{{FromKind: "bad"}}); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("非法 LinkKey 必须拒绝: %v", err)
+	}
+	tooMany := make([]LinkKey, 101)
+	id1 := uuid.MustParse("01900000-0000-7000-8000-000000000001")
+	id2 := uuid.MustParse("01900000-0000-7000-8000-000000000002")
+	for i := range tooMany {
+		tooMany[i] = LinkKey{FromKind: "memory", FromRef: id1, ToKind: "channel", ToRef: id2, Category: "membership"}
+	}
+	if _, err := repo.FindActiveDuplicates(ctx, tx, tooMany); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("超过 100 条必须拒绝: %v", err)
+	}
+
+	keys := []LinkKey{
+		{FromKind: "memory", FromRef: id1, ToKind: "channel", ToRef: id2, Category: "membership"},
+		{FromKind: "memory", FromRef: id2, ToKind: "memory", ToRef: id1, Category: "related"},
+	}
+	if _, err := repo.FindActiveDuplicates(ctx, tx, keys); err != nil {
+		t.Fatalf("FindActiveDuplicates 失败: %v", err)
+	}
+	if !strings.Contains(sql, "status = $") || !strings.Contains(sql, "from_kind = $") || len(vars) != 11 {
+		t.Fatalf("FindActiveDuplicates SQL 异常: sql=%s vars=%v", sql, vars)
+	}
+}

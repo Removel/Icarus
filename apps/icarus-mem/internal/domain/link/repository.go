@@ -269,6 +269,60 @@ func (r *LinkRepository) DeleteBatch(ctx context.Context, tx *gorm.DB, ids []uui
 	return nil
 }
 
+// LinkKey 用于唯一标识一组有向语义关系五元组。
+type LinkKey struct {
+	FromKind string
+	FromRef  uuid.UUID
+	ToKind   string
+	ToRef    uuid.UUID
+	Category string
+}
+
+// FindActiveDuplicates 批量查询已存在的活跃关系记录；空输入返回空切片。
+func (r *LinkRepository) FindActiveDuplicates(ctx context.Context, tx *gorm.DB, keys []LinkKey) ([]Link, error) {
+	items := make([]Link, 0)
+	if len(keys) == 0 {
+		return items, nil
+	}
+	if len(keys) > 100 {
+		return nil, gorm.ErrInvalidData
+	}
+	seen := make(map[LinkKey]bool, len(keys))
+	unique := make([]LinkKey, 0, len(keys))
+	for _, k := range keys {
+		if (k.FromKind != "memory" && k.FromKind != "channel") ||
+			(k.ToKind != "memory" && k.ToKind != "channel") ||
+			k.FromRef == uuid.Nil || k.ToRef == uuid.Nil {
+			return nil, gorm.ErrInvalidData
+		}
+		switch k.Category {
+		case "related", "identity", "attribute", "evolution", "membership":
+		default:
+			return nil, gorm.ErrInvalidData
+		}
+		if !seen[k] {
+			seen[k] = true
+			unique = append(unique, k)
+		}
+	}
+
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	orGroup := query.Session(&gorm.Session{NewDB: true})
+	for i, k := range unique {
+		cond := "from_kind = ? AND from_ref = ? AND to_kind = ? AND to_ref = ? AND category = ?"
+		if i == 0 {
+			orGroup = orGroup.Where(cond, k.FromKind, k.FromRef, k.ToKind, k.ToRef, k.Category)
+		} else {
+			orGroup = orGroup.Or(cond, k.FromKind, k.FromRef, k.ToKind, k.ToRef, k.Category)
+		}
+	}
+	err = query.Where("status = ?", "active").Where(orGroup).Order("id ASC").Find(&items).Error
+	return items, err
+}
+
 func validateIDs(ids []uuid.UUID) error {
 	if len(ids) > 100 {
 		return gorm.ErrInvalidData

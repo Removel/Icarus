@@ -3,9 +3,11 @@ package channel
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ChannelRepository 仅访问本表，连接由构造函数注入，事务始终由调用方管理。
@@ -96,6 +98,71 @@ func (r *ChannelRepository) GetBatch(ctx context.Context, tx *gorm.DB, ids []uui
 		return nil, err
 	}
 	err = query.Where("id IN ?", ids).Where("status = ?", "active").Order("created_at DESC").Order("id DESC").Find(&items).Error
+	return items, err
+}
+
+// FindActiveByNames 按名称集合查询活跃记录；空输入返回空切片。
+func (r *ChannelRepository) FindActiveByNames(ctx context.Context, tx *gorm.DB, names []string) ([]Channel, error) {
+	items := make([]Channel, 0)
+	if len(names) == 0 {
+		return items, nil
+	}
+	unique := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, raw := range names {
+		if strings.ContainsRune(raw, 0) {
+			return nil, gorm.ErrInvalidData
+		}
+		name := strings.TrimSpace(raw)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		unique = append(unique, name)
+	}
+	if len(unique) == 0 {
+		return items, nil
+	}
+	if len(unique) > 100 {
+		return nil, gorm.ErrInvalidData
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	err = query.Where("name IN ?", unique).Where("status = ?", "active").Order("id ASC").Find(&items).Error
+	return items, err
+}
+
+// GetBatchActiveForShare 按 UUID 升序加行级共享锁并读取活跃记录，用于跨表引用并发校验。
+func (r *ChannelRepository) GetBatchActiveForShare(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Channel, error) {
+	items := make([]Channel, 0)
+	if len(ids) == 0 {
+		return items, nil
+	}
+	seen := make(map[uuid.UUID]bool, len(ids))
+	sorted := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			return nil, gorm.ErrInvalidData
+		}
+		if !seen[id] {
+			seen[id] = true
+			sorted = append(sorted, id)
+		}
+	}
+	if len(sorted) > 100 {
+		return nil, gorm.ErrInvalidData
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].String() < sorted[j].String() })
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if tx != nil {
+		query = query.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	err = query.Where("id IN ?", sorted).Where("status = ?", "active").Order("id ASC").Find(&items).Error
 	return items, err
 }
 
