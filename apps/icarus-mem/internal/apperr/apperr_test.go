@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -24,6 +25,8 @@ func TestResolveSentinels(t *testing.T) {
 		{"未配置数据库", gorm.ErrInvalidDB, 900002, "未配置数据服务", false},
 		{"重复键", gorm.ErrDuplicatedKey, 100005, "资源冲突", false},
 		{"外键冲突", gorm.ErrForeignKeyViolated, 100005, "资源冲突", false},
+		{"PostgreSQL唯一约束", &pgconn.PgError{Code: "23505", Message: "duplicate key value violates unique constraint"}, 100005, "资源冲突", false},
+		{"PostgreSQL外键约束", &pgconn.PgError{Code: "23503", Message: "violates foreign key constraint"}, 100005, "资源冲突", false},
 		{"超时", context.DeadlineExceeded, 900003, "操作超时或已取消", false},
 		{"取消", context.Canceled, 900003, "操作超时或已取消", false},
 		{"文档存储", ErrDocumentStore, 900006, "知识文档存储异常", true},
@@ -33,6 +36,10 @@ func TestResolveSentinels(t *testing.T) {
 		{"文档冲突", ErrDocumentConflict, 100005, "资源冲突", false},
 		{"文件过大", ErrDocumentTooLarge, 100001, "参数错误", false},
 		{"非法路径", ErrInvalidDocumentPath, 100001, "参数错误", false},
+		{"图存储", ErrGraphStore, 900005, "关系查询服务异常", true},
+		{"图记录不存在", ErrGraphNotFound, 200001, "资源不存在", false},
+		{"图冲突", ErrGraphConflict, 100005, "资源冲突", false},
+		{"非法图标识符", ErrInvalidGraphIdentifier, 100001, "参数错误", false},
 		{"未知错误脱敏", errors.New("SELECT secret FROM /private/wiki; postgres://user:password@host"), 900004, "数据存储服务异常", true},
 	}
 	for _, tt := range tests {
@@ -89,6 +96,7 @@ func TestResolveSafeDefaultMessages(t *testing.T) {
 		{CodeServiceUnavailable, "未配置数据服务", false},
 		{CodeOperationTimeout, "操作超时或已取消", false},
 		{CodeDatabaseError, "数据存储服务异常", true},
+		{CodeGraphStoreError, "关系查询服务异常", true},
 		{CodeDocumentStoreError, "知识文档存储异常", true},
 		{600099, "服务内部错误", false},
 	}

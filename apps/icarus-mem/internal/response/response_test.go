@@ -36,6 +36,7 @@ func TestServiceFailureWithDetails(t *testing.T) {
 		{"旧约束冲突", gorm.ErrForeignKeyViolated, nil, CodeResourceConflict, "资源冲突", nil, false},
 		{"旧上下文取消", context.Canceled, nil, CodeOperationTimeout, "操作超时或已取消", nil, false},
 		{"文档存储错误记录内部原因", apperr.WithDetails(fmt.Errorf("/secret/wiki git output: %w", apperr.ErrDocumentStore), resolvedDetails), nil, CodeDocumentStoreError, "知识文档存储异常", resolvedDetails, true},
+		{"图存储错误记录内部原因", apperr.WithDetails(fmt.Errorf("falkordb://:pass@127.0.0.1:16379: %w", apperr.ErrGraphStore), resolvedDetails), nil, CodeGraphStoreError, "关系查询服务异常", resolvedDetails, true},
 		{"结构化内部错误", apperr.New(apperr.CodeInternalError, "", errors.New("/secret/wiki")), nil, CodeInternalError, "服务内部错误", nil, true},
 		{"采用结构化详情", apperr.WithDetails(apperr.ErrDocumentConflict, resolvedDetails), nil, CodeResourceConflict, "资源冲突", resolvedDetails, false},
 		{"显式详情优先", apperr.WithDetails(apperr.ErrDocumentConflict, resolvedDetails), explicitDetails, CodeResourceConflict, "资源冲突", explicitDetails, false},

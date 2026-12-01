@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -19,6 +20,7 @@ const (
 	CodeServiceUnavailable = 900002
 	CodeOperationTimeout   = 900003
 	CodeDatabaseError      = 900004
+	CodeGraphStoreError    = 900005
 	CodeDocumentStoreError = 900006
 )
 
@@ -28,6 +30,10 @@ var (
 	ErrDocumentConflict       = errors.New("document already exists")
 	ErrDocumentTooLarge       = errors.New("document exceeds size limit")
 	ErrInvalidDocumentPath    = errors.New("invalid document path")
+	ErrGraphStore             = errors.New("graph store error")
+	ErrGraphNotFound          = errors.New("graph record not found")
+	ErrGraphConflict          = errors.New("graph constraint conflict")
+	ErrInvalidGraphIdentifier = errors.New("invalid graph identifier")
 )
 
 // Error 携带业务码、安全文案、已脱敏详情与内部错误原因。
@@ -71,7 +77,7 @@ func Resolve(err error, notFoundCode int) (code int, message string, details any
 			if message == "" {
 				message = defaultMessage(code)
 			}
-			return code, message, details, code == CodeInternalError || code == CodeDatabaseError || code == CodeDocumentStoreError
+			return code, message, details, code == CodeInternalError || code == CodeDatabaseError || code == CodeGraphStoreError || code == CodeDocumentStoreError
 		}
 		if structured.Cause != nil {
 			code, message, _, internal = Resolve(structured.Cause, notFoundCode)
@@ -79,20 +85,27 @@ func Resolve(err error, notFoundCode int) (code int, message string, details any
 		}
 	}
 
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (pgErr.Code == "23505" || pgErr.Code == "23503") {
+		return CodeResourceConflict, "资源冲突", details, false
+	}
+
 	switch {
 	case errors.Is(err, ErrCompensationIncomplete):
 		return CodeDocumentStoreError, "知识文档存储异常", details, true
-	case errors.Is(err, gorm.ErrRecordNotFound):
+	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, ErrGraphNotFound):
 		return notFoundCode, "资源不存在", details, false
 	case errors.Is(err, gorm.ErrInvalidData), errors.Is(err, gorm.ErrEmptySlice),
-		errors.Is(err, ErrInvalidDocumentPath), errors.Is(err, ErrDocumentTooLarge):
+		errors.Is(err, ErrInvalidDocumentPath), errors.Is(err, ErrDocumentTooLarge), errors.Is(err, ErrInvalidGraphIdentifier):
 		return CodeInvalidArgument, "参数错误", details, false
 	case errors.Is(err, gorm.ErrInvalidDB):
 		return CodeServiceUnavailable, "未配置数据服务", details, false
-	case errors.Is(err, gorm.ErrDuplicatedKey), errors.Is(err, gorm.ErrForeignKeyViolated), errors.Is(err, ErrDocumentConflict):
+	case errors.Is(err, gorm.ErrDuplicatedKey), errors.Is(err, gorm.ErrForeignKeyViolated), errors.Is(err, ErrDocumentConflict), errors.Is(err, ErrGraphConflict):
 		return CodeResourceConflict, "资源冲突", details, false
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return CodeOperationTimeout, "操作超时或已取消", details, false
+	case errors.Is(err, ErrGraphStore):
+		return CodeGraphStoreError, "关系查询服务异常", details, true
 	case errors.Is(err, ErrDocumentStore):
 		return CodeDocumentStoreError, "知识文档存储异常", details, true
 	default:
@@ -120,6 +133,8 @@ func defaultMessage(code int) string {
 		return "操作超时或已取消"
 	case CodeDatabaseError:
 		return "数据存储服务异常"
+	case CodeGraphStoreError:
+		return "关系查询服务异常"
 	case CodeDocumentStoreError:
 		return "知识文档存储异常"
 	default:

@@ -23,6 +23,7 @@ const (
 	CodeServiceUnavailable = apperr.CodeServiceUnavailable
 	CodeOperationTimeout   = apperr.CodeOperationTimeout
 	CodeDatabaseError      = apperr.CodeDatabaseError
+	CodeGraphStoreError    = apperr.CodeGraphStoreError
 	CodeDocumentStoreError = apperr.CodeDocumentStoreError
 )
 
