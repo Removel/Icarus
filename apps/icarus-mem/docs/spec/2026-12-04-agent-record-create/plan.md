@@ -1,392 +1,352 @@
-# 面向 Agent 的记录创建接口草案
+# Agent 记录与多文件知识创建接口实施计划
 
-## 1. 状态、目标与范围
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-本文是待确认的接口设计，不表示已经实现，也不是已批准的实施步骤。现有代码仍是事实基线；本次不修改现状架构文档。
+**Goal:** 在 `apps/icarus-mem` 实现面向 Agent 的两条组合写入接口（`POST /api/app/records` 与多文件 `POST /api/app/records/knowledge`），支持跨类型记忆与临时 `ref` 互连、多文件显式绑定及跨文件联系、有序 `FOR SHARE` 并发校验、自动 `membership` 写入与整批回滚/Git 补偿，并完成 `main.go` 装配。
 
-目标：Agent 一次表达需要记录的语义内容与联系，harness 结合执行环境转换，后端完成多表一致性写入。知识文件使用独立上传入口。
+**Architecture:** 先在 `internal/platform/docstore` 补充单写锁单提交的多文件 `BeginCommitBatch` 与整批 `Rollback` 会话；再在 `internal/app/create/dto` 实现区分 `null` 与省略、逐元素严格解码的普通记录 DTO、多文件知识 DTO 及公共 `RecordLink` 校验器；随后在 `internal/app/create/service` 新增共享端点加锁（先 `memory` 后 `channel`、UUID 升序、每片 `<= 100`）、`attribute` 跨表 `node_type` 核验、`link` 分片批写与 `decay_days` 策略的编排服务；最后由 `internal/app/create/handler` 挂载两条 HTTP 路由并在 `cmd/icarus-mem/main.go` 装配依赖。
 
-### 已确认的决定
+**Tech Stack:** Go `1.27.4`、Gin `v1.12.0`、GORM `v1.31.2`（`gorm.io/gorm/clause`）、`github.com/google/uuid`（UUIDv7）、`internal/platform/docstore`、`internal/apperr`、`internal/response`。
 
-- 普通记录可包含 event、rule、entity/attribute 及联系；一次请求内整体提交，一个失败全部失败。
-- 按类型分组，新增记忆使用请求内临时 ref，联系独立放在 links；可引用已有 memory。
-- channel 由 harness 决定，不由 AI 或后端从正文推断。
-- AI 负责语义内容和分类；harness 负责执行上下文与确定性转换；后端负责身份、存储策略、校验和写入。
-- 来源按 AI 判断与对话标识处理，不增加证据列表、逐消息强绑定或严格来源核验。
-- 重要性由 AI 给等级，harness 转换：normal=0.6、important=0.8、critical=1.0。
-- decay_days 由后端代码策略确定，AI 和 harness 都不提供。
-- knowledge 使用独立文件上传接口，完成文件保存和数据库登记。
-- 本轮不实现请求幂等、防重缓存、请求指纹、请求状态、新表或新增基础设施；不扩展语义去重系统。
+**Spec:** [面向 Agent 的记录创建接口架构设计](./arch.md)
 
-### 本文的具体化建议，尚待整体确认
+> **实现注记（2026-12-04 收尾整理）**：Task 1～6 已全部完成并经独立审查修复收口；按后续代码整理约定，原规划中的 `dto/record_common*` 已合并入 `dto/common*`，原 `service/common*`、`service/record_common.go` 及分散在 `service/{knowledge,link}.go`、`handler/knowledge.go` 的公共辅助函数已分别收口至 `utils/{common,record}.go` 与 `handler/common.go`。
 
-- 新增 POST /api/app/records 与 POST /api/app/records/knowledge。后者与现有 POST /api/app/knowledge 区分，保留所有现有单类型接口契约。
-- 一个普通请求最多创建 100 条记忆，最多提供 100 条显式联系；自动生成的归属联系另计，底层批量调用必要时在同一事务内分片。
-- 知识入口每次上传一个文件并创建一条 knowledge，允许一并创建该知识与已有记忆的联系；不在上传入口创建其他类型的新记忆。
-- harness 传入的 channel_id 必须是本后端 channel.id；若运行环境使用其他标识，由调用侧完成映射，本入口不按名称自动创建或匹配 channel。
+## Global Constraints
 
-## 2. 已有代码与模型依据
+- 全部实现限定在 `apps/icarus-mem` 内，仅使用 Go 标准库与 `apps/icarus-mem/go.mod` 已有依赖，不引入新外部模块，不修改其他应用代码。
+- 保留全部既有单类型创建接口（`POST /api/app/{events,rules,entities,knowledge,channels,links}`）的契约与测试 100% 兼容。
+- 领域层（`internal/domain/*`）保持单表纯净，不跨包导入其他领域或应用层；不在新编排层中嵌套调用既有 `app/create/service`（避免嵌套独立事务）。
+- 不新增表、数据库列、FalkorDB 写图、请求幂等缓存、自动语义去重/合并、后端 LLM 调用或自动向量生成。
+- `decay_days` 内部策略按生命周期设计文档（`revision 502`）固定为：`event=14`（7–30 天区间）、`knowledge=90`（90–180 天区间）、`rule=nil`、`entity=nil`（不衰减）。
+- `ref` 标签校验为：非空白、无 NUL、UTF-8 字符数 `<= 64`、请求内跨分组唯一。
+- 所有单元测试必须在 `DryRun` / 本地临时目录替身下纯离线通过，并通过 `go test -count=1 -race ./...`、`go vet ./...`、`go build` 与 `git diff --check`。
+- 严格遵循 `AGENTS.md`：未经用户明确要求，不得创建分支、提交、amend、rebase 或 push。
 
-- memory 存通用元数据，不存语义正文：internal/domain/memory/model.go。
-- entity/event/rule/knowledge 的 memory_id 共享 memory.id；attribute 是 entity 的 node_type，不是第五种 memory.kind。
-- channel 不在 memory 中保存外键列，归属通过 memory -> channel 的 membership link 表达；memory 与 channel 可多对多。
-- 既有普通创建 DTO：internal/app/create/dto/{event,rule,entity}.go。
-- 既有知识上传：internal/app/create/{dto,handler,service}/knowledge.go；docstore 已负责暂存、文件写入、Git、锁和补偿。
-- HTTP 响应沿用 internal/response/response.go：HTTP 200，code=0 表示成功，失败 data=null，error 为安全详情。
-- 统一创建错误沿用 internal/app/create/dto/common.go：stage、outcome、issues，以及需要时的 ids。
-- 现有 app/create 的单条写入工具各自拥有事务，新组合入口不能逐条调用它们后分别提交；应在应用编排收口同一 tx。
+## Review Focus
 
-原始设计参考：
+1. **分组数组显式 `null` 与逐元素 `DisallowUnknownFields` 精确定位**：Go 原生 `[]T` 无法区分省略与 `"events": null`，且整包解码会丢失未知字段下标。必须保留各分组原始 `json.RawMessage` 切片并逐元素用 `decodeCreateRequest` 解码，确保显式 `null` 返回 `100001`、未知字段精确定位为 `events[0].decay_days` / `links[1].to.foo`（Task 2、Task 3、Task 6 覆盖）。
+2. **百条极限配额下的 200 端点与 200 `link` 写入分片**：`POST /api/app/records` 最多 100 条新记忆 + 100 条显式 `links`，涉及最多 200 个已有 `memory_id`（超 `GetBatchActiveForShare` 100 上限）和最多 200 条 `link`（超 `LinkService.CreateBatch` 100 上限）。必须按每片 `<= 100` 分片加锁与写入（Task 4 覆盖）。
+3. **`attribute` 联系指向已有 `memory_id` 的跨表 `node_type` 核验**：仅有 `memory.GetBatchActiveForShare` 无法判断已有 `entity` 记录是 `node_type=entity` 还是 `node_type=attribute`。编排层必须在同一事务内对 `attribute` 联系涉及的已有端点检查 `memory.kind == "entity"` 并调 `entity.GetBatch` 核实 `from` 为 `entity`、`to` 为 `attribute`（Task 4 覆盖）。
+4. **多文件知识上传的 `file_field` 乱序绑定、同批同名冲突与 `multipart` 限流清理**：必须支持 `metadata` 在全部文件之前或之后任意出现；同批两个未指定 `document_path` 的同名文件 `note.md` 必须自动顺延为 `raw/note.md` 和 `raw/note-1.md` 不自踩冲突；任意解码/大小失败必须清理全部已落盘临时上传文件（Task 1、Task 5、Task 6 覆盖）。
+5. **PG `unknown` 提交状态与 `docstore` 补偿边界**：知识批量上传在 `BeginCommitBatch` 完成后若 PG 校验或写入确定回滚，必须 `BatchCommitSession.Rollback` 原子退回 `HEAD` 与本批全部文件（返回 `outcome="rolled_back"`）；若 PG 提交或回滚 `unknown`，绝不删除已提交的 Git 文件（返回 `outcome="unknown"` + `ids`）（Task 1、Task 5 覆盖）。
 
-- 生命周期：https://tcnyvm7vds2s.feishu.cn/wiki/ESF1wMbnZiZOjbk9fY1cVsHaneh（2026-12-04 核对 revision 502，包含批注）。
-- 七表定义：https://tcnyvm7vds2s.feishu.cn/wiki/G9NawBQKji0JGikCCKEcp0r7n4c（2026-12-04 核对 revision 6）。
+---
 
-## 3. 字段所有权与转换
+### Task 1: 扩展 `docstore` 批量提交与补偿（`BeginCommitBatch`）
 
-### 3.1 AI 工具参数不等同 HTTP DTO
+**Files:**
+- Modify: `apps/icarus-mem/internal/platform/docstore/store.go`
+- Modify: `apps/icarus-mem/internal/platform/docstore/session.go`
+- Modify: `apps/icarus-mem/internal/platform/docstore/store_test.go`
 
-本文只约定工具参数形状与 HTTP 契约，不要求本轮修改某个尚未指定的 harness 应用。harness 转换是调用侧职责，不在记忆后端重新执行，也不引入后端 LLM 调用。
+**Interfaces:**
+- Consumes: `apperr.{ErrDocumentStore, ErrDocumentConflict, ErrInvalidDocumentPath, ErrCompensationIncomplete}`, `StagedDocument`, `SavedDocument`, `NormalizePath`, `SanitizeUploadFilename`
+- Produces in `internal/platform/docstore`:
+  - `type BatchCommitItem struct { Staged *StagedDocument; ExplicitPath *string }`
+  - `type BatchCommitSession interface { Saved() []SavedDocument; Rollback(ctx context.Context) error; Close() error }`
+  - `DocumentStore` 新增方法：`BeginCommitBatch(ctx context.Context, items []BatchCommitItem) (BatchCommitSession, error)`
+  - `func (s *LocalGitStore) BeginCommitBatch(ctx context.Context, items []BatchCommitItem) (BatchCommitSession, error)`
 
-| 参数/字段 | AI 工具侧 | harness -> 后端 | 后端责任 |
-| --- | --- | --- | --- |
-| channel | 不填写 | 必填 channel_id | 校验活跃存在，补齐归属关系 |
-| 来源类别 | 每条记忆及显式联系填写 source_kind，开放非空字符串 | 转为 source，不增加封闭枚举；可做既有类别名转换 | 校验非空、无 NUL，原样保存其类别含义 |
-| 来源引用 | 不填写存储定位 | 顶层 source_ref=当前对话标识 | 回填本次创建的 memory/link.source_ref |
-| 来源可信度 | 不直接填写分数 | 每条新记忆显式提供 source_trust | 校验有限 0..1；link 没有该字段 |
-| 重要性 | 每条新记忆填 importance_level | 转为 importance：normal 0.6 / important 0.8 / critical 1.0 | 校验有限 0..1；link 没有该字段 |
-| 临时 ref | 给新记忆设置短标签，供关系定位 | 保留，不持久化 | 校验唯一，解析成 memory.id |
-| 内容/类型/关系语义 | 提供 | 转换并传递，不重新生成内容 | 结构与业务校验，不做语义推断 |
-| entity/attribute.tier | 本版不要求 AI 直接填 | harness 按明确的调用侧记忆策略显式提供 | 校验 short/mid/long；不与 importance 自动绑定 |
-| event/rule/knowledge.tier | 不填写 | 不填写 | 沿现有明确策略：event=short，rule/knowledge=long |
-| decay_days | 不填写 | 不填写 | 代码中按类型策略确定，并校验正数或 NULL |
-| event.time_text | 可提供自然语言时间表达 | 传递 | 保存，不自动推断绝对时间 |
-| event.time_range | 本版不暴露 PG 范围文本给 AI | 可选，harness 可靠确定时按现有格式传入 | 校验 tstzrange；无法确定时为 NULL |
-| embedding | 不让 AI 生成数值数组 | 普通记忆可选提供既有向量，省略为 NULL | 校验并保存；不在本轮新增自动生成；knowledge 始终 NULL |
-| 文件 | 知识工具选择执行环境提供的 file_ref | 解析句柄，上传实际文件 | 不读取调用方传入的任意服务器路径 |
-| id/kind/status/使用统计/时间戳 | 不填写 | 不填写 | 生成或初始化 |
-| document_revision/content_hash | 不填写 | 不填写 | 由文档保存结果计算和回填 |
+- [x] **Step 1: 在 `store_test.go` 编写 `BeginCommitBatch` 失败测试**
 
-source_ref 是来源对话定位，不是幂等键，也不是关系端点。顶层值由后端应用于本次新行，不修改任何已有端点的来源。
+新增测试覆盖：
+- `TestBeginCommitBatchVersionsAndAutoDeduplicatesNames`：同批提交 3 个文件（2 个同原文件名 `note.md` 无显式路径 + 1 个显式路径 `guides/sub.md`），验证单次 `git commit` 生成、2 个同名文件自动分配 `raw/note.md` 与 `raw/note-1.md`、3 个条目共享同一 `DocumentRevision` 且各自保留独立 `ContentHash`/`DocumentPath`、仓库工作区干净；
+- `TestBeginCommitBatchRejectsDuplicateExplicitAndConflictPaths`：批内显式路径重复或与库内已有文件冲突均返回 `ErrDocumentConflict`，未修改原有文件或留下新 commit；
+- `TestBeginCommitBatchRollbackRestoresHeadAndAllFiles`：成功提交后调用 `session.Rollback(context.Background())` 恢复 `HEAD`、清理索引、删除本次全部新增文件及空父目录，且保留仓库中预先存在的无关文件；
+- `TestBeginCommitBatchPartialPlacementFailureCleansUp`：模拟批量中第 2 个文件发生冲突或写入失败，验证第 1 个已放置文件与暂存索引被完整清理，并释放锁；
+- 保留原有 `TestBeginCommit*` 全部单文件测试不变。
 
-source_trust 的具体取值由 harness 的来源策略负责，沿原始文档的用户直述/观测/推断参考即可，不为本轮建立严格证据验证系统。后端不擅自从开放的 source 文本推导统一默认值。
+- [x] **Step 2: 运行测试确认失败**
 
-entity/attribute 没有既定的统一初始层级，故调用侧必须给出 tier；不得因为重要性高就自动等同长期，也不得为了省参数默认为所有实体 long。调用侧策略没有配置时明确失败，而不是由后端偷偷补值。
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test ./internal/platform/docstore`
+Expected: FAIL（`BatchCommitItem` / `BeginCommitBatch` 未定义）。
 
-后端衰减策略的具体天数在实施时作为内部策略确定，本文不新增参数接口、不把旧 DTO 的必传规则泄漏回高层入口；旧单类型接口仍保留其原契约。
+- [x] **Step 3: 实现 `BeginCommitBatch` 与 `localBatchCommitSession`**
 
-### 3.2 重要性等级
+1. 在 `store.go` 定义 `BatchCommitItem`、`BatchCommitSession`，并在 `DocumentStore` 接口增加 `BeginCommitBatch`；
+2. 在 `LocalGitStore.BeginCommitBatch` 中：
+   - 校验 `len(items) > 0`、`staged != nil`、批内 `staged` 指针/路径不重复；提前 `NormalizePath` 全部显式路径并检测批内规范化重复（返回 `apperr.ErrDocumentConflict`）；
+   - 获取 `s.acquire(ctx)` 锁并按 `s.initialize` 初始化仓库；读取 `parent`；
+   - 维护批内 `planned := map[string]bool{}`：显式路径检查 `s.targetPath(rel)`，自动路径在循环试探 `raw/<name>` 时同时避开 `planned[rel]` 与 `s.targetPath(rel)`；
+   - 创建父目录并逐个 `moveDocument(item.Staged.TempPath, target)`，记录已放置列表；随后执行一次 `git add -- <allRels...>` 与一次 `git commit --only -m "knowledge: add batch" -- <allRels...>`；读取新 `HEAD` 回填每个 `SavedDocument`；
+   - 任意中间失败时，在 `defer` 中按 `commitAttempted` 与已放置文件列表执行补偿（CAS 回退 `HEAD`、对所有已放置路径执行 `git reset parent -- <paths...>` 并删除文件与空父目录）；
+3. 在 `session.go` 实现 `localBatchCommitSession`（`Saved()`、`Rollback(ctx)`、`Close()`），`Rollback` 对 `c.saved` 全部 `DocumentPath` 执行 `git rm --cached`（若 `parent == ""`）或 `git reset parent -- <paths...>` 并删除所有目标文件及空父目录。
 
-- normal：一般信息，映射 0.6。
-- important：重要结果、明确决定或长期约束，映射 0.8。
-- critical：安全、禁忌等遗漏会产生严重后果的信息，映射 1.0。
-- 缺失或非法等级由 harness 明确报错，不静默默认。重要性不是来源可信度，也不是规则服从优先级。
+- [x] **Step 4: 运行测试确认通过**
 
-## 4. 公共关系格式
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test -race ./internal/platform/docstore`
+Expected: PASS。
 
-### 4.1 输入
+---
 
-每条 link 包含：
+### Task 2: 实现公共记录上下文、关系校验器与逐元素严格解码辅助（DTO 公共层）
 
-| 字段 | 规则 |
-| --- | --- |
-| from | 必填端点 |
-| to | 必填端点 |
-| category | related / identity / attribute / evolution / membership |
-| description | 必填，非空白、无 NUL，说明具体关系 |
-| source | harness 从该联系的 source_kind 转换，非空白、无 NUL |
+**Files:**
+- Create: `apps/icarus-mem/internal/app/create/dto/record_common.go`
+- Create: `apps/icarus-mem/internal/app/create/dto/record_common_test.go`
 
-端点必须且只能使用以下一种：
+**Interfaces:**
+- Consumes: `dto.{CreateError, CreateIssue, validateCreateMetadata}`, `memory.MemoryCreateRequest`, `link.LinkKey`, `gorm.ErrInvalidData`
+- Produces in `internal/app/create/dto`:
+  - `type RecordEndpointRef struct { Ref *string \`json:"ref"\`; MemoryID *string \`json:"memory_id"\` }`
+  - `type RecordLinkRequest struct { From RecordEndpointRef \`json:"from"\`; To RecordEndpointRef \`json:"to"\`; Category string \`json:"category"\`; Description string \`json:"description"\`; Source string \`json:"source"\` }`
+  - `type RecordLinkResultResponse struct { Index int \`json:"index"\`; ID uuid.UUID \`json:"id"\` }`
+  - `type RecordMembershipResponse struct { Ref string \`json:"ref"\`; ID uuid.UUID \`json:"id"\` }`
+  - `type RecordEndpointTarget struct { Ref string; MemoryID uuid.UUID; IsLocal bool }`
+  - `type RecordLinkPlan struct { Index int; From RecordEndpointTarget; To RecordEndpointTarget; Category string; Description string; Source string }`
+  - `type RecordNodeMeta struct { Kind string; NodeType string }`
+  - `func ValidateRecordTopContext(channelIDStr, sourceRef, objectType string) (uuid.UUID, string, []CreateIssue)`
+  - `func ValidateRecordRef(ref, objectType, path string, index *int, seen map[string]int) ([]CreateIssue, bool)`
+  - `func DecodeStrictRawSlice(raw json.RawMessage, objectType, fieldPath string) (elems []json.RawMessage, isExplicitNull bool, issue *CreateIssue)`
+  - `func DecodeStrictJSONObject(data []byte, dst any) error`
+  - `func ValidateRecordLinks(links []RecordLinkRequest, pathPrefix string, localRefs map[string]RecordNodeMeta, requireAtLeastOneLocal, forbidAttribute bool) ([]RecordLinkPlan, *CreateError)`
 
-```json
-{"ref": "本次新记忆的临时标签"}
+- [x] **Step 1: 在 `record_common_test.go` 编写失败测试**
+
+测试覆盖：
+- `TestDecodeStrictRawSlice`：省略（`len==0`）返回空切片无错；显式 `null` 返回 `isExplicitNull=true`；非数组返回 `CreateIssue`；合法数组返回各元素原始 `json.RawMessage`；
+- `TestValidateRecordTopContextAndRef`：缺失或空白 `channel_id`/`source_ref`、`uuid.Nil`、含 NUL、空白 `ref`、超 64 字符 `ref`（65 个中文/ASCII 字符拦截，64 个放行）、跨组 `ref` 重复；
+- `TestValidateRecordLinks`：
+  - `from`/`to` 同时填 `ref` 与 `memory_id`、都未填、空白 `ref`、非法/零值 `memory_id` 均返回 `100001` 并精确定位 `links[i].from`/`to`；
+  - 悬空 `ref`、同 `ref` 自环、同 `memory_id` 自环返回 `100001`；
+  - `attribute` 静态检查：`from` 不是 `entity/entity` 或 `to` 不是 `entity/attribute`（含 `event`/`rule`/`knowledge` 作为端点）均返回 `100001`；
+  - `requireAtLeastOneLocal=true` 时两端均为 `memory_id` 返回 `100001`；`forbidAttribute=true` 时 `category=attribute` 返回 `100001`；
+  - 批内重复关系（`(from, to, category)` 相同）返回带 `gorm.ErrDuplicatedKey` 的冲突错误并精确定位后出现的 `links[i]`。
+
+- [x] **Step 2: 运行测试确认失败**
+
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test ./internal/app/create/dto`
+Expected: FAIL（`Record*` 类型与函数未定义）。
+
+- [x] **Step 3: 实现 `internal/app/create/dto/record_common.go`**
+
+按上述接口实现所有公共 DTO 结构、严格解码辅助、上下文与 `ref` 校验、`ValidateRecordLinks`（先收集全部静态 `100001` 错误，无静态错误后再执行批内重边检查返回 `100005`/`gorm.ErrDuplicatedKey`）。注意：`DecodeStrictJSONObject` 使用 `json.NewDecoder` + `DisallowUnknownFields()` 并检查尾随 JSON；`DecodeStrictRawSlice` 通过 `bytes.TrimSpace(raw)` 显式区分 `len == 0`、`bytes.Equal(..., []byte("null"))` 与 JSON 数组。
+
+- [x] **Step 4: 运行测试确认通过**
+
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test -race ./internal/app/create/dto`
+Expected: PASS。
+
+---
+
+### Task 3: 实现普通记录创建 DTO（`POST /api/app/records`）
+
+**Files:**
+- Create: `apps/icarus-mem/internal/app/create/dto/record.go`
+- Create: `apps/icarus-mem/internal/app/create/dto/record_test.go`
+
+**Interfaces:**
+- Consumes: `dto.{CreateError, CreateIssue, validateCreateMetadata, RecordLinkRequest, RecordLinkPlan, RecordLinkResultResponse, RecordMembershipResponse, RecordNodeMeta, ValidateRecordTopContext, ValidateRecordRef, DecodeStrictRawSlice, DecodeStrictJSONObject, ValidateRecordLinks}`, `memory.Memory`, `event.{Event, ValidateTimeRange}`, `rule.Rule`, `entity.Entity`, `attributeContainsNUL`
+- Produces in `internal/app/create/dto`:
+  - `type RecordEventRequest struct { Ref string \`json:"ref"\`; Content string \`json:"content"\`; TimeText *string \`json:"time_text"\`; TimeRange *string \`json:"time_range"\`; Importance *float32 \`json:"importance"\`; SourceTrust *float32 \`json:"source_trust"\`; Source string \`json:"source"\`; Embedding json.RawMessage \`json:"embedding"\` }`
+  - `type RecordRuleRequest struct { Ref string \`json:"ref"\`; Content string \`json:"content"\`; Condition *string \`json:"condition"\`; Importance *float32 \`json:"importance"\`; SourceTrust *float32 \`json:"source_trust"\`; Source string \`json:"source"\`; Embedding json.RawMessage \`json:"embedding"\` }`
+  - `type RecordEntityRequest struct { Ref string \`json:"ref"\`; NodeType string \`json:"node_type"\`; EntityType *string \`json:"entity_type"\`; Name *string \`json:"name"\`; AttrKey *string \`json:"attr_key"\`; AttrValue json.RawMessage \`json:"attr_value"\`; Tier string \`json:"tier"\`; Importance *float32 \`json:"importance"\`; SourceTrust *float32 \`json:"source_trust"\`; Source string \`json:"source"\`; Embedding json.RawMessage \`json:"embedding"\` }`
+  - `type RecordCreateRequest struct { ChannelID string \`json:"channel_id"\`; SourceRef string \`json:"source_ref"\`; Events json.RawMessage \`json:"events"\`; Rules json.RawMessage \`json:"rules"\`; Entities json.RawMessage \`json:"entities"\`; Links json.RawMessage \`json:"links"\` }`
+  - `type RecordMemoryRefResponse struct { Ref string \`json:"ref"\`; MemoryID uuid.UUID \`json:"memory_id"\` }`
+  - `type RecordCreateResponse struct { Events []RecordMemoryRefResponse \`json:"events"\`; Rules []RecordMemoryRefResponse \`json:"rules"\`; Entities []RecordMemoryRefResponse \`json:"entities"\`; Links []RecordLinkResultResponse \`json:"links"\`; Memberships []RecordMembershipResponse \`json:"memberships"\` }`
+  - `type RecordPreparedBatch struct { ChannelID uuid.UUID; SourceRef string; Events []RecordPreparedEvent; Rules []RecordPreparedRule; Entities []RecordPreparedEntity; Links []RecordLinkPlan }`
+  - `func DecodeRecordCreateRequest(reader io.Reader) (*RecordCreateRequest, error)`
+  - `func (r RecordCreateRequest) Prepare(resolveDecay func(kind, tier string) *float32) (*RecordPreparedBatch, error)`
+
+- [x] **Step 1: 在 `record_test.go` 编写失败测试**
+
+测试覆盖：
+- `TestDecodeRecordCreateRequestStrict`：未知顶层字段、尾随内容、嵌套元素未知字段（如 `events[0].decay_days`、`events[0].tier`、`events[0].source_ref`、`events[0].importance_level`、`rules[0].status`、`links[0].importance`）均精确定位报错；
+- `TestRecordCreateRequestPrepareValidation`：
+  - 分组显式 `null`（`"events": null`）、4 个分组全空/省略、记忆总数 `> 100`、纯 `links` `> 100`（合法 1..100 放行）、`events`+`rules`+`entities`+`links` 混合（100 记忆 + 100 `links` 放行）；
+  - 跨组 `ref` 重复定位到后出现条目的 `rules[0].ref` / `entities[0].ref`；
+  - `entity`（禁止 `attr_key` 与显式 `"attr_value": null`）和 `attribute`（允许显式 `"attr_value": null`、禁止漏传与 NUL）规则与既有 `entity.go` 一致；
+  - 向后 `ref` 引用（`links` 引用 `entities` 或 `rules` 后部元素）放行；
+  - `rule.Condition` 纯空白规范化为 `nil`；`event` 固定 `Tier="short"`、`rule` 固定 `Tier="long"`、`decay_days` 通过回调赋值、`source_ref` 统一回填到所有新记忆 `Memory.SourceRef`。
+
+- [x] **Step 2: 运行测试确认失败**
+
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test ./internal/app/create/dto`
+Expected: FAIL（`RecordCreateRequest` 等未定义）。
+
+- [x] **Step 3: 实现 `internal/app/create/dto/record.go`**
+
+实现严格分组解码、各分组字段校验（复用 `validateCreateMetadata`、`event.ValidateTimeRange`、`attributeContainsNUL`）、`ref` 跨组唯一索引建立、`ValidateRecordLinks(..., false, false)` 与响应/准备批次模型构建。注意：`Prepare` 中先用占位的有效 `DecayDays`（如 `json.RawMessage("null")`）复用 `validateCreateMetadata`，最终通过 `resolveDecay(kind, tier)` 计算并校验真实 `Memory.DecayDays`（有限正数或 `nil`）。
+
+- [x] **Step 4: 运行测试确认通过**
+
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test -race ./internal/app/create/dto`
+Expected: PASS。
+
+---
+
+### Task 4: 实现共享记录事务校验、`decay_days` 策略与 `RecordCreateService`
+
+**Files:**
+- Create: `apps/icarus-mem/internal/app/create/service/record_common.go`
+- Create: `apps/icarus-mem/internal/app/create/service/record.go`
+- Create: `apps/icarus-mem/internal/app/create/service/record_test.go`
+
+**Interfaces:**
+- Consumes: `dto.{RecordCreateRequest, RecordPreparedBatch, RecordCreateResponse, RecordLinkPlan, CreateError, CreateIssue}`, `memory.MemoryService`, `channel.ChannelService`, `event.EventService`, `rule.RuleService`, `entity.EntityService`, `link.{Link, LinkKey, LinkService}`, `apperr`, `utils.UnavailableCreate`
+- Produces in `internal/app/create/service`:
+  - `func ResolveRecordDecayDays(kind, tier string) *float32`
+  - `func validateRecordEndpointsInTx(ctx context.Context, tx *gorm.DB, memorySvc *memory.MemoryService, channelSvc *channel.ChannelService, entitySvc *entity.EntityService, linkSvc *link.LinkService, channelID uuid.UUID, localMeta map[string]dto.RecordNodeMeta, links []dto.RecordLinkPlan, linkPathPrefix string) error`
+  - `func buildMembershipLinks(memories []memory.Memory, channelID uuid.UUID, sourceRef string) []link.Link`
+  - `func createLinksInChunks(ctx context.Context, tx *gorm.DB, linkSvc *link.LinkService, items []link.Link) error`
+  - `type RecordCreateService struct { ... }`
+  - `func NewRecordCreateService(db *gorm.DB, memorySvc *memory.MemoryService, channelSvc *channel.ChannelService, eventSvc *event.EventService, ruleSvc *rule.RuleService, entitySvc *entity.EntityService, linkSvc *link.LinkService) *RecordCreateService`
+  - `func (s *RecordCreateService) CreateRecords(ctx context.Context, req dto.RecordCreateRequest) (*dto.RecordCreateResponse, error)`
+
+- [x] **Step 1: 在 `record_test.go` 编写失败测试**
+
+测试覆盖：
+- `TestResolveRecordDecayDays`：`event -> 14`、`knowledge -> 90`、`rule -> nil`、`entity -> nil`；
+- `TestRecordCreateServiceMixedSuccessAndPureLinks`：
+  - 混合创建 `event`+`rule`+`entity`+`attribute`+显式 `links`（含向后 `ref` 和已有 `memory_id`）+自动 `memberships`（`source="harness"`、`source_ref=顶层`、`category="membership"`），验证单事务提交、按固定顺序（`memory -> channel -> entity(若含 attribute) -> link`）查询、返回顺序与 `ref -> memory_id` 一致、所有 5 个响应数组均非 `nil`；
+  - 纯 `links` 模式（无新记忆）不写 `memory`/副表，不生成 `membership`，仅在已有 `memory` 之间写入 `link`；
+- `TestRecordCreateServiceChunked200EndpointsAnd200Links`：
+  - 100 条新记忆 + 100 条引用 200 个不重复已有 `memory_id` 的显式 `links`，验证 `GetBatchActiveForShare` 自动分 2 片（`<= 100`）查询、共 200 条 `link`（100 显式 + 100 `membership`）自动分片写入不超上限；
+- `TestRecordCreateServiceEndpointAndAttributeErrors`：
+  - `channel_id` 不存在/非活跃返回 `100004`；
+  - 已有 `memory_id` 不存在/非活跃返回 `200001` 并精确定位 `links[i].from`/`to`；
+  - `attribute` 联系的已有 `memory_id` 为 `event` 或 `entity.node_type` 不匹配（如 `from` 为 `attribute`、`to` 为 `entity`）返回 `100001`；
+  - 库内 `FindActiveDuplicates` 命中返回 `100005`；
+  - 事务开启前校验失败 `tx.begins == 0`；事务内失败 `tx.rollbacks == 1`；提交或回滚失败升级为 `Outcome="unknown"` 且返回已分配的 `IDs`。
+
+- [x] **Step 2: 运行测试确认失败**
+
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test ./internal/app/create/service`
+Expected: FAIL（`RecordCreateService` 等未定义）。
+
+- [x] **Step 3: 实现 `record_common.go` 与 `record.go`**
+
+1. 在 `record_common.go` 实现 `ResolveRecordDecayDays`、`chunkUUIDs`、`validateRecordEndpointsInTx`、`buildMembershipLinks`（固定 `Description: "归属到当前 channel"`、`Source: "harness"`、`Status: "active"`、`SourceRef: &sourceRef`）、`createLinksInChunks`（每片 `<= 100`）；
+2. 在 `record_common.go` 的 `validateRecordEndpointsInTx` 中：
+   - 收集并按 UUID 升序排序显式 `links` 引用的全部去重 `memory_id`；分片（`<= 100`）调用 `memorySvc.GetBatchActiveForShare`；
+   - 再调用 `channelSvc.GetBatchActiveForShare(ctx, tx, []uuid.UUID{channelID})` 校验活跃 `channel`；
+   - 若同时缺失按既有约定确定主业务码（仅 `memory` 缺 -> `200001`，含 `channel` 缺 -> `100004`），详情全部写入 `CreateError.Issues`；
+   - 收集所有 `Category == "attribute"` 且端点为 `IsLocal == false` 的 `memory_id`：先检查查到的 `memory.Kind == "entity"`，再调 `entitySvc.GetBatch`（分片 `<= 100`）核实 `from` 的 `NodeType == "entity"`、`to` 的 `NodeType == "attribute"`；
+   - 此时本地 `ref` 尚未写入但已确定合法，解析已有端点的 `FindActiveDuplicates` 查询（仅针对**两端均为已有 `memory_id`** 的显式 `links` 即可，因为含新建 UUIDv7 端点的 `link` 不可能已存在库中；分片 `<= 100` 查重，定位冲突条目的 `linkPathPrefix[i]` 返回 `100005`）。
+3. 在 `record.go` 实现 `RecordCreateService.CreateRecords`：开启单一 PG 事务，依次调用 `validateRecordEndpointsInTx` -> `memorySvc.CreateBatch`（回填 UUIDv7 与 `ref -> id` 映射）-> 按非空分组分别调用 `eventSvc`/`ruleSvc`/`entitySvc.CreateBatch` -> 解析显式 `links` + 拼接 `memberships` -> `createLinksInChunks` -> `tx.Commit()`；各阶段失败正确设置 `Stage`、`Outcome`（`not_applied` / `rolled_back` / `unknown`）和已分配的 `IDs`。
+
+- [x] **Step 4: 运行测试确认通过**
+
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test -race ./internal/app/create/service`
+Expected: PASS。
+
+---
+
+### Task 5: 实现多文件知识上传 DTO 与 `RecordKnowledgeService`
+
+**Files:**
+- Create: `apps/icarus-mem/internal/app/create/dto/record_knowledge.go`
+- Create: `apps/icarus-mem/internal/app/create/dto/record_knowledge_test.go`
+- Create: `apps/icarus-mem/internal/app/create/service/record_knowledge.go`
+- Create: `apps/icarus-mem/internal/app/create/service/record_knowledge_test.go`
+
+**Interfaces:**
+- Consumes: `dto.{CreateError, CreateIssue, validateCreateMetadata, RecordLinkRequest, RecordLinkPlan, RecordLinkResultResponse, RecordMembershipResponse, RecordNodeMeta, ValidateRecordTopContext, ValidateRecordRef, DecodeStrictRawSlice, DecodeStrictJSONObject, ValidateRecordLinks}`, `docstore.{DocumentStore, StagedDocument, BatchCommitItem, BatchCommitSession, NormalizePath}`, `knowledge.{Knowledge, KnowledgeResponse, KnowledgeService, NewKnowledgeResponse}`, `memory.{Memory, MemoryService}`, `channel.ChannelService`, `link.LinkService`, `service.{ResolveRecordDecayDays, validateRecordEndpointsInTx, buildMembershipLinks, createLinksInChunks}`
+- Produces in `internal/app/create/dto`:
+  - `type RecordKnowledgeItemRequest struct { Ref string \`json:"ref"\`; FileField string \`json:"file_field"\`; Title string \`json:"title"\`; Description string \`json:"description"\`; Tags []string \`json:"tags"\`; Importance *float32 \`json:"importance"\`; SourceTrust *float32 \`json:"source_trust"\`; Source string \`json:"source"\`; DocumentPath *string \`json:"document_path"\` }`
+  - `type RecordKnowledgeRequest struct { ChannelID string \`json:"channel_id"\`; SourceRef string \`json:"source_ref"\`; Items json.RawMessage \`json:"items"\`; Links json.RawMessage \`json:"links"\` }`
+  - `type RecordKnowledgeSummary struct { Title string \`json:"title"\`; DocumentPath string \`json:"document_path"\`; DocumentRevision string \`json:"document_revision"\`; ContentHash string \`json:"content_hash"\` }`
+  - `type RecordKnowledgeItemResponse struct { Ref string \`json:"ref"\`; MemoryID uuid.UUID \`json:"memory_id"\`; Knowledge RecordKnowledgeSummary \`json:"knowledge"\` }`
+  - `type RecordKnowledgeResponse struct { Items []RecordKnowledgeItemResponse \`json:"items"\`; Links []RecordLinkResultResponse \`json:"links"\`; Memberships []RecordMembershipResponse \`json:"memberships"\` }`
+  - `func DecodeRecordKnowledgeRequest(data []byte) (*RecordKnowledgeRequest, error)`
+  - `func (r RecordKnowledgeRequest) Prepare(resolveDecay func(kind, tier string) *float32) (*RecordKnowledgePreparedBatch, error)`
+- Produces in `internal/app/create/service`:
+  - `type UploadedKnowledgeFile struct { FieldName string; Filename string; Content io.Reader }`
+  - `type RecordKnowledgeService struct { ... }`
+  - `func NewRecordKnowledgeService(db *gorm.DB, memorySvc *memory.MemoryService, channelSvc *channel.ChannelService, knowledgeSvc *knowledge.KnowledgeService, linkSvc *link.LinkService, docStore docstore.DocumentStore) *RecordKnowledgeService`
+  - `func (s *RecordKnowledgeService) Available() error`
+  - `func (s *RecordKnowledgeService) MaxFileBytes() int64`
+  - `func (s *RecordKnowledgeService) CreateKnowledgeRecords(ctx context.Context, req dto.RecordKnowledgeRequest, files map[string]UploadedKnowledgeFile) (*dto.RecordKnowledgeResponse, error)`
+
+- [x] **Step 1: 编写 `record_knowledge_test.go`（DTO 与 Service）失败测试**
+
+测试覆盖：
+- DTO（`dto/record_knowledge_test.go`）：
+  - `items` 为空/`null`/`> 20` 拦截；`file_field` 为空、为 `"metadata"`、批内重复拦截；
+  - `items[i]` 禁止 `tier`、`decay_days`、`embedding`、`document_revision`、`content_hash`、`file_ref`；
+  - `document_path` 越界或批内规范化后重复（返回 `100005`）；
+  - `links`：允许本次文件间相互关联和文件关联已有 `memory_id`；拒绝两端均为已有 `memory_id`、拒绝自环、拒绝 `category="attribute"`、拒绝悬空 `ref`、拒绝批内重边；
+- Service（`service/record_knowledge_test.go`）：
+  - 1 个与 3 个文件（含 2 个同名文件 + 1 个显式路径 + 文件间 `link` + 文件到已有 `memory_id` `link`）成功落盘、单次 Git commit、PG 单事务写入 `memory`+`knowledge`+`links`+`memberships`，所有响应字段回填真实版本/指纹；
+  - 缺失匹配文件（`100002`）、多余未声明文件（`100003`）、空文件（`100001`）、单文件超限（`100001`）；
+  - `BeginCommitBatch` 冲突返回 `100005`（`Outcome="not_applied"`）；
+  - PG 校验缺失 `channel`/`memory` 或写表失败时触发 `BatchCommitSession.Rollback` 清理本批全部新增文件与 Git commit，返回 `Outcome="rolled_back"`；
+  - PG 提交结果未知或 `Rollback` 失败时返回 `Outcome="unknown"` 且保留文件与 Git commit 不误删，所有 staging 临时文件清理干净。
+
+- [x] **Step 2: 运行测试确认失败**
+
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test ./internal/app/create/dto ./internal/app/create/service`
+Expected: FAIL（`RecordKnowledge*` 未定义）。
+
+- [x] **Step 3: 实现 `dto/record_knowledge.go` 与 `service/record_knowledge.go`**
+
+在 `service/record_knowledge.go` 中：
+1. 检查 `Available()`、调用 `req.Prepare(ResolveRecordDecayDays)`；
+2. 核对 `files` map 与 `prepared.Items` 的 `FileField` 一一匹配（缺文件 `100002`，未声明字段 `100003`，空文件名/nil Reader `100002`）；
+3. 逐个无锁调用 `s.docStore.Stage(ctx, f.Filename, f.Content)`（全部挂 `defer staged.Cleanup()`），任意阶段失败映射对应 `stage`（`validate` vs `stage_document`）；
+4. 调用 `s.docStore.BeginCommitBatch(ctx, commitItems)`（挂 `defer session.Close()`），将返回的 `SavedDocument` 回填各 `knowledge` 的 `DocumentPath`/`DocumentRevision`/`ContentHash`；
+5. 开启单一 PG 事务，依次调用 `validateRecordEndpointsInTx`（prefix `"metadata.links"`）-> `memorySvc.CreateBatch` -> `knowledgeSvc.CreateBatch` -> 解析 `links` + 拼接 `memberships` -> `createLinksInChunks` -> `tx.Commit()`；
+6. 若 PG 事务确定未提交/已回滚，调用 `session.Rollback(context.WithoutCancel(ctx))` 并按结果决定 `Outcome="rolled_back"` 或 `"unknown"`；若 PG 提交/回滚本身 `unknown`，保留 Git 提交直接返回 `Outcome="unknown"` 与已分配 `IDs`。
+
+- [x] **Step 4: 运行测试确认通过**
+
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test -race ./internal/app/create/dto ./internal/app/create/service`
+Expected: PASS。
+
+---
+
+### Task 6: 实现 HTTP Handlers、装配 `cmd/icarus-mem/main.go` 并全量验证
+
+**Files:**
+- Create: `apps/icarus-mem/internal/app/create/handler/record.go`
+- Create: `apps/icarus-mem/internal/app/create/handler/record_test.go`
+- Create: `apps/icarus-mem/internal/app/create/handler/record_knowledge.go`
+- Create: `apps/icarus-mem/internal/app/create/handler/record_knowledge_test.go`
+- Modify: `apps/icarus-mem/cmd/icarus-mem/main.go`
+- Modify: `apps/icarus-mem/cmd/icarus-mem/main_test.go`
+
+**Interfaces:**
+- Consumes: `service.{RecordCreateService, RecordKnowledgeService, UploadedKnowledgeFile}`, `dto.{DecodeRecordCreateRequest, DecodeRecordKnowledgeRequest}`, `response.{Wrap, Success}`, `apperr`
+- Produces in `internal/app/create/handler`:
+  - `type RecordCreateHandler struct { ... }`
+  - `func NewRecordCreateHandler(service *service.RecordCreateService) *RecordCreateHandler`
+  - `func (h *RecordCreateHandler) RegisterRoutes(router gin.IRouter)`（注册 `POST /records`）
+  - `type RecordKnowledgeHandler struct { ... }`
+  - `func NewRecordKnowledgeHandler(service *service.RecordKnowledgeService) *RecordKnowledgeHandler`
+  - `func (h *RecordKnowledgeHandler) RegisterRoutes(router gin.IRouter)`（注册 `POST /records/knowledge`）
+
+- [x] **Step 1: 编写 `handler/record_test.go`、`handler/record_knowledge_test.go` 与 `main_test.go` 失败测试**
+
+测试覆盖：
+- `handler/record_test.go`：
+  - `POST /api/app/records` 解码失败（空体 `100002`、非法 JSON/尾随/未知字段 `100003`、分组显式 `null` `100001`、嵌套未知字段定位 `events[0].decay_days`）、未配置 DB 返回 `900002`、完整写入返回 HTTP 200 + `code=0`；
+- `handler/record_knowledge_test.go`：
+  - `POST /api/app/records/knowledge` 支持 `metadata` 在前、在后或夹在多个文件中间；
+  - 缺失 `metadata`（`100002`）、重复 `metadata` 或文件字段（`100003`）、多余未知表单字段（`100003`）、缺文件名（`100002`）、`metadata` 超 1 MiB（`100001`）、文件数超过 20 个提前截断清理、单文件超限（`100001`）、全部错误路径下 `os.ReadDir(tmp)` 不残留上传临时文件；
+  - 多文件 + 跨文件 `links` 完整请求成功返回 HTTP 200 + `code=0`；
+- `cmd/icarus-mem/main_test.go`：
+  - 验证 `POST /api/app/records` 与 `POST /api/app/records/knowledge` 在无 DB/无 docstore 时均返回 HTTP 200 + `code=900002`，且所有旧路由（`/api/app/events`, `/api/app/knowledge`, `/api/app/channels`, `/api/app/links` 等）保持完全兼容。
+
+- [x] **Step 2: 运行测试确认失败**
+
+Run: `cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem && go test ./internal/app/create/handler ./cmd/icarus-mem`
+Expected: FAIL（新 handler 与路由未注册）。
+
+- [x] **Step 3: 实现 `handler/record.go`、`handler/record_knowledge.go` 并更新 `cmd/icarus-mem/main.go`**
+
+1. `handler/record.go`：用 `response.Wrap` 处理 `POST /records`，调 `dto.DecodeRecordCreateRequest`（失败包成 `*apperr.Error` + `*dto.CreateError` 精确定位 `decode` 阶段字段），再调 `h.service.CreateRecords` 返回 `response.Success`；
+2. `handler/record_knowledge.go`：用 `response.Wrap` 处理 `POST /records/knowledge`，设置总请求体上限 `20*maxFileBytes + metadataLimit + (64 << 10)`，流式逐 part 读取（限制最多 20 个文件 part + 1 个 `metadata` part，所有临时文件通过 `defer` 关闭并 `os.Remove`），严格解码 `metadata`，校验后 `Seek(0, io.SeekStart)` 传给 `h.service.CreateKnowledgeRecords`；
+3. `cmd/icarus-mem/main.go`：在 `registerRoutes` 中构造 `recordCreateService`（仅在 `connection != nil` 时构造，与既有 service 一致）与 `recordKnowledgeService`，在 `appRoutes` 挂载 `NewRecordCreateHandler` 与 `NewRecordKnowledgeHandler`。
+
+- [x] **Step 4: 运行全量验证与检查**
+
+Run:
+```bash
+cd /home/removel-ubuntu/projects/Icarus/apps/icarus-mem
+go test -count=1 -race ./...
+go vet ./...
+go build -o /tmp/icarus-mem-check ./cmd/icarus-mem && rm -f /tmp/icarus-mem-check
+git diff --check
 ```
-
-```json
-{"memory_id": "已有 memory.id 的非零 UUID"}
-```
-
-所有本次新 ref 建立索引后再解析 links，允许向后引用，不要求数组按依赖顺序排列。AI 若需要引用已有 memory，只能选择上下文或召回结果已提供的身份；harness 不根据名称猜测数据库身份。
-
-本版显式端点只支持 memory。channel 归属自动生成，channel 间联系仍使用已有独立接口。普通记录允许只包含已有 memory 之间的新联系；至少有一条新记忆或一条显式联系。
-
-### 4.2 校验及语义
-
-- 端点 kind 最终固定 memory；已有 ID 事务内确认活跃存在，按既有有序 FOR SHARE 查询约定访问。
-- 拒绝自环、批内重复关系及已有 active 重复关系，沿现有业务冲突规则处理；这是已有关系约束，不是新建请求幂等。
-- category 语义沿七表定义：related 为普通关联；identity 是同一现实实体而非账号归属；attribute 是实体 -> 属性；evolution 是旧 -> 新而非因果；membership 是成员 -> 圈层或 channel。
-- 新入口至少落实结构可判断的 attribute 约束：起点为 node_type=entity 的实体，终点为 node_type=attribute 的属性，检查当前请求及已有端点的实际类型。
-- 对 identity 是否真实同一对象、related 描述是否属实等，后端不调用模型判断；不擅自增加 evolution 必须同 kind、唯一前驱/后继或全图无环等限制。
-
-### 4.3 自动归属关系
-
-为每条新 memory 创建一条 link：from_kind=memory、from_ref=新 memory.id、to_kind=channel、to_ref=channel_id、category=membership。
-
-description 使用固定的归属说明；source 使用明确的技术来源标记 harness；source_ref 使用顶层对话标识。无需 AI 生成这些机械性字段。
-
-引用已有 memory 不会为它自动增加 channel 归属，也不改变其已有归属。channel 本身不由本接口创建。
-
-## 5. 普通记录接口
-
-### 5.1 路由
-
-POST /api/app/records，Content-Type: application/json。
-
-### 5.2 AI 工具参数
-
-顶层可包含 events、rules、entities、links，各列表省略等于无该类操作；不接受 knowledge。
-
-每条新记忆共有 AI 字段：ref、importance_level、source_kind，加对应的语义字段。
-
-| 分组 | 语义字段 |
-| --- | --- |
-| events | content 必填；time_text 可选 |
-| rules | content 必填；condition 可选，表示自然语言适用条件 |
-| entities，node_type=entity | node_type、entity_type、name 必填；禁止属性键值 |
-| entities，node_type=attribute | node_type、attr_key、attr_value 必填；禁止 entity_type/name |
-| links | from、to、category、description、source_kind；不填重要性 |
-
-attr_value 沿现有 JSON 语义，显式 JSON null 合法，漏传不合法。实体名称和属性键不是身份、唯一键或 upsert 指令。
-
-### 5.3 后端 HTTP 入参
-
-顶层 channel_id、source_ref 由 harness 提供，均必填。events/rules/entities/links 的结构保留 AI 分组与 ref；harness 将 importance_level/source_kind 转为 importance/source，并为每条新记忆补 source_trust、为 entity/attribute 补 tier。不同时接受 AI 等级和后端数值字段。
-
-字段仍是平铺参数，不增加通用 data/payload 包裹。源模型校验复用现有 DTO/公开类型与领域能力，高层差异显式转换，不改变旧 DTO 的行为。
-
-```json
-{
-  "channel_id": "019b6fc0-0000-7000-8000-000000000001",
-  "source_ref": "conversation-42",
-  "events": [
-    {
-      "ref": "deployment_failure",
-      "content": "本次部署在数据库迁移阶段失败，任务未完成。",
-      "importance": 0.8,
-      "source_trust": 0.85,
-      "source": "task_feedback"
-    }
-  ],
-  "rules": [
-    {
-      "ref": "backup_requirement",
-      "content": "数据库迁移前必须完成备份。",
-      "condition": "执行数据库迁移时",
-      "importance": 0.8,
-      "source_trust": 1.0,
-      "source": "user_statement"
-    }
-  ],
-  "links": [
-    {
-      "from": {"ref": "backup_requirement"},
-      "to": {"ref": "deployment_failure"},
-      "category": "related",
-      "description": "用户针对本次部署失败补充了迁移前备份的要求。",
-      "source": "conversation"
-    }
-  ]
-}
-```
-
-示例 source 字符串仅作示例，不定义封闭枚举。每条 memory 可选 embedding；event 可选 time_range。entity/attribute 必填 tier。顶层 source_ref 统一回填，不在条目中再开放同名覆盖字段。decay_days、内部 ID/状态/统计等字段在该入口拒绝，由后端生成。
-
-严格解码拒绝未知字段及尾随内容；ref 非空、无 NUL，跨分组唯一，建议长度最多 64 个字符。各数组不能为 null；省略或空数组表示没有该类操作。memory 合计 1..100 或纯 links 1..100；显式 links 最多 100。
-
-### 5.4 成功出参
-
-沿用统一响应，按输入分组返回；即使输入省略某组，输出仍给空数组。实体条目对应的 id 统一叫 memory_id，不生成独立 entity_id。
-
-```json
-{
-  "code": 0,
-  "message": "success",
-  "data": {
-    "events": [
-      {"ref": "deployment_failure", "memory_id": "019b6fc0-0000-7000-8000-000000000011"}
-    ],
-    "rules": [
-      {"ref": "backup_requirement", "memory_id": "019b6fc0-0000-7000-8000-000000000012"}
-    ],
-    "entities": [],
-    "links": [
-      {"index": 0, "id": "019b6fc0-0000-7000-8000-000000000021"}
-    ],
-    "memberships": [
-      {"ref": "deployment_failure", "id": "019b6fc0-0000-7000-8000-000000000022"},
-      {"ref": "backup_requirement", "id": "019b6fc0-0000-7000-8000-000000000023"}
-    ]
-  }
-}
-```
-
-每组记忆和显式 links 返回顺序与输入一致，index 为 links 的零基索引；memberships 用 ref 绑定新记忆。不回传全文、向量或内部绝对路径。
-
-### 5.5 处理流程
-
-1. 解码并检查数量、公共上下文、全部内容、ref 唯一性及本地引用；尽量收集可确定的所有字段错误。
-2. 后端计算各条 decay_days，并应用 event/rule 的现有初始层级策略；转换与现有模型相同的值，不静默重新解释字段。
-3. 开始唯一 PG 事务。统一收集当前 channel 及已有端点；沿固定顺序 memory 再 channel、各类 UUID 升序分片查询并加共享锁，确认端点活跃。不能在事务外检查后直接假定其持续有效。
-4. 在同一 tx 中创建全部 memory 与对应副表，回填 UUIDv7，建立 ref -> memory.id 索引。
-5. 解析、校验和创建所有显式关系；补齐所有新 memory 的 membership。查重/锁/批量拆分均在同一事务，不能逐项独立提交。
-6. 提交成功后构造响应；确定失败则整体回滚。提交或回滚无法确认时，返回 outcome=unknown 及可核对的已分配 ID，不伪称回滚成功。
-
-不执行语义相似度去重、自动合并、按名称查找身份、upsert、请求重放去重、FalkorDB 写图或缓存。已有低层创建入口保持原样。
-
-## 6. 知识上传记录接口
-
-### 6.1 路由与边界
-
-POST /api/app/records/knowledge，Content-Type: multipart/form-data。
-
-每次一个文件、一条新 knowledge，以及可选的该知识与已有 memory 的联系。JSON 普通记录与本次上传是两个独立请求，不承诺跨请求整体事务。
-
-### 6.2 AI 工具参数与 harness 转换
-
-AI 提供 ref、title、description、可选 tags、importance_level、source_kind、环境中已知的 file_ref，以及可选 links。AI 不提供真实磁盘路径、channel、来源对话 ID、分数、衰减、文档版本或内容指纹。
-
-harness 读取合法文件句柄并构造 multipart。file_ref 不作为 HTTP 表单字段传入，后端不按这个值读服务器文件；AI 生成文本时，先由执行环境产生实际文件，再使用相同上传流程，本轮不再设计一套 JSON 正文传输协议。
-
-### 6.3 HTTP 入参
-
-只允许两个表单 part，各恰好一次，不要求顺序：
-
-| part | 类型 | 说明 |
-| --- | --- | --- |
-| file | 文件流 | 必填，文件名非空，内容非空 |
-| metadata | JSON 文本 | 必填，严格解码下述元数据 |
-
-metadata：
-
-| 字段 | 规则/来源 |
-| --- | --- |
-| channel_id | harness 注入，活跃 channel.id |
-| source_ref | harness 注入，对话标识 |
-| ref | AI 给本次知识的临时标签 |
-| title | AI 提供，非空白标题 |
-| description | AI 提供，非空白的正文版本简述，不是正文 |
-| tags | AI 可选提供，去空白、去重 |
-| importance | harness 从等级转换 |
-| source | harness 从 AI 来源判断转换 |
-| source_trust | harness 按来源策略提供 |
-| document_path | harness 可选提供，仅合法相对路径；AI 默认不指定服务器存储布局 |
-| links | 可选，公共格式；本地 ref 只能引用这条知识，其余必须为已有 memory_id，且每条联系至少有一端是这条知识 |
-
-```json
-{
-  "channel_id": "019b6fc0-0000-7000-8000-000000000001",
-  "source_ref": "conversation-42",
-  "ref": "migration_guide",
-  "title": "数据库迁移操作说明",
-  "description": "本次整理的数据库迁移、备份与恢复操作说明。",
-  "tags": ["数据库", "迁移"],
-  "importance": 0.8,
-  "source_trust": 0.7,
-  "source": "model_inference",
-  "links": [
-    {
-      "from": {"ref": "migration_guide"},
-      "to": {"memory_id": "019b6fc0-0000-7000-8000-000000000012"},
-      "category": "related",
-      "description": "该文档提供落实迁移前备份规则的操作方法。",
-      "source": "model_inference"
-    }
-  ]
-}
-```
-
-不接受 tier、decay_days、embedding、document_revision、content_hash 或内部状态字段。初始 tier=long；embedding=NULL；半衰期由后端策略确定。
-
-复用已有上传限制：单文件 wiki.max_file_bytes，当前默认 50 MiB；metadata 最大 1 MiB；总请求上限与 multipart 实际开销需要共同控制。空文件拒绝，禁止把全部二进制读入内存；文件 part 可先于 metadata，完整解码前不产生最终文件/Git/数据库业务写入。
-
-未指定 document_path 时沿现有 raw/安全文件名规则自动落盘并顺延重名；显式路径已存在则冲突，不覆盖。拒绝路径越界、保留目录、NUL、符号链接绕过等，复用 docstore 现有约束。document_path 仅是仓库内逻辑相对路径，不是公开 URL。
-
-### 6.4 成功出参
-
-```json
-{
-  "code": 0,
-  "message": "success",
-  "data": {
-    "ref": "migration_guide",
-    "memory_id": "019b6fc0-0000-7000-8000-000000000031",
-    "knowledge": {
-      "title": "数据库迁移操作说明",
-      "document_path": "raw/migration-guide.md",
-      "document_revision": "由文档存储返回的完整 Git commit ID",
-      "content_hash": "由文档存储生成的内容指纹"
-    },
-    "links": [
-      {"index": 0, "id": "019b6fc0-0000-7000-8000-000000000032"}
-    ],
-    "membership": {"id": "019b6fc0-0000-7000-8000-000000000033"}
-  }
-}
-```
-
-示例版本和指纹是说明性占位，实际输出必须是保存结果。单知识必有一个归属关系，显式 links 仍按零基 index 返回。正文不回传、不另存到 PG，不暴露服务器绝对路径。文件下载/读取不在本轮新增接口范围内。
-
-### 6.5 处理流程与补偿
-
-1. 校验依赖、multipart 结构与大小限制；暂存上传流，完整解析 metadata 并做全部静态校验。临时文件可以清理，不代表知识已经创建。
-2. 复用 docstore 流式暂存、内容指纹、写锁和 CommitSession。慢速上传在文档锁之外完成；文档最终提交与 PG 写入保持在受控锁窗口内。
-3. 在统一 PG 事务中按普通入口相同锁序校验 channel、已有端点及可确定的关系类型/冲突，随后完成文档提交、memory + knowledge、显式 links 和 membership 写入；各调用只使用同一 tx。
-4. 文档保存结果回填 document_path/document_revision/content_hash；PG 提交成功后才释放会话并返回成功。
-5. 可确认未提交或已回滚时，调用 docstore 补偿本次文件/Git 修改，清理暂存并放锁；不改动其他已存在文档。
-6. PG 提交结果不确定时保留文件与 Git，不擅自删除可能被已提交记录引用的正文；补偿失败也返回 unknown。
-
-PG 与文件/Git 没有真正的跨存储原子事务：这是复用已有补偿模型，保证确定失败的补偿与结果如实上报，不声称对进程崩溃、磁盘损坏等情形已具备强原子恢复。本轮不为此新增恢复表、Outbox、状态机或后台清理系统。该限制不表示允许正常路径部分成功。
-
-具体文档提交和 PG 事务开启的相对位置、清理细节由实施者在保持上述锁序、补偿和不确定结果语义下确定，优先复用现有 docstore 会话，避免无必要重写；不得宣称已经具备进程崩溃恢复保证。
-
-## 7. 公共错误协议
-
-HTTP 200，code 非零；data=null；error 为 CreateError。保留现有业务码，不另建一套错误编码。
-
-| code | 情况 |
-| --- | --- |
-| 100001 | 字段/数量/范围/引用结构/路径/大小等参数不合法 |
-| 100002 | 缺少请求、必要字段或 file/metadata |
-| 100003 | JSON/multipart 格式、未知字段、重复 part 等解码错误 |
-| 100004 | channel 不存在/非 active 等资源缺失 |
-| 100005 | 既有活跃关系冲突、显式文档路径冲突等 |
-| 200001 | 已有 memory 端点不存在/非 active |
-| 900002 | 数据库或文档存储等创建依赖未就绪 |
-| 900004 | 数据库异常 |
-| 900006 | 文档存储异常 |
-
-错误路径使用调用方请求结构：events[0].content、entities[1].attr_value、links[0].to.ref、metadata.links[0].to.memory_id、file 等。普通接口不再统一写 items[i]。
-
-```json
-{
-  "code": 100001,
-  "message": "参数错误",
-  "data": null,
-  "error": {
-    "stage": "validate",
-    "outcome": "not_applied",
-    "issues": [
-      {
-        "object_type": "link",
-        "index": 0,
-        "path": "links[0].to.ref",
-        "reason": "引用的临时标签不存在",
-        "suggestion": "使用本次请求中已声明的 ref，或提供已有 memory_id"
-      }
-    ]
-  }
-}
-```
-
-outcome：not_applied=未应用；rolled_back=确定已补偿/回滚；unknown=结果无法确认。stage 沿用 decode、validate、begin、stage_document、write_document、write_memory、write_event/rule/entity/knowledge/link、commit 等实际阶段。分配但未确认的 ids 仅供核对，不能当作成功结果。
-
-## 8. 实施约束、验证范围与不做事项
-
-- 只在 apps/icarus-mem 内拥有本轮后端实现。调用侧契约不等于已授权修改其他应用的 harness。
-- handler 只解码/渲染，应用编排持有事务和跨表规则，domain 保持单表能力；不调用自身 HTTP 接口，不嵌套独立提交，不引入反向依赖。
-- 优先复用已有 DTO 校验、领域方法、响应错误、docstore 和事务能力，只扩展有具体调用需求的能力，不为了统一创建框架大改现有代码。
-- source_ref 顶层对话标识、等级转换、来源可信度及 entity tier 的调用侧转换需要在调用者测试覆盖；不把所有外部字段直接暴露为 AI 工具参数。
-- 普通入口重点验证混合类型成功、只建关系、跨组 ref/已有 ID、属性关系、归属、字段错误及整批回滚/unknown。
-- 知识入口重点验证 multipart 两种顺序、单文件与限制、正文版本/指纹、关系和归属同事务、DB 失败补偿以及 unknown 不误删文件。
-- 现有单类型测试与接口需保持兼容。先跑最小影响测试，再全应用测试、编译与 git diff --check；文档阶段不以旧测试通过冒充新接口已实现。
-- 不新增表、数据库列、基础设施、请求幂等、自动语义去重/合并、后端 LLM、自动向量生成、批量知识上传、跨请求事务或图缓存写入。
-- 文档确认后再形成逐步实施计划；未经用户要求不创建分支、不提交、不推送。
+Expected: 全部包测试通过、`go vet` 无输出、`go build` 成功、`git diff --check` 无输出。
