@@ -25,7 +25,7 @@ func NewChannelCreateService(db *gorm.DB, channelService *channel.ChannelService
 func (s *ChannelCreateService) CreateChannel(ctx context.Context, request dto.ChannelCreateRequest) (*dto.ChannelCreateResponse, error) {
 	item, err := request.Model()
 	if err != nil {
-		return nil, withCreateDetails(err)
+		return nil, utils.WithCreateDetails(err)
 	}
 	results, err := s.write(ctx, []channel.Channel{*item}, false)
 	if err != nil {
@@ -37,7 +37,7 @@ func (s *ChannelCreateService) CreateChannel(ctx context.Context, request dto.Ch
 // CreateChannelBatch 全量校验并检查批内及活跃库内重名，任一冲突整批拒绝。
 func (s *ChannelCreateService) CreateChannelBatch(ctx context.Context, requests []dto.ChannelCreateRequest) ([]dto.ChannelCreateResponse, error) {
 	if len(requests) == 0 || len(requests) > 100 {
-		return nil, withCreateDetails(&dto.CreateError{
+		return nil, utils.WithCreateDetails(&dto.CreateError{
 			Stage: "validate", Outcome: "not_applied", Cause: gorm.ErrInvalidData,
 			Issues: []dto.CreateIssue{{ObjectType: "channel", Path: "items", Reason: "一次必须提供 1 到 100 条主题记录", Suggestion: "调整批量条目数后重新提交"}},
 		})
@@ -51,13 +51,13 @@ func (s *ChannelCreateService) CreateChannelBatch(ctx context.Context, requests 
 			if !errors.As(err, &failure) {
 				return nil, err
 			}
-			issues = append(issues, indexCreateIssues(failure.Issues, i)...)
+			issues = append(issues, utils.IndexCreateIssues(failure.Issues, i)...)
 			continue
 		}
 		items = append(items, *item)
 	}
 	if len(issues) > 0 {
-		return nil, withCreateDetails(&dto.CreateError{Stage: "validate", Outcome: "not_applied", Issues: issues, Cause: gorm.ErrInvalidData})
+		return nil, utils.WithCreateDetails(&dto.CreateError{Stage: "validate", Outcome: "not_applied", Issues: issues, Cause: gorm.ErrInvalidData})
 	}
 
 	seen := make(map[string]int, len(items))
@@ -83,7 +83,7 @@ func (s *ChannelCreateService) CreateChannelBatch(ctx context.Context, requests 
 
 func (s *ChannelCreateService) write(ctx context.Context, items []channel.Channel, batch bool) ([]dto.ChannelCreateResponse, error) {
 	if s == nil || s.db == nil || s.channel == nil {
-		return nil, withCreateDetails(utils.UnavailableCreate("channel"))
+		return nil, utils.WithCreateDetails(utils.UnavailableCreate("channel"))
 	}
 	names := make([]string, len(items))
 	for i := range items {
@@ -127,7 +127,7 @@ func (s *ChannelCreateService) write(ctx context.Context, items []channel.Channe
 		return s.channel.CreateBatch(ctx, tx, items)
 	})
 	if err != nil {
-		return nil, withCreateDetails(err)
+		return nil, utils.WithCreateDetails(err)
 	}
 
 	results := make([]dto.ChannelCreateResponse, len(items))

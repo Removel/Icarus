@@ -6,8 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
-	"strings"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 
@@ -48,12 +47,7 @@ func decodeCreateRequest(reader io.Reader, request any) error {
 }
 
 func decodeErrorField(err error, defaultPath string) string {
-	var typeError *json.UnmarshalTypeError
-	if errors.As(err, &typeError) {
-		return typeError.Field
-	}
-	if quoted, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
-		field, _ := strconv.Unquote(quoted)
+	if field := dto.DecodeJSONErrorField(err); field != "" {
 		return field
 	}
 	return defaultPath
@@ -103,6 +97,56 @@ func decodeCreateErr(err error, index *int, objectType string) error {
 		Details: &dto.CreateError{
 			Stage: "decode", Outcome: "not_applied", Cause: err,
 			Issues: []dto.CreateIssue{{ObjectType: objectType, Index: index, Path: path, Reason: reason, Suggestion: "按接口字段提供单个有效 JSON 对象，不要传入身份、状态或层级字段"}},
+		},
+	}
+}
+
+type knowledgeUploadWriter struct{ io.Writer }
+
+func (w knowledgeUploadWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	if err != nil {
+		err = errors.Join(apperr.ErrDocumentStore, err)
+	}
+	return n, err
+}
+
+func copyKnowledgeUpload(dst io.Writer, src io.Reader, maxFileBytes int64) error {
+	return copyKnowledgeUploadField(dst, src, maxFileBytes, "file")
+}
+
+func copyKnowledgeUploadField(dst io.Writer, src io.Reader, maxFileBytes int64, field string) error {
+	n, err := io.Copy(knowledgeUploadWriter{dst}, io.LimitReader(src, maxFileBytes+1))
+	if err != nil {
+		code := apperr.CodeInvalidRequestBody
+		if errors.Is(err, apperr.ErrDocumentStore) {
+			code = apperr.CodeDocumentStoreError
+		}
+		return knowledgeDecodeError(code, field, err)
+	}
+	if n > maxFileBytes {
+		return knowledgeDecodeError(apperr.CodeInvalidArgument, field, apperr.ErrDocumentTooLarge)
+	}
+	return nil
+}
+
+func knowledgeDecodeError(code int, path string, cause error) error {
+	var maxBytesError *http.MaxBytesError
+	if errors.As(cause, &maxBytesError) {
+		code = apperr.CodeInvalidArgument
+		cause = errors.Join(apperr.ErrDocumentTooLarge, cause)
+	} else {
+		path = decodeErrorField(cause, path)
+	}
+	message := "创建请求格式错误"
+	if code == apperr.CodeDocumentStoreError {
+		message = "知识文档暂存失败"
+	}
+	return &apperr.Error{
+		Code: code, Message: message, Cause: cause,
+		Details: &dto.CreateError{
+			Stage: "decode", Outcome: "not_applied", Cause: cause,
+			Issues: []dto.CreateIssue{{ObjectType: "knowledge", Path: path, Reason: message, Suggestion: "提供合法的 metadata JSON 字段与大小限制内的上传文件"}},
 		},
 	}
 }

@@ -17,14 +17,7 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/docstore"
 )
 
-// withCreateDetails 为统一错误中间件保留创建详情，不改变已有业务码或错误链。
-func withCreateDetails(err error) error {
-	if failure, ok := err.(*dto.CreateError); ok {
-		return apperr.WithDetails(err, failure)
-	}
-	return err
-}
-
+// Package service 编排完整记忆创建；通用辅助逻辑位于 utils。
 type KnowledgeCreateService struct {
 	db        *gorm.DB
 	memory    *memory.MemoryService
@@ -38,7 +31,7 @@ func NewKnowledgeCreateService(db *gorm.DB, memoryService *memory.MemoryService,
 
 func (s *KnowledgeCreateService) Available() error {
 	if s == nil || s.db == nil || s.memory == nil || s.knowledge == nil || s.docStore == nil {
-		return withCreateDetails(utils.UnavailableCreate("knowledge"))
+		return utils.WithCreateDetails(utils.UnavailableCreate("knowledge"))
 	}
 	return nil
 }
@@ -57,10 +50,10 @@ func (s *KnowledgeCreateService) CreateKnowledge(ctx context.Context, request dt
 	}
 	metadata, detail, explicitPath, err := request.Models()
 	if err != nil {
-		return nil, withCreateDetails(err)
+		return nil, utils.WithCreateDetails(err)
 	}
 	if file == nil || strings.TrimSpace(filename) == "" {
-		return nil, withCreateDetails(&dto.CreateError{
+		return nil, utils.WithCreateDetails(&dto.CreateError{
 			Stage: "validate", Outcome: "not_applied", Cause: gorm.ErrInvalidData,
 			Issues: []dto.CreateIssue{{ObjectType: "knowledge", Path: "file", Reason: "必须提供上传文件与非空文件名", Suggestion: "选择知识文档后重新提交"}},
 		})
@@ -118,7 +111,7 @@ func (s *KnowledgeCreateService) CreateKnowledge(ctx context.Context, request dt
 				})
 			}
 		}
-		return nil, withCreateDetails(err)
+		return nil, utils.WithCreateDetails(err)
 	}
 	return &dto.KnowledgeCreateResponse{Memory: memory.NewMemoryResponse(items[0]), Knowledge: knowledge.NewKnowledgeResponse(*detail)}, nil
 }

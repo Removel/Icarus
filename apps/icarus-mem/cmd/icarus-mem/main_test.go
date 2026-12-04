@@ -64,6 +64,41 @@ func TestKnowledgeRouteUnavailable(t *testing.T) {
 	}
 }
 
+func TestRecordsRoutesUnavailable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=unused"), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		connection *gorm.DB
+		path       string
+		body       string
+	}{
+		{"records no db", nil, "/api/app/records", `{"channel_id":"01900000-0000-7000-8000-000000000001","source_ref":"c","events":[{"ref":"e1","content":"事件","importance":0.6,"source_trust":1,"source":"s"}]}`},
+		{"records knowledge no db", nil, "/api/app/records/knowledge", ""},
+		{"records knowledge db without docstore", db, "/api/app/records/knowledge", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := gin.New()
+			router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
+			registerRoutes(router, tc.connection, nil)
+			writer := httptest.NewRecorder()
+			router.ServeHTTP(writer, httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body)))
+			var result struct {
+				Code  int `json:"code"`
+				Error struct {
+					Stage string `json:"stage"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(writer.Body.Bytes(), &result); err != nil || writer.Code != 200 || result.Code != 900002 || result.Error.Stage != "begin" {
+				t.Fatalf("缺少依赖应优雅返回不可用: HTTP %d %s, %v", writer.Code, writer.Body, err)
+			}
+		})
+	}
+}
+
 func TestRecoveryAndErrorMiddleware(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -105,6 +140,8 @@ func TestRouteGroups(t *testing.T) {
 		{"GET", "/api/domain/links", "", 200},
 		{"POST", "/api/app/links", `{"from_kind":"memory","from_ref":"01900000-0000-7000-8000-000000000001","to_kind":"channel","to_ref":"01900000-0000-7000-8000-000000000002","category":"membership","description":"归属","source":"conversation"}`, 200},
 		{"POST", "/api/app/links/batch", `{"items":[]}`, 200},
+		{"POST", "/api/app/records", `{"channel_id":"01900000-0000-7000-8000-000000000001","source_ref":"c","events":[{"ref":"e1","content":"事件","importance":0.6,"source_trust":1,"source":"s"}]}`, 200},
+		{"POST", "/api/app/records/knowledge", ``, 200},
 		{"GET", "/entities", "", 404},
 		{"GET", "/rules", "", 404},
 		{"GET", "/events", "", 404},

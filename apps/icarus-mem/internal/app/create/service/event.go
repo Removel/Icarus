@@ -54,7 +54,7 @@ func (s *EventCreateService) CreateEventBatch(ctx context.Context, requests []dt
 			if !errors.As(err, &failure) {
 				return nil, err
 			}
-			issues = append(issues, indexCreateIssues(failure.Issues, i)...)
+			issues = append(issues, utils.IndexCreateIssues(failure.Issues, i)...)
 			continue
 		}
 		metadata = append(metadata, *item)

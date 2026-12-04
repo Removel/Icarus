@@ -53,7 +53,7 @@ func (s *EntityCreateService) CreateEntityBatch(ctx context.Context, requests []
 			if !errors.As(err, &failure) {
 				return nil, err
 			}
-			issues = append(issues, indexCreateIssues(failure.Issues, i)...)
+			issues = append(issues, utils.IndexCreateIssues(failure.Issues, i)...)
 			continue
 		}
 		metadata = append(metadata, *item)

@@ -36,7 +36,7 @@ func NewLinkCreateService(
 func (s *LinkCreateService) CreateLink(ctx context.Context, request dto.LinkCreateRequest) (*dto.LinkCreateResponse, error) {
 	item, err := request.Model()
 	if err != nil {
-		return nil, withCreateDetails(err)
+		return nil, utils.WithCreateDetails(err)
 	}
 	results, err := s.write(ctx, []link.Link{*item}, false)
 	if err != nil {
@@ -48,7 +48,7 @@ func (s *LinkCreateService) CreateLink(ctx context.Context, request dto.LinkCrea
 // CreateLinkBatch 全量校验并检查批内重边、事务内端点活跃性及数据库重边冲突。
 func (s *LinkCreateService) CreateLinkBatch(ctx context.Context, requests []dto.LinkCreateRequest) ([]dto.LinkCreateResponse, error) {
 	if len(requests) == 0 || len(requests) > 100 {
-		return nil, withCreateDetails(&dto.CreateError{
+		return nil, utils.WithCreateDetails(&dto.CreateError{
 			Stage: "validate", Outcome: "not_applied", Cause: gorm.ErrInvalidData,
 			Issues: []dto.CreateIssue{{ObjectType: "link", Path: "items", Reason: "一次必须提供 1 到 100 条关系记录", Suggestion: "调整批量条目数后重新提交"}},
 		})
@@ -62,19 +62,19 @@ func (s *LinkCreateService) CreateLinkBatch(ctx context.Context, requests []dto.
 			if !errors.As(err, &failure) {
 				return nil, err
 			}
-			issues = append(issues, indexCreateIssues(failure.Issues, i)...)
+			issues = append(issues, utils.IndexCreateIssues(failure.Issues, i)...)
 			continue
 		}
 		items = append(items, *item)
 	}
 	if len(issues) > 0 {
-		return nil, withCreateDetails(&dto.CreateError{Stage: "validate", Outcome: "not_applied", Issues: issues, Cause: gorm.ErrInvalidData})
+		return nil, utils.WithCreateDetails(&dto.CreateError{Stage: "validate", Outcome: "not_applied", Issues: issues, Cause: gorm.ErrInvalidData})
 	}
 
 	seen := make(map[link.LinkKey]int, len(items))
 	conflictIssues := make([]dto.CreateIssue, 0)
 	for i, item := range items {
-		key := linkKeyOf(item)
+		key := utils.LinkKeyOf(item)
 		if firstIdx, exists := seen[key]; exists {
 			idx := i
 			conflictIssues = append(conflictIssues, dto.CreateIssue{
@@ -89,25 +89,25 @@ func (s *LinkCreateService) CreateLinkBatch(ctx context.Context, requests []dto.
 		seen[key] = i
 	}
 	if len(conflictIssues) > 0 {
-		return nil, linkConflictError(conflictIssues)
+		return nil, utils.LinkConflictError(conflictIssues)
 	}
 	return s.write(ctx, items, true)
 }
 
 func (s *LinkCreateService) write(ctx context.Context, items []link.Link, batch bool) ([]dto.LinkCreateResponse, error) {
 	if s == nil || s.db == nil || s.memory == nil || s.channel == nil || s.link == nil {
-		return nil, withCreateDetails(utils.UnavailableCreate("link"))
+		return nil, utils.WithCreateDetails(utils.UnavailableCreate("link"))
 	}
 
 	memIDs, chIDs := collectSortedEndpoints(items)
 	keys := make([]link.LinkKey, len(items))
 	for i, item := range items {
-		keys[i] = linkKeyOf(item)
+		keys[i] = utils.LinkKeyOf(item)
 	}
 
 	err := utils.WriteStandalone(ctx, s.db, "link", batch, func(tx *gorm.DB) error {
 		activeMem := make(map[uuid.UUID]bool, len(memIDs))
-		for _, chunk := range chunkUUIDs(memIDs, 100) {
+		for _, chunk := range utils.ChunkUUIDs(memIDs, 100) {
 			found, err := s.memory.GetBatchActiveForShare(ctx, tx, chunk)
 			if err != nil {
 				return err
@@ -118,7 +118,7 @@ func (s *LinkCreateService) write(ctx context.Context, items []link.Link, batch 
 		}
 
 		activeCh := make(map[uuid.UUID]bool, len(chIDs))
-		for _, chunk := range chunkUUIDs(chIDs, 100) {
+		for _, chunk := range utils.ChunkUUIDs(chIDs, 100) {
 			found, err := s.channel.GetBatchActiveForShare(ctx, tx, chunk)
 			if err != nil {
 				return err
@@ -139,11 +139,11 @@ func (s *LinkCreateService) write(ctx context.Context, items []link.Link, batch 
 		if len(dups) > 0 {
 			dupSet := make(map[link.LinkKey]bool, len(dups))
 			for _, d := range dups {
-				dupSet[linkKeyOf(d)] = true
+				dupSet[utils.LinkKeyOf(d)] = true
 			}
 			issues := make([]dto.CreateIssue, 0, len(dups))
 			for i, item := range items {
-				if !dupSet[linkKeyOf(item)] {
+				if !dupSet[utils.LinkKeyOf(item)] {
 					continue
 				}
 				issue := dto.CreateIssue{
@@ -159,7 +159,7 @@ func (s *LinkCreateService) write(ctx context.Context, items []link.Link, batch 
 				}
 				issues = append(issues, issue)
 			}
-			return linkConflictError(issues)
+			return utils.LinkConflictError(issues)
 		}
 
 		if !batch {
@@ -168,7 +168,7 @@ func (s *LinkCreateService) write(ctx context.Context, items []link.Link, batch 
 		return s.link.CreateBatch(ctx, tx, items)
 	})
 	if err != nil {
-		return nil, withCreateDetails(err)
+		return nil, utils.WithCreateDetails(err)
 	}
 
 	results := make([]dto.LinkCreateResponse, len(items))
@@ -176,16 +176,6 @@ func (s *LinkCreateService) write(ctx context.Context, items []link.Link, batch 
 		results[i] = dto.LinkCreateResponse{Link: link.NewLinkResponse(items[i])}
 	}
 	return results, nil
-}
-
-func linkKeyOf(item link.Link) link.LinkKey {
-	return link.LinkKey{
-		FromKind: item.FromKind,
-		FromRef:  item.FromRef,
-		ToKind:   item.ToKind,
-		ToRef:    item.ToRef,
-		Category: item.Category,
-	}
 }
 
 func collectSortedEndpoints(items []link.Link) (memIDs, chIDs []uuid.UUID) {
@@ -212,21 +202,6 @@ func collectSortedEndpoints(items []link.Link) (memIDs, chIDs []uuid.UUID) {
 	sort.Slice(memIDs, func(i, j int) bool { return memIDs[i].String() < memIDs[j].String() })
 	sort.Slice(chIDs, func(i, j int) bool { return chIDs[i].String() < chIDs[j].String() })
 	return memIDs, chIDs
-}
-
-func chunkUUIDs(ids []uuid.UUID, size int) [][]uuid.UUID {
-	if len(ids) == 0 {
-		return nil
-	}
-	chunks := make([][]uuid.UUID, 0, (len(ids)+size-1)/size)
-	for start := 0; start < len(ids); start += size {
-		end := start + size
-		if end > len(ids) {
-			end = len(ids)
-		}
-		chunks = append(chunks, ids[start:end])
-	}
-	return chunks
 }
 
 func validateActiveEndpoints(items []link.Link, activeMem, activeCh map[uuid.UUID]bool, batch bool) error {
@@ -284,18 +259,6 @@ func validateActiveEndpoints(items []link.Link, activeMem, activeCh map[uuid.UUI
 			Outcome: "not_applied",
 			Issues:  issues,
 			Cause:   gorm.ErrRecordNotFound,
-		},
-	)
-}
-
-func linkConflictError(issues []dto.CreateIssue) error {
-	return apperr.WithDetails(
-		apperr.New(apperr.CodeResourceConflict, "关系已存在", gorm.ErrDuplicatedKey),
-		&dto.CreateError{
-			Stage:   "validate",
-			Outcome: "not_applied",
-			Issues:  issues,
-			Cause:   gorm.ErrDuplicatedKey,
 		},
 	)
 }

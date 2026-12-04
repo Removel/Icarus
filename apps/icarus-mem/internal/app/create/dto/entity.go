@@ -120,23 +120,3 @@ func (r EntityCreateRequest) Models() (*memory.Memory, *entity.Entity, error) {
 	metadata.Status = "active"
 	return metadata, &entity.Entity{NodeType: r.NodeType, EntityType: r.EntityType, Name: r.Name, AttrKey: r.AttrKey, AttrValue: datatypes.JSON(r.AttrValue)}, nil
 }
-
-func attributeContainsNUL(value any) bool {
-	switch v := value.(type) {
-	case string:
-		return strings.ContainsRune(v, 0)
-	case []any:
-		for _, item := range v {
-			if attributeContainsNUL(item) {
-				return true
-			}
-		}
-	case map[string]any:
-		for key, item := range v {
-			if strings.ContainsRune(key, 0) || attributeContainsNUL(item) {
-				return true
-			}
-		}
-	}
-	return false
-}
