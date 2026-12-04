@@ -59,10 +59,24 @@ type CommitSession interface {
 	Close() error
 }
 
+// BatchCommitItem 描述批量提交中的单个已暂存文档及其可选目标相对路径。
+type BatchCommitItem struct {
+	Staged       *StagedDocument
+	ExplicitPath *string
+}
+
+// BatchCommitSession 在单次仓库写锁和单次 Git 提交内管理多篇文档及其整批回滚。
+type BatchCommitSession interface {
+	Saved() []SavedDocument
+	Rollback(ctx context.Context) error
+	Close() error
+}
+
 type DocumentStore interface {
 	MaxFileBytes() int64
 	Stage(ctx context.Context, filename string, reader io.Reader) (*StagedDocument, error)
 	BeginCommit(ctx context.Context, staged *StagedDocument, explicitPath *string) (CommitSession, error)
+	BeginCommitBatch(ctx context.Context, items []BatchCommitItem) (BatchCommitSession, error)
 }
 
 type StoreConfig struct {
@@ -340,6 +354,224 @@ func (s *LocalGitStore) BeginCommit(ctx context.Context, staged *StagedDocument,
 		return nil, storeError("read document revision", err)
 	}
 	return &localCommitSession{store: s, saved: SavedDocument{DocumentPath: rel, DocumentRevision: revision, ContentHash: staged.ContentHash, SizeBytes: staged.SizeBytes}, parent: parent, release: release}, nil
+}
+
+// BeginCommitBatch 在单次仓库写锁和单次 Git 提交内发布多篇文档，任一失败整批撤回。
+func (s *LocalGitStore) BeginCommitBatch(ctx context.Context, items []BatchCommitItem) (_ BatchCommitSession, retErr error) {
+	if len(items) == 0 {
+		return nil, storeError("missing staged documents", nil)
+	}
+	seenStaged := make(map[*StagedDocument]bool, len(items))
+	seenTemp := make(map[string]bool, len(items))
+	explicitRels := make([]*string, len(items))
+	planned := make(map[string]bool, len(items))
+	for i, item := range items {
+		if item.Staged == nil || seenStaged[item.Staged] || item.Staged.TempPath == "" || seenTemp[item.Staged.TempPath] {
+			return nil, storeError("invalid staged document in batch", nil)
+		}
+		seenStaged[item.Staged] = true
+		seenTemp[item.Staged.TempPath] = true
+		if item.ExplicitPath != nil {
+			rel, err := NormalizePath(*item.ExplicitPath)
+			if err != nil {
+				return nil, err
+			}
+			if planned[rel] || hasBatchPathConflict(planned, rel) {
+				return nil, apperr.ErrDocumentConflict
+			}
+			planned[rel] = true
+			explicitRels[i] = &rel
+		}
+	}
+
+	release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, storeError("acquire write lock", err)
+	}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, release())
+		}
+	}()
+
+	stagingDir, err := s.privateDir("staging")
+	if err != nil {
+		return nil, storeError("check staging directory", err)
+	}
+	for _, item := range items {
+		info, statErr := os.Lstat(item.Staged.TempPath)
+		if statErr != nil || !info.Mode().IsRegular() || filepath.Dir(item.Staged.TempPath) != stagingDir {
+			return nil, storeError("invalid staged file", statErr)
+		}
+	}
+
+	var undoInitialization func() error
+	defer func() {
+		if retErr != nil && undoInitialization != nil {
+			retErr = errors.Join(retErr, compensationError(undoInitialization()))
+		}
+	}()
+	if err := s.initialize(ctx, &undoInitialization); err != nil {
+		return nil, storeError("initialize repository", err)
+	}
+	parent, err := s.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, storeError("read parent revision", err)
+	}
+
+	rels := make([]string, len(items))
+	targets := make([]string, len(items))
+	// 先校验全部显式路径（包含与现有目录 raw、控制文件的冲突），再规划自动路径，避免被非法显式前缀阻塞。
+	for i := range items {
+		if explicitRels[i] == nil {
+			continue
+		}
+		rel := *explicitRels[i]
+		target, pathErr := s.targetPath(rel)
+		if pathErr != nil {
+			if errors.Is(pathErr, apperr.ErrDocumentConflict) || errors.Is(pathErr, apperr.ErrInvalidDocumentPath) {
+				return nil, pathErr
+			}
+			return nil, storeError("select target path", pathErr)
+		}
+		rels[i] = rel
+		targets[i] = target
+	}
+	for i, item := range items {
+		if explicitRels[i] != nil {
+			continue
+		}
+		var rel, target string
+		base := SanitizeUploadFilename(item.Staged.Filename)
+		ext := path.Ext(base)
+		stem := strings.TrimSuffix(base, ext)
+		for suffix := 0; ; suffix++ {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, storeError("select target path", ctxErr)
+			}
+			name := base
+			if suffix > 0 {
+				name = fmt.Sprintf("%s-%d%s", stem, suffix, ext)
+			}
+			rel = path.Join("raw", name)
+			if planned[rel] || hasBatchPathConflict(planned, rel) {
+				continue
+			}
+			target, err = s.targetPath(rel)
+			if !errors.Is(err, apperr.ErrDocumentConflict) {
+				break
+			}
+		}
+		if err != nil {
+			if errors.Is(err, apperr.ErrDocumentConflict) || errors.Is(err, apperr.ErrInvalidDocumentPath) {
+				return nil, err
+			}
+			return nil, storeError("select target path", err)
+		}
+		planned[rel] = true
+		rels[i] = rel
+		targets[i] = target
+	}
+
+	placedCount := 0
+	commitAttempted := false
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		cleanCtx := context.WithoutCancel(ctx)
+		if commitAttempted {
+			head, headErr := s.git(cleanCtx, "rev-parse", "HEAD")
+			if headErr != nil {
+				retErr = errors.Join(retErr, compensationError(headErr))
+				return
+			}
+			if head != parent {
+				actualParent, parentErr := s.git(cleanCtx, "rev-parse", "HEAD~1")
+				if parentErr != nil || actualParent != parent {
+					retErr = errors.Join(retErr, compensationError(storeError("HEAD changed during failed commit", parentErr)))
+					return
+				}
+				saved := make([]SavedDocument, len(rels))
+				for i, rel := range rels {
+					saved[i] = SavedDocument{DocumentPath: rel, DocumentRevision: head}
+				}
+				compensation := &localBatchCommitSession{store: s, parent: parent, saved: saved}
+				if rbErr := compensation.Rollback(cleanCtx); rbErr != nil {
+					retErr = errors.Join(retErr, compensationError(rbErr))
+					return
+				}
+				return
+			}
+		}
+		if placedCount > 0 {
+			placedRels := rels[:placedCount]
+			args := append([]string{"reset", parent, "--"}, placedRels...)
+			_, resetErr := s.git(cleanCtx, args...)
+			var removeErr error
+			for i := 0; i < placedCount; i++ {
+				if rmErr := os.Remove(targets[i]); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+					removeErr = errors.Join(removeErr, rmErr)
+				}
+				s.removeEmptyParents(filepath.Dir(targets[i]))
+			}
+			retErr = errors.Join(retErr, compensationError(errors.Join(resetErr, removeErr)))
+		}
+	}()
+
+	for i, item := range items {
+		if err := os.MkdirAll(filepath.Dir(targets[i]), 0700); err != nil {
+			return nil, storeError("create document directory", err)
+		}
+		if err := moveDocument(item.Staged.TempPath, targets[i]); err != nil {
+			return nil, storeError("publish staged file", err)
+		}
+		placedCount++
+		if err := ctx.Err(); err != nil {
+			return nil, storeError("commit canceled", err)
+		}
+	}
+
+	addArgs := append([]string{"add", "--"}, rels...)
+	if _, err := s.git(context.WithoutCancel(ctx), addArgs...); err != nil {
+		return nil, storeError("stage documents in Git", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, storeError("commit canceled", err)
+	}
+
+	commitAttempted = true
+	commitArgs := append([]string{"commit", "--only", "-m", "knowledge: add batch", "--"}, rels...)
+	if _, err := s.git(context.WithoutCancel(ctx), commitArgs...); err != nil {
+		return nil, storeError("commit documents", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, storeError("commit canceled", err)
+	}
+
+	revision, err := s.git(context.WithoutCancel(ctx), "rev-parse", "HEAD")
+	if err != nil {
+		return nil, storeError("read document revision", err)
+	}
+	saved := make([]SavedDocument, len(items))
+	for i, item := range items {
+		saved[i] = SavedDocument{
+			DocumentPath:     rels[i],
+			DocumentRevision: revision,
+			ContentHash:      item.Staged.ContentHash,
+			SizeBytes:        item.Staged.SizeBytes,
+		}
+	}
+	return &localBatchCommitSession{store: s, saved: saved, parent: parent, release: release}, nil
+}
+
+func hasBatchPathConflict(planned map[string]bool, rel string) bool {
+	for existing := range planned {
+		if strings.HasPrefix(existing, rel+"/") || strings.HasPrefix(rel, existing+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func moveDocument(source, target string) error {

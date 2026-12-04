@@ -792,3 +792,201 @@ func TestBeginCommitInvalidStageAndCancellationReleaseLocks(t *testing.T) {
 	c := begin(t, s, stage(t, s, "a", "abc"), nil)
 	_ = c.Close()
 }
+
+func TestBeginCommitBatchVersionsAndAutoDeduplicatesNames(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	explicit := "guides/sub.md"
+	d1 := stage(t, s, "note.md", "first")
+	d2 := stage(t, s, "note.md", "second")
+	d3 := stage(t, s, "sub.md", "third")
+
+	session, err := s.BeginCommitBatch(context.Background(), []BatchCommitItem{
+		{Staged: d1},
+		{Staged: d2},
+		{Staged: d3, ExplicitPath: &explicit},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	saved := session.Saved()
+	if len(saved) != 3 {
+		t.Fatalf("saved count = %d, want 3", len(saved))
+	}
+	wantPaths := []string{"raw/note.md", "raw/note-1.md", "guides/sub.md"}
+	wantContents := []string{"first", "second", "third"}
+	head := git(t, root, "rev-parse", "HEAD")
+	if count := git(t, root, "rev-list", "--count", "HEAD"); count != "2" {
+		t.Fatalf("commit count = %s, want 2 (init + batch)", count)
+	}
+	for i := range saved {
+		if saved[i].DocumentPath != wantPaths[i] || saved[i].DocumentRevision != head || saved[i].ContentHash == "" {
+			t.Fatalf("saved[%d] = %+v", i, saved[i])
+		}
+		data, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(wantPaths[i])))
+		if readErr != nil || string(data) != wantContents[i] {
+			t.Fatalf("file[%d] = %q, %v", i, data, readErr)
+		}
+	}
+	if status := git(t, root, "status", "--porcelain"); status != "" {
+		t.Fatalf("dirty worktree: %s", status)
+	}
+	assertEmptyStaging(t, root)
+}
+
+func TestBeginCommitBatchRejectsDuplicateExplicitAndConflictPaths(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	existing := "guides/exist.md"
+	seed := begin(t, s, stage(t, s, "exist.md", "keep"), &existing)
+	_ = seed.Close()
+	headBefore := git(t, root, "rev-parse", "HEAD")
+
+	dupA, dupB := "guides/dup.md", "./guides/dup.md"
+	if _, err := s.BeginCommitBatch(context.Background(), []BatchCommitItem{
+		{Staged: stage(t, s, "a.md", "a"), ExplicitPath: &dupA},
+		{Staged: stage(t, s, "b.md", "b"), ExplicitPath: &dupB},
+	}); !errors.Is(err, apperr.ErrDocumentConflict) {
+		t.Fatalf("duplicate explicit paths = %v", err)
+	}
+
+	other := "guides/new.md"
+	if _, err := s.BeginCommitBatch(context.Background(), []BatchCommitItem{
+		{Staged: stage(t, s, "a.md", "a"), ExplicitPath: &other},
+		{Staged: stage(t, s, "b.md", "b"), ExplicitPath: &existing},
+	}); !errors.Is(err, apperr.ErrDocumentConflict) {
+		t.Fatalf("conflict with existing = %v", err)
+	}
+
+	if got := git(t, root, "rev-parse", "HEAD"); got != headBefore {
+		t.Fatalf("HEAD moved: %s != %s", got, headBefore)
+	}
+	assertMissing(t, filepath.Join(root, "guides", "new.md"))
+	data, err := os.ReadFile(filepath.Join(root, "guides", "exist.md"))
+	if err != nil || string(data) != "keep" {
+		t.Fatalf("existing overwritten: %q, %v", data, err)
+	}
+}
+
+func TestBeginCommitBatchRollbackRestoresHeadAndAllFiles(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	seedPath := "guides/seed.md"
+	seed := begin(t, s, stage(t, s, "seed.md", "seed"), &seedPath)
+	_ = seed.Close()
+	headBefore := git(t, root, "rev-parse", "HEAD")
+
+	p1, p2 := "guides/nested/one.md", "other/two.md"
+	session, err := s.BeginCommitBatch(context.Background(), []BatchCommitItem{
+		{Staged: stage(t, s, "one.md", "1"), ExplicitPath: &p1},
+		{Staged: stage(t, s, "two.md", "2"), ExplicitPath: &p2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	if err := session.Rollback(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Rollback(context.Background()); err != nil {
+		t.Fatalf("idempotent rollback failed: %v", err)
+	}
+	if got := git(t, root, "rev-parse", "HEAD"); got != headBefore {
+		t.Fatalf("HEAD not restored: %s != %s", got, headBefore)
+	}
+	if status := git(t, root, "status", "--porcelain"); status != "" {
+		t.Fatalf("worktree/index not clean: %s", status)
+	}
+	assertMissing(t, filepath.Join(root, "guides", "nested", "one.md"))
+	assertMissing(t, filepath.Join(root, "guides", "nested"))
+	assertMissing(t, filepath.Join(root, "other"))
+	data, err := os.ReadFile(filepath.Join(root, "guides", "seed.md"))
+	if err != nil || string(data) != "seed" {
+		t.Fatalf("seed lost: %q, %v", data, err)
+	}
+}
+
+func TestBeginCommitBatchPartialPlacementFailureCleansUp(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	seed := begin(t, s, stage(t, s, "seed.md", "seed"), nil)
+	_ = seed.Close()
+
+	badStage := stage(t, s, "two.md", "2")
+	_ = badStage.Cleanup()
+	goodPath := "guides/clean.md"
+	_, err := s.BeginCommitBatch(context.Background(), []BatchCommitItem{
+		{Staged: stage(t, s, "one.md", "1"), ExplicitPath: &goodPath},
+		{Staged: badStage},
+	})
+	if !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("expected document store error, got %v", err)
+	}
+	assertMissing(t, filepath.Join(root, "guides", "clean.md"))
+	assertMissing(t, filepath.Join(root, "guides"))
+	if status := git(t, root, "status", "--porcelain"); status != "" {
+		t.Fatalf("dirty worktree after failed placement: %s", status)
+	}
+}
+
+func TestBeginCommitBatchAutoThenExplicitRawDoesNotHang(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	rawPath := "raw"
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.BeginCommitBatch(ctx, []BatchCommitItem{
+			{Staged: stage(t, s, "note.md", "1")},
+			{Staged: stage(t, s, "raw.md", "2"), ExplicitPath: &rawPath},
+		})
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, apperr.ErrDocumentConflict) {
+			t.Fatalf("expected ErrDocumentConflict, got %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("BeginCommitBatch hung when auto-named item preceded explicit raw path")
+	}
+}
+
+func TestBeginCommitBatchMidPlacementFailureCleansPlacedFiles(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	seed := begin(t, s, stage(t, s, "seed.md", "seed"), nil)
+	_ = seed.Close()
+
+	roDir := filepath.Join(root, "locked")
+	if err := os.MkdirAll(roDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(roDir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0700) })
+
+	p1, p2 := "guides/first.md", "locked/second.md"
+	_, err := s.BeginCommitBatch(context.Background(), []BatchCommitItem{
+		{Staged: stage(t, s, "one.md", "1"), ExplicitPath: &p1},
+		{Staged: stage(t, s, "two.md", "2"), ExplicitPath: &p2},
+	})
+	if !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("expected document store error, got %v", err)
+	}
+	assertMissing(t, filepath.Join(root, "guides", "first.md"))
+	assertMissing(t, filepath.Join(root, "guides"))
+	if status := git(t, root, "status", "--porcelain"); status != "" {
+		t.Fatalf("dirty worktree after mid-placement failure: %s", status)
+	}
+}
