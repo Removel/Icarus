@@ -1,0 +1,74 @@
+package service
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/delete/dto"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/link"
+)
+
+type LinkDeleteService struct {
+	db   *gorm.DB
+	link *link.LinkService
+}
+
+func NewLinkDeleteService(db *gorm.DB, linkSvc *link.LinkService) *LinkDeleteService {
+	return &LinkDeleteService{db: db, link: linkSvc}
+}
+
+func (s *LinkDeleteService) available() error {
+	if s == nil || s.db == nil || s.link == nil {
+		return unavailableDelete("link", "未配置删除所需的数据库或领域服务")
+	}
+	return nil
+}
+
+// SoftDelete 仅软删除指定关系，不修改端点节点。
+func (s *LinkDeleteService) SoftDelete(ctx context.Context, ids []uuid.UUID) (*dto.DeleteResponse, error) {
+	return s.execute(ctx, ids, false)
+}
+
+// HardDelete 仅物理删除指定关系，不修改端点节点。
+func (s *LinkDeleteService) HardDelete(ctx context.Context, ids []uuid.UUID) (*dto.DeleteResponse, error) {
+	return s.execute(ctx, ids, true)
+}
+
+func (s *LinkDeleteService) execute(ctx context.Context, ids []uuid.UUID, hard bool) (*dto.DeleteResponse, error) {
+	if err := s.available(); err != nil {
+		return nil, err
+	}
+	if err := validateBatchIDsCount("link", ids); err != nil {
+		return nil, err
+	}
+
+	collectIDs := func() []uuid.UUID { return copyUUIDs(ids) }
+	err := runDeleteTx(ctx, s.db, "link", collectIDs, func(tx *gorm.DB) error {
+		locked, err := s.link.GetBatchForUpdate(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+		found := make(map[uuid.UUID]bool, len(locked))
+		for _, item := range locked {
+			found[item.ID] = true
+		}
+		if issues := missingIDIssues("link", ids, found); len(issues) > 0 {
+			return notFoundDeleteError("link", apperr.CodeResourceNotFound, "rolled_back", issues)
+		}
+		if hard {
+			return s.link.HardDeleteBatch(ctx, tx, ids)
+		}
+		return s.link.DeleteBatch(ctx, tx, ids)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &dto.DeleteResponse{
+		DeletedIDs:           copyUUIDs(ids),
+		CascadedLinkIDs:      []uuid.UUID{},
+		BrokenEvolutionLinks: []dto.BrokenEvolutionLink{},
+	}, nil
+}

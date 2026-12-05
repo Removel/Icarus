@@ -142,6 +142,18 @@ func TestRouteGroups(t *testing.T) {
 		{"POST", "/api/app/links/batch", `{"items":[]}`, 200},
 		{"POST", "/api/app/records", `{"channel_id":"01900000-0000-7000-8000-000000000001","source_ref":"c","events":[{"ref":"e1","content":"事件","importance":0.6,"source_trust":1,"source":"s"}]}`, 200},
 		{"POST", "/api/app/records/knowledge", ``, 200},
+		{"DELETE", "/api/app/memories/01900000-0000-7000-8000-000000000001", "", 200},
+		{"DELETE", "/api/app/memories/batch", `{"ids":["01900000-0000-7000-8000-000000000001"]}`, 200},
+		{"DELETE", "/api/app/memories/01900000-0000-7000-8000-000000000001/hard", "", 200},
+		{"DELETE", "/api/app/memories/batch/hard", `{"ids":["01900000-0000-7000-8000-000000000001"]}`, 200},
+		{"DELETE", "/api/app/channels/01900000-0000-7000-8000-000000000001", "", 200},
+		{"DELETE", "/api/app/channels/batch", `{"ids":["01900000-0000-7000-8000-000000000001"]}`, 200},
+		{"DELETE", "/api/app/channels/01900000-0000-7000-8000-000000000001/hard", "", 200},
+		{"DELETE", "/api/app/channels/batch/hard", `{"ids":["01900000-0000-7000-8000-000000000001"]}`, 200},
+		{"DELETE", "/api/app/links/01900000-0000-7000-8000-000000000001", "", 200},
+		{"DELETE", "/api/app/links/batch", `{"ids":["01900000-0000-7000-8000-000000000001"]}`, 200},
+		{"DELETE", "/api/app/links/01900000-0000-7000-8000-000000000001/hard", "", 200},
+		{"DELETE", "/api/app/links/batch/hard", `{"ids":["01900000-0000-7000-8000-000000000001"]}`, 200},
 		{"GET", "/entities", "", 404},
 		{"GET", "/rules", "", 404},
 		{"GET", "/events", "", 404},
@@ -156,5 +168,33 @@ func TestRouteGroups(t *testing.T) {
 		if writer.Code != tc.status {
 			t.Fatalf("%s %s: %d %s", tc.method, tc.path, writer.Code, writer.Body)
 		}
+	}
+}
+
+func TestDeleteRoutesUnavailable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
+	registerRoutes(router, nil, nil)
+	for _, tc := range []struct {
+		name, path, body string
+	}{
+		{"memories single", "/api/app/memories/01900000-0000-7000-8000-000000000001", ""},
+		{"channels batch", "/api/app/channels/batch", `{"ids":["01900000-0000-7000-8000-000000000001"]}`},
+		{"links hard", "/api/app/links/01900000-0000-7000-8000-000000000001/hard", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writer := httptest.NewRecorder()
+			router.ServeHTTP(writer, httptest.NewRequest("DELETE", tc.path, strings.NewReader(tc.body)))
+			var result struct {
+				Code  int `json:"code"`
+				Error struct {
+					Stage string `json:"stage"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(writer.Body.Bytes(), &result); err != nil || writer.Code != 200 || result.Code != 900002 || result.Error.Stage != "begin" {
+				t.Fatalf("缺少依赖应返回 900002 + begin: HTTP %d %s, %v", writer.Code, writer.Body, err)
+			}
+		})
 	}
 }

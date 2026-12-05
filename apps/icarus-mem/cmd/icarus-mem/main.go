@@ -13,6 +13,8 @@ import (
 
 	createhandler "github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/handler"
 	createservice "github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/service"
+	deletehandler "github.com/Removel/Icarus/apps/icarus-mem/internal/app/delete/handler"
+	deleteservice "github.com/Removel/Icarus/apps/icarus-mem/internal/app/delete/service"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/channel"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/entity"
@@ -111,6 +113,9 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 		channelCreateService   *createservice.ChannelCreateService
 		linkCreateService      *createservice.LinkCreateService
 		recordCreateService    *createservice.RecordCreateService
+		memoryDeleteService    *deleteservice.MemoryDeleteService
+		channelDeleteService   *deleteservice.ChannelDeleteService
+		linkDeleteService      *deleteservice.LinkDeleteService
 	)
 	if connection != nil {
 		memoryService = memory.NewMemoryService(memory.NewMemoryRepository(connection))
@@ -126,9 +131,12 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 		channelCreateService = createservice.NewChannelCreateService(connection, channelService)
 		linkCreateService = createservice.NewLinkCreateService(connection, memoryService, channelService, linkService)
 		recordCreateService = createservice.NewRecordCreateService(connection, memoryService, channelService, eventService, ruleService, entityService, linkService)
+		channelDeleteService = deleteservice.NewChannelDeleteService(connection, channelService, linkService)
+		linkDeleteService = deleteservice.NewLinkDeleteService(connection, linkService)
 	}
 	knowledgeCreateService := createservice.NewKnowledgeCreateService(connection, memoryService, knowledgeService, docStore)
 	recordKnowledgeService := createservice.NewRecordKnowledgeService(connection, memoryService, channelService, knowledgeService, linkService, docStore)
+	memoryDeleteService = deleteservice.NewMemoryDeleteService(connection, memoryService, eventService, ruleService, entityService, knowledgeService, linkService, docStore)
 	domainRoutes := router.Group("/api/domain")
 	memory.NewMemoryHandler(memoryService).RegisterRoutes(domainRoutes)
 	entity.NewEntityHandler(entityService).RegisterRoutes(domainRoutes)
@@ -146,4 +154,7 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 	createhandler.NewLinkCreateHandler(linkCreateService).RegisterRoutes(appRoutes)
 	createhandler.NewRecordCreateHandler(recordCreateService).RegisterRoutes(appRoutes)
 	createhandler.NewRecordKnowledgeHandler(recordKnowledgeService).RegisterRoutes(appRoutes)
+	deletehandler.NewMemoryDeleteHandler(memoryDeleteService).RegisterRoutes(appRoutes)
+	deletehandler.NewChannelDeleteHandler(channelDeleteService).RegisterRoutes(appRoutes)
+	deletehandler.NewLinkDeleteHandler(linkDeleteService).RegisterRoutes(appRoutes)
 }
