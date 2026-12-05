@@ -990,3 +990,259 @@ func TestBeginCommitBatchMidPlacementFailureCleansPlacedFiles(t *testing.T) {
 		t.Fatalf("dirty worktree after mid-placement failure: %s", status)
 	}
 }
+
+func TestBeginDeleteSessionDeletesTrackedAndIgnoresUntracked(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	p1, p2 := "guides/doc1.md", "guides/doc2.md"
+	cs, err := s.BeginCommitBatch(context.Background(), []BatchCommitItem{
+		{Staged: stage(t, s, "d1.md", "body1"), ExplicitPath: &p1},
+		{Staged: stage(t, s, "d2.md", "body2"), ExplicitPath: &p2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeHead := cs.Saved()[0].DocumentRevision
+	_ = cs.Close()
+
+	ds, err := s.BeginDeleteSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ds.Close()
+
+	if err := ds.Commit(context.Background(), []string{p1, "raw/missing.md", p1}); err != nil {
+		t.Fatalf("Commit failed: %v", err)
+	}
+	if len(ds.DeletedPaths()) != 1 || ds.DeletedPaths()[0] != p1 {
+		t.Fatalf("unexpected DeletedPaths: %v", ds.DeletedPaths())
+	}
+	if rev := ds.Revision(); rev == "" || rev == beforeHead {
+		t.Fatalf("expected new revision after delete commit, got %q (before %q)", rev, beforeHead)
+	}
+	assertMissing(t, filepath.Join(root, p1))
+	data, err := os.ReadFile(filepath.Join(root, p2))
+	if err != nil || string(data) != "body2" {
+		t.Fatalf("unrelated file altered: %q, %v", data, err)
+	}
+	if status := git(t, root, "status", "--porcelain"); status != "" {
+		t.Fatalf("dirty worktree after delete commit: %s", status)
+	}
+	if count := git(t, root, "rev-list", "--count", beforeHead+"..HEAD"); count != "1" {
+		t.Fatalf("expected 1 delete commit, got %s", count)
+	}
+}
+
+func TestBeginDeleteSessionEmptyRepoOrNoTrackedProducesNoCommit(t *testing.T) {
+	// 1. 尚未初始化 .git 的空目录
+	emptyRoot := t.TempDir()
+	s1 := newStore(t, emptyRoot, 100)
+	ds1, err := s1.BeginDeleteSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ds1.Commit(context.Background(), []string{"raw/orphan.md"}); err != nil {
+		t.Fatalf("empty repo delete commit should succeed as no-op: %v", err)
+	}
+	if ds1.Revision() != "" || len(ds1.DeletedPaths()) != 0 {
+		t.Fatalf("expected empty revision and deleted paths, got rev=%q paths=%v", ds1.Revision(), ds1.DeletedPaths())
+	}
+	if err := ds1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertMissing(t, filepath.Join(emptyRoot, ".git"))
+
+	// 2. 已有仓库但全部路径未追踪，仍需持有写锁直到 Close
+	root := t.TempDir()
+	s2 := newStore(t, root, 100)
+	seed := begin(t, s2, stage(t, s2, "seed.md", "seed"), nil)
+	seedHead := seed.Saved().DocumentRevision
+	_ = seed.Close()
+
+	ds2, err := s2.BeginDeleteSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ds2.Commit(context.Background(), []string{"raw/not-tracked.md"}); err != nil {
+		t.Fatalf("untracked delete commit should succeed as no-op: %v", err)
+	}
+	if ds2.Revision() != "" || len(ds2.DeletedPaths()) != 0 {
+		t.Fatalf("expected no commit for untracked files, got rev=%q paths=%v", ds2.Revision(), ds2.DeletedPaths())
+	}
+	if head := git(t, root, "rev-parse", "HEAD"); head != seedHead {
+		t.Fatalf("HEAD moved on untracked delete: %s != %s", head, seedHead)
+	}
+
+	waitCtx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	if _, err := s2.BeginCommit(waitCtx, stage(t, s2, "blocked.md", "x"), nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected write lock held until Close, got %v", err)
+	}
+	if err := ds2.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBeginDeleteSessionRollbackRestoresHeadIndexAndWorktreeFiles(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	p1, p2, keep := "guides/a.md", "guides/b.md", "guides/keep.md"
+	cs, err := s.BeginCommitBatch(context.Background(), []BatchCommitItem{
+		{Staged: stage(t, s, "a.md", "alpha"), ExplicitPath: &p1},
+		{Staged: stage(t, s, "b.md", "beta"), ExplicitPath: &p2},
+		{Staged: stage(t, s, "keep.md", "stay"), ExplicitPath: &keep},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeHead := cs.Saved()[0].DocumentRevision
+	_ = cs.Close()
+
+	ds, err := s.BeginDeleteSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ds.Close()
+
+	if err := ds.Commit(context.Background(), []string{p1, p2}); err != nil {
+		t.Fatal(err)
+	}
+	assertMissing(t, filepath.Join(root, p1))
+	assertMissing(t, filepath.Join(root, p2))
+
+	if err := ds.Rollback(context.Background()); err != nil {
+		t.Fatalf("Rollback failed: %v", err)
+	}
+	if err := ds.Rollback(context.Background()); err != nil {
+		t.Fatalf("idempotent Rollback failed: %v", err)
+	}
+	if head := git(t, root, "rev-parse", "HEAD"); head != beforeHead {
+		t.Fatalf("HEAD not restored: got %s want %s", head, beforeHead)
+	}
+	for path, want := range map[string]string{p1: "alpha", p2: "beta", keep: "stay"} {
+		got, readErr := os.ReadFile(filepath.Join(root, path))
+		if readErr != nil || string(got) != want {
+			t.Fatalf("restored file %s = %q (%v), want %q", path, got, readErr, want)
+		}
+	}
+	if status := git(t, root, "status", "--porcelain"); status != "" {
+		t.Fatalf("dirty worktree after rollback: %s", status)
+	}
+}
+
+func TestBeginDeleteSessionRejectsInvalidPathAndHoldsLockUntilClose(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	ds, err := s.BeginDeleteSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.Commit(context.Background(), []string{"../escape.md"}); !errors.Is(err, apperr.ErrInvalidDocumentPath) {
+		t.Fatalf("expected ErrInvalidDocumentPath, got %v", err)
+	}
+
+	waitCtx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	if _, err := s.BeginDeleteSession(waitCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected second session blocked while lock held, got %v", err)
+	}
+	if err := ds.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.Rollback(context.Background()); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("expected ErrDocumentStore on Rollback after Close, got %v", err)
+	}
+}
+
+func TestBeginDeleteSessionRejectsDirtyTargetWithoutDestroyingEdits(t *testing.T) {
+	for _, stagedEdit := range []bool{false, true} {
+		name := "unstaged"
+		if stagedEdit {
+			name = "staged"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			s := newStore(t, root, 100)
+			p := "guides/dirty.md"
+			cs, err := s.BeginCommit(context.Background(), stage(t, s, "dirty.md", "v1"), &p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeHead := cs.Saved().DocumentRevision
+			_ = cs.Close()
+
+			edited := "v1-local-" + name
+			mustWrite(t, filepath.Join(root, p), edited)
+			if stagedEdit {
+				git(t, root, "add", "--", p)
+			}
+
+			ds, err := s.BeginDeleteSession(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ds.Close()
+
+			if err := ds.Commit(context.Background(), []string{p}); !errors.Is(err, apperr.ErrDocumentStore) {
+				t.Fatalf("expected ErrDocumentStore for dirty target, got %v", err)
+			}
+			got, readErr := os.ReadFile(filepath.Join(root, p))
+			if readErr != nil || string(got) != edited {
+				t.Fatalf("dirty local edit was destroyed: got=%q (%v) want=%q", got, readErr, edited)
+			}
+			if head := git(t, root, "rev-parse", "HEAD"); head != beforeHead {
+				t.Fatalf("HEAD should not move on rejected dirty delete: %s != %s", head, beforeHead)
+			}
+		})
+	}
+}
+
+func TestBeginDeleteSessionRejectsSymlinkedGitDirAndRedirectedWorktree(t *testing.T) {
+	otherRoot := t.TempDir()
+	otherStore := newStore(t, otherRoot, 100)
+	p := "guides/other.md"
+	cs, err := otherStore.BeginCommit(context.Background(), stage(t, otherStore, "other.md", "other"), &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherHead := cs.Saved().DocumentRevision
+	_ = cs.Close()
+
+	root := t.TempDir()
+	if err := os.Symlink(filepath.Join(otherRoot, ".git"), filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	s := newStore(t, root, 100)
+	ds, err := s.BeginDeleteSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ds.Close()
+
+	if err := ds.Commit(context.Background(), []string{p}); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("expected ErrDocumentStore on symlinked .git, got %v", err)
+	}
+	if head := git(t, otherRoot, "rev-parse", "HEAD"); head != otherHead {
+		t.Fatalf("symlinked .git mutated target repo HEAD: %s != %s", head, otherHead)
+	}
+
+	// 验证 core.worktree 重定向被拒绝
+	redirected := t.TempDir()
+	outside := t.TempDir()
+	sRedir := newStore(t, redirected, 100)
+	cs2, err := sRedir.BeginCommit(context.Background(), stage(t, sRedir, "r.md", "r"), &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cs2.Close()
+	git(t, redirected, "config", "core.worktree", outside)
+
+	dsRedir, err := sRedir.BeginDeleteSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dsRedir.Close()
+	if err := dsRedir.Commit(context.Background(), []string{p}); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("expected ErrDocumentStore on redirected core.worktree, got %v", err)
+	}
+}

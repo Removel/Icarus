@@ -69,20 +69,20 @@ func (s *LocalGitStore) git(ctx context.Context, args ...string) (string, error)
 	return strings.TrimSpace(string(output)), nil
 }
 
-func (s *LocalGitStore) initialize(ctx context.Context, undo *func() error) (retErr error) {
+func (s *LocalGitStore) validateExistingRepo(ctx context.Context) (bool, error) {
 	gitDir := filepath.Join(s.cfg.RootDir, ".git")
 	info, err := os.Lstat(gitDir)
 	if errors.Is(err, os.ErrNotExist) {
-		if _, err = s.git(ctx, "init"); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("unsupported Git directory")
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("unsupported Git directory")
 	}
 	if bare, err := s.git(ctx, "config", "--bool", "--get", "core.bare"); err != nil || bare == "true" {
-		return fmt.Errorf("unsupported bare repository: %w", err)
+		return false, fmt.Errorf("unsupported bare repository: %w", err)
 	}
 	worktree, err := s.git(ctx, "config", "--get", "core.worktree")
 	if err == nil {
@@ -91,11 +91,28 @@ func (s *LocalGitStore) initialize(ctx context.Context, undo *func() error) (ret
 		}
 		resolved, err := filepath.EvalSymlinks(worktree)
 		if err != nil || resolved != s.cfg.RootDir {
-			return fmt.Errorf("unsupported redirected worktree")
+			return false, fmt.Errorf("unsupported redirected worktree")
 		}
 	} else {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (s *LocalGitStore) initialize(ctx context.Context, undo *func() error) (retErr error) {
+	gitDir := filepath.Join(s.cfg.RootDir, ".git")
+	exists, err := s.validateExistingRepo(ctx)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		if _, err = s.git(ctx, "init"); err != nil {
+			return err
+		}
+		if _, err = s.validateExistingRepo(ctx); err != nil {
 			return err
 		}
 	}

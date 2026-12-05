@@ -72,11 +72,21 @@ type BatchCommitSession interface {
 	Close() error
 }
 
+// DeleteSession 在单次仓库写锁内管理知识文档的批量删除提交与整批回滚。
+type DeleteSession interface {
+	Commit(ctx context.Context, paths []string) error
+	DeletedPaths() []string
+	Revision() string
+	Rollback(ctx context.Context) error
+	Close() error
+}
+
 type DocumentStore interface {
 	MaxFileBytes() int64
 	Stage(ctx context.Context, filename string, reader io.Reader) (*StagedDocument, error)
 	BeginCommit(ctx context.Context, staged *StagedDocument, explicitPath *string) (CommitSession, error)
 	BeginCommitBatch(ctx context.Context, items []BatchCommitItem) (BatchCommitSession, error)
+	BeginDeleteSession(ctx context.Context) (DeleteSession, error)
 }
 
 type StoreConfig struct {
@@ -563,6 +573,18 @@ func (s *LocalGitStore) BeginCommitBatch(ctx context.Context, items []BatchCommi
 		}
 	}
 	return &localBatchCommitSession{store: s, saved: saved, parent: parent, release: release}, nil
+}
+
+// BeginDeleteSession 获取仓库写锁并返回两阶段删除会话，实际 git rm 与 commit 由 Commit(ctx, paths) 触发。
+func (s *LocalGitStore) BeginDeleteSession(ctx context.Context) (DeleteSession, error) {
+	if s.cfg.RootDir == "" {
+		return nil, storeError("invalid document store configuration", nil)
+	}
+	release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, storeError("acquire write lock", err)
+	}
+	return &localDeleteSession{store: s, release: release}, nil
 }
 
 func hasBatchPathConflict(planned map[string]bool, rel string) bool {
