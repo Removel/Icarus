@@ -92,6 +92,8 @@ func TestResolveSafeDefaultMessages(t *testing.T) {
 		{CodeResourceNotFound, "资源不存在", false},
 		{CodeResourceConflict, "资源冲突", false},
 		{CodeMemoryNotFound, "记忆不存在", false},
+		{CodeMemoryStateConflict, "当前记忆状态不允许此操作", false},
+		{CodeMemoryKindMismatch, "记忆类型不匹配", false},
 		{CodeInternalError, "服务内部错误", true},
 		{CodeServiceUnavailable, "未配置数据服务", false},
 		{CodeOperationTimeout, "操作超时或已取消", false},

@@ -18,8 +18,11 @@ const (
 	CodeMissingArgument    = apperr.CodeMissingArgument
 	CodeInvalidRequestBody = apperr.CodeInvalidRequestBody
 	CodeResourceNotFound   = apperr.CodeResourceNotFound
-	CodeResourceConflict   = apperr.CodeResourceConflict
-	CodeInternalError      = apperr.CodeInternalError
+	CodeResourceConflict    = apperr.CodeResourceConflict
+	CodeMemoryNotFound      = apperr.CodeMemoryNotFound
+	CodeMemoryStateConflict = apperr.CodeMemoryStateConflict
+	CodeMemoryKindMismatch  = apperr.CodeMemoryKindMismatch
+	CodeInternalError       = apperr.CodeInternalError
 	CodeServiceUnavailable = apperr.CodeServiceUnavailable
 	CodeOperationTimeout   = apperr.CodeOperationTimeout
 	CodeDatabaseError      = apperr.CodeDatabaseError

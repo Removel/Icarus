@@ -15,7 +15,9 @@ const (
 	CodeInvalidRequestBody = 100003
 	CodeResourceNotFound   = 100004
 	CodeResourceConflict   = 100005
-	CodeMemoryNotFound     = 200001
+	CodeMemoryNotFound      = 200001
+	CodeMemoryStateConflict = 200002
+	CodeMemoryKindMismatch  = 200003
 	CodeInternalError      = 900001
 	CodeServiceUnavailable = 900002
 	CodeOperationTimeout   = 900003
@@ -127,6 +129,10 @@ func defaultMessage(code int) string {
 		return "资源冲突"
 	case CodeMemoryNotFound:
 		return "记忆不存在"
+	case CodeMemoryStateConflict:
+		return "当前记忆状态不允许此操作"
+	case CodeMemoryKindMismatch:
+		return "记忆类型不匹配"
 	case CodeServiceUnavailable:
 		return "未配置数据服务"
 	case CodeOperationTimeout:
