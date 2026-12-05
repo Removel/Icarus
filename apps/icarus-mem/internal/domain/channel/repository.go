@@ -166,6 +166,38 @@ func (r *ChannelRepository) GetBatchActiveForShare(ctx context.Context, tx *gorm
 	return items, err
 }
 
+// GetBatchForUpdate 按 UUID 升序加行级排他锁并读取主题记录（不限 status），用于删除编排。
+func (r *ChannelRepository) GetBatchForUpdate(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Channel, error) {
+	items := make([]Channel, 0)
+	if len(ids) == 0 {
+		return items, nil
+	}
+	seen := make(map[uuid.UUID]bool, len(ids))
+	sorted := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			return nil, gorm.ErrInvalidData
+		}
+		if !seen[id] {
+			seen[id] = true
+			sorted = append(sorted, id)
+		}
+	}
+	if len(sorted) > 100 {
+		return nil, gorm.ErrInvalidData
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].String() < sorted[j].String() })
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if tx != nil {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err = query.Where("id IN ?", sorted).Order("id ASC").Find(&items).Error
+	return items, err
+}
+
 // List 默认第 1 页、每页 20 条，上限 100，使用主键打破排序并列。
 func (r *ChannelRepository) List(ctx context.Context, tx *gorm.DB, status string, page, limit int) ([]Channel, int64, error) {
 	if page < 1 {

@@ -50,6 +50,10 @@ func (s *ChannelService) GetBatchActiveForShare(ctx context.Context, tx *gorm.DB
 	return s.repo.GetBatchActiveForShare(ctx, tx, ids)
 }
 
+func (s *ChannelService) GetBatchForUpdate(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Channel, error) {
+	return s.repo.GetBatchForUpdate(ctx, tx, ids)
+}
+
 func (s *ChannelService) List(ctx context.Context, tx *gorm.DB, status string, page, limit int) ([]Channel, int64, error) {
 	return s.repo.List(ctx, tx, status, page, limit)
 }

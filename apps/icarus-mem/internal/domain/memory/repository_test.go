@@ -132,3 +132,54 @@ func TestMemoryRepositoryGetBatchActiveForShare(t *testing.T) {
 		t.Fatalf("GetBatchActiveForShare 必须去重排序加锁并过滤 active: sql=%s vars=%v", sql, vars)
 	}
 }
+
+func TestMemoryRepositoryGetBatchForUpdate(t *testing.T) {
+	tx, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=test"), &gorm.Config{
+		DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sql string
+	var vars []any
+	if err := tx.Callback().Query().After("gorm:query").Register("test:capture", func(db *gorm.DB) {
+		sql = db.Statement.SQL.String()
+		vars = append([]any(nil), db.Statement.Vars...)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewMemoryService(NewMemoryRepository(tx))
+	ctx := context.Background()
+
+	if items, err := svc.GetBatchForUpdate(ctx, tx, nil); err != nil || len(items) != 0 {
+		t.Fatalf("空列表期望空切片: items=%v err=%v", items, err)
+	}
+	if _, err := svc.GetBatchForUpdate(ctx, tx, []uuid.UUID{uuid.Nil}); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("Nil UUID 必须拒绝: %v", err)
+	}
+	tooMany := make([]uuid.UUID, 101)
+	for i := range tooMany {
+		tooMany[i] = uuid.Must(uuid.NewV7())
+	}
+	if _, err := svc.GetBatchForUpdate(ctx, tx, tooMany); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("超过 100 条必须拒绝: %v", err)
+	}
+
+	id2 := uuid.MustParse("01900000-0000-7000-8000-000000000002")
+	id1 := uuid.MustParse("01900000-0000-7000-8000-000000000001")
+	if _, err := svc.GetBatchForUpdate(ctx, tx, []uuid.UUID{id2, id1, id2}); err != nil {
+		t.Fatalf("GetBatchForUpdate 失败: %v", err)
+	}
+	if !strings.Contains(sql, "FOR UPDATE") || !strings.Contains(sql, "ORDER BY id ASC") || strings.Contains(sql, "status") || len(vars) != 2 || vars[0] != id1 || vars[1] != id2 {
+		t.Fatalf("GetBatchForUpdate 必须去重排序加 FOR UPDATE 且不过滤 status: sql=%s vars=%v", sql, vars)
+	}
+
+	sql = ""
+	if _, err := svc.GetBatchForUpdate(ctx, nil, []uuid.UUID{id2, id1}); err != nil {
+		t.Fatalf("无锁预读 GetBatchForUpdate 失败: %v", err)
+	}
+	if strings.Contains(sql, "FOR UPDATE") || strings.Contains(sql, "status") {
+		t.Fatalf("tx=nil 时不应加 FOR UPDATE 或过滤 status: sql=%s", sql)
+	}
+}

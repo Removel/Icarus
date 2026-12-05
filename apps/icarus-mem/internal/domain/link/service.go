@@ -42,6 +42,14 @@ func (s *LinkService) GetBatch(ctx context.Context, tx *gorm.DB, ids []uuid.UUID
 	return s.repo.GetBatch(ctx, tx, ids)
 }
 
+func (s *LinkService) GetBatchForUpdate(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Link, error) {
+	return s.repo.GetBatchForUpdate(ctx, tx, ids)
+}
+
+func (s *LinkService) FindIncidentForUpdate(ctx context.Context, tx *gorm.DB, endpointKind string, endpointIDs []uuid.UUID, includeDeleted bool) ([]Link, error) {
+	return s.repo.FindIncidentForUpdate(ctx, tx, endpointKind, endpointIDs, includeDeleted)
+}
+
 func (s *LinkService) FindActiveDuplicates(ctx context.Context, tx *gorm.DB, keys []LinkKey) ([]Link, error) {
 	return s.repo.FindActiveDuplicates(ctx, tx, keys)
 }

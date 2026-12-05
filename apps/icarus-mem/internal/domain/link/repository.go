@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // LinkRepository 仅访问本表，连接由构造函数注入，事务始终由调用方管理。
@@ -96,6 +97,77 @@ func (r *LinkRepository) GetBatch(ctx context.Context, tx *gorm.DB, ids []uuid.U
 		return nil, err
 	}
 	err = query.Where("id IN ?", ids).Where("status = ?", "active").Order("created_at DESC").Order("id DESC").Find(&items).Error
+	return items, err
+}
+
+// GetBatchForUpdate 按 UUID 升序加行级排他锁并读取关系记录（不限 status），用于删除编排。
+func (r *LinkRepository) GetBatchForUpdate(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Link, error) {
+	items := make([]Link, 0)
+	if len(ids) == 0 {
+		return items, nil
+	}
+	seen := make(map[uuid.UUID]bool, len(ids))
+	sorted := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			return nil, gorm.ErrInvalidData
+		}
+		if !seen[id] {
+			seen[id] = true
+			sorted = append(sorted, id)
+		}
+	}
+	if len(sorted) > 100 {
+		return nil, gorm.ErrInvalidData
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].String() < sorted[j].String() })
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if tx != nil {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err = query.Where("id IN ?", sorted).Order("id ASC").Find(&items).Error
+	return items, err
+}
+
+// FindIncidentForUpdate 按端点集合查询所有直接相连关系，按 id ASC 加 FOR UPDATE，不设结果行数上限。
+func (r *LinkRepository) FindIncidentForUpdate(ctx context.Context, tx *gorm.DB, endpointKind string, endpointIDs []uuid.UUID, includeDeleted bool) ([]Link, error) {
+	if endpointKind != "memory" && endpointKind != "channel" {
+		return nil, gorm.ErrInvalidData
+	}
+	items := make([]Link, 0)
+	if len(endpointIDs) == 0 {
+		return items, nil
+	}
+	seen := make(map[uuid.UUID]bool, len(endpointIDs))
+	sorted := make([]uuid.UUID, 0, len(endpointIDs))
+	for _, id := range endpointIDs {
+		if id == uuid.Nil {
+			return nil, gorm.ErrInvalidData
+		}
+		if !seen[id] {
+			seen[id] = true
+			sorted = append(sorted, id)
+		}
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].String() < sorted[j].String() })
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	orGroup := query.Session(&gorm.Session{NewDB: true}).
+		Where("from_kind = ? AND from_ref IN ?", endpointKind, sorted).
+		Or("to_kind = ? AND to_ref IN ?", endpointKind, sorted)
+	query = query.Where(orGroup)
+	if !includeDeleted {
+		query = query.Where("status <> ?", "deleted")
+	}
+	if tx != nil {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err = query.Order("id ASC").Find(&items).Error
 	return items, err
 }
 

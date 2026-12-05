@@ -91,3 +91,81 @@ func TestLinkRepositoryFindActiveDuplicates(t *testing.T) {
 		t.Fatalf("FindActiveDuplicates SQL 异常: sql=%s vars=%v", sql, vars)
 	}
 }
+
+func TestLinkRepositoryGetBatchAndIncidentForUpdate(t *testing.T) {
+	tx, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=test"), &gorm.Config{
+		DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sql string
+	var vars []any
+	if err := tx.Callback().Query().After("gorm:query").Register("test:capture", func(db *gorm.DB) {
+		sql = db.Statement.SQL.String()
+		vars = append([]any(nil), db.Statement.Vars...)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewLinkService(NewLinkRepository(tx))
+	ctx := context.Background()
+
+	if items, err := svc.GetBatchForUpdate(ctx, tx, nil); err != nil || len(items) != 0 {
+		t.Fatalf("GetBatchForUpdate 空列表期望空切片: items=%v err=%v", items, err)
+	}
+	if _, err := svc.GetBatchForUpdate(ctx, tx, []uuid.UUID{uuid.Nil}); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("GetBatchForUpdate Nil UUID 必须拒绝: %v", err)
+	}
+	tooMany := make([]uuid.UUID, 101)
+	for i := range tooMany {
+		tooMany[i] = uuid.Must(uuid.NewV7())
+	}
+	if _, err := svc.GetBatchForUpdate(ctx, tx, tooMany); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("GetBatchForUpdate 超过 100 条必须拒绝: %v", err)
+	}
+
+	id2 := uuid.MustParse("01900000-0000-7000-8000-000000000002")
+	id1 := uuid.MustParse("01900000-0000-7000-8000-000000000001")
+	if _, err := svc.GetBatchForUpdate(ctx, tx, []uuid.UUID{id2, id1, id2}); err != nil {
+		t.Fatalf("GetBatchForUpdate 失败: %v", err)
+	}
+	if !strings.Contains(sql, "FOR UPDATE") || !strings.Contains(sql, "ORDER BY id ASC") || strings.Contains(sql, "status") || len(vars) != 2 || vars[0] != id1 || vars[1] != id2 {
+		t.Fatalf("GetBatchForUpdate SQL 异常: sql=%s vars=%v", sql, vars)
+	}
+
+	if items, err := svc.FindIncidentForUpdate(ctx, tx, "memory", nil, false); err != nil || len(items) != 0 {
+		t.Fatalf("FindIncidentForUpdate 空端点期望空切片: items=%v err=%v", items, err)
+	}
+	if _, err := svc.FindIncidentForUpdate(ctx, tx, "bad", []uuid.UUID{id1}, false); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("FindIncidentForUpdate 非法 kind 必须拒绝: %v", err)
+	}
+	if _, err := svc.FindIncidentForUpdate(ctx, tx, "memory", []uuid.UUID{uuid.Nil}, false); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("FindIncidentForUpdate Nil UUID 必须拒绝: %v", err)
+	}
+
+	sql = ""
+	if _, err := svc.FindIncidentForUpdate(ctx, tx, "memory", []uuid.UUID{id2, id1, id2}, false); err != nil {
+		t.Fatalf("FindIncidentForUpdate(includeDeleted=false) 失败: %v", err)
+	}
+	if !strings.Contains(sql, "FOR UPDATE") || !strings.Contains(sql, "ORDER BY id ASC") || !strings.Contains(sql, "status <> $") ||
+		!strings.Contains(sql, "from_kind = $") || !strings.Contains(sql, "to_kind = $") {
+		t.Fatalf("FindIncidentForUpdate(includeDeleted=false) SQL 异常: sql=%s vars=%v", sql, vars)
+	}
+
+	sql = ""
+	if _, err := svc.FindIncidentForUpdate(ctx, tx, "channel", []uuid.UUID{id1}, true); err != nil {
+		t.Fatalf("FindIncidentForUpdate(includeDeleted=true) 失败: %v", err)
+	}
+	if !strings.Contains(sql, "FOR UPDATE") || strings.Contains(sql, "status") {
+		t.Fatalf("FindIncidentForUpdate(includeDeleted=true) 不应过滤 status: sql=%s", sql)
+	}
+
+	many := make([]uuid.UUID, 150)
+	for i := range many {
+		many[i] = uuid.Must(uuid.NewV7())
+	}
+	if _, err := svc.FindIncidentForUpdate(ctx, tx, "memory", many, true); err != nil {
+		t.Fatalf("FindIncidentForUpdate 超过 100 个端点不应被拒绝: %v", err)
+	}
+}

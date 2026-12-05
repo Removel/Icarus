@@ -118,6 +118,38 @@ func (r *MemoryRepository) GetBatchActiveForShare(ctx context.Context, tx *gorm.
 	return items, err
 }
 
+// GetBatchForUpdate 按 UUID 升序加行级排他锁并读取记忆元数据（不限 status），用于删除编排防并发悬空边与乱序死锁。
+func (r *MemoryRepository) GetBatchForUpdate(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Memory, error) {
+	items := make([]Memory, 0)
+	if len(ids) == 0 {
+		return items, nil
+	}
+	seen := make(map[uuid.UUID]bool, len(ids))
+	sorted := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			return nil, gorm.ErrInvalidData
+		}
+		if !seen[id] {
+			seen[id] = true
+			sorted = append(sorted, id)
+		}
+	}
+	if len(sorted) > 100 {
+		return nil, gorm.ErrInvalidData
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].String() < sorted[j].String() })
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if tx != nil {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err = query.Where("id IN ?", sorted).Order("id ASC").Find(&items).Error
+	return items, err
+}
+
 // List 默认第 1 页、每页 20 条，上限 100；状态为空时仅查询 active。
 func (r *MemoryRepository) List(ctx context.Context, tx *gorm.DB, kind, status, tier string, page, limit int) ([]Memory, int64, error) {
 	if status == "" {
