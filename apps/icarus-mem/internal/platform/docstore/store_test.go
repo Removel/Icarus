@@ -1246,3 +1246,273 @@ func TestBeginDeleteSessionRejectsSymlinkedGitDirAndRedirectedWorktree(t *testin
 		t.Fatalf("expected ErrDocumentStore on redirected core.worktree, got %v", err)
 	}
 }
+
+func TestBeginReplaceSessionReplacesTrackedFileAndCommits(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	p := "guides/doc.md"
+	cs, err := s.BeginCommit(context.Background(), stage(t, s, "doc.md", "v1"), &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1Saved := cs.Saved()
+	_ = cs.Close()
+
+	rs, err := s.BeginReplaceSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+
+	stagedV2 := stage(t, s, "new.md", "v2-updated")
+	saved, err := rs.Commit(context.Background(), p, stagedV2)
+	if err != nil {
+		t.Fatalf("ReplaceSession.Commit failed: %v", err)
+	}
+	if saved.DocumentPath != p || saved.DocumentRevision == "" || saved.DocumentRevision == v1Saved.DocumentRevision ||
+		saved.ContentHash != stagedV2.ContentHash || saved.SizeBytes != stagedV2.SizeBytes {
+		t.Fatalf("unexpected saved doc: %+v (v1=%+v)", saved, v1Saved)
+	}
+	if rs.Saved() != saved {
+		t.Fatalf("rs.Saved() mismatch: got=%+v want=%+v", rs.Saved(), saved)
+	}
+	got, err := os.ReadFile(filepath.Join(root, p))
+	if err != nil || string(got) != "v2-updated" {
+		t.Fatalf("file content not updated: %q, %v", got, err)
+	}
+	if status := git(t, root, "status", "--porcelain"); status != "" {
+		t.Fatalf("dirty worktree after replace commit: %s", status)
+	}
+	assertEmptyStaging(t, root)
+}
+
+func TestBeginReplaceSessionRollbackRestoresPreviousContentAndHead(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	p := "guides/doc.md"
+	cs, err := s.BeginCommit(context.Background(), stage(t, s, "doc.md", "v1-content"), &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1Head := cs.Saved().DocumentRevision
+	_ = cs.Close()
+
+	rs, err := s.BeginReplaceSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+
+	if _, err := rs.Commit(context.Background(), p, stage(t, s, "doc.md", "v2-content")); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.Rollback(context.Background()); err != nil {
+		t.Fatalf("Rollback failed: %v", err)
+	}
+	if err := rs.Rollback(context.Background()); err != nil {
+		t.Fatalf("idempotent Rollback failed: %v", err)
+	}
+	if head := git(t, root, "rev-parse", "HEAD"); head != v1Head {
+		t.Fatalf("HEAD not restored: got %s want %s", head, v1Head)
+	}
+	got, err := os.ReadFile(filepath.Join(root, p))
+	if err != nil || string(got) != "v1-content" {
+		t.Fatalf("restored content mismatch: %q, %v", got, err)
+	}
+	if status := git(t, root, "status", "--porcelain"); status != "" {
+		t.Fatalf("dirty worktree after rollback: %s", status)
+	}
+}
+
+func TestBeginReplaceSessionInitializesOrWritesMissingTargetAndRejectsDirty(t *testing.T) {
+	// 1. 尚未初始化的仓库，替换/写入缺失目标路径并回滚干净
+	emptyRoot := t.TempDir()
+	s1 := newStore(t, emptyRoot, 100)
+	rs1, err := s1.BeginReplaceSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs1.Close()
+
+	p := "raw/missing.md"
+	saved, err := rs1.Commit(context.Background(), p, stage(t, s1, "missing.md", "fresh"))
+	if err != nil || saved.DocumentPath != p || saved.DocumentRevision == "" {
+		t.Fatalf("missing target replace failed: saved=%+v err=%v", saved, err)
+	}
+	if err := rs1.Rollback(context.Background()); err != nil {
+		t.Fatalf("rollback missing target failed: %v", err)
+	}
+	assertMissing(t, filepath.Join(emptyRoot, p))
+
+	// 2. 目标存在未追踪文件或已修改脏文件时拒绝，不覆盖本地内容
+	root := t.TempDir()
+	s2 := newStore(t, root, 100)
+	cs, err := s2.BeginCommit(context.Background(), stage(t, s2, "seed.md", "seed"), &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cs.Close()
+	mustWrite(t, filepath.Join(root, p), "dirty-edit")
+
+	rs2, err := s2.BeginReplaceSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rs2.Commit(context.Background(), p, stage(t, s2, "seed.md", "v2")); !errors.Is(err, apperr.ErrDocumentStore) {
+		_ = rs2.Close()
+		t.Fatalf("expected ErrDocumentStore on dirty file, got %v", err)
+	}
+	_ = rs2.Close()
+	got, _ := os.ReadFile(filepath.Join(root, p))
+	if string(got) != "dirty-edit" {
+		t.Fatalf("dirty edit was overwritten: %q", got)
+	}
+
+	// 未追踪文件同样拒绝
+	untrackedRel := "raw/untracked.md"
+	mustWrite(t, filepath.Join(root, untrackedRel), "untracked-local")
+	rs3, err := s2.BeginReplaceSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs3.Close()
+	if _, err := rs3.Commit(context.Background(), untrackedRel, stage(t, s2, "u.md", "v2")); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("expected ErrDocumentStore on untracked existing file, got %v", err)
+	}
+	gotUntracked, _ := os.ReadFile(filepath.Join(root, untrackedRel))
+	if string(gotUntracked) != "untracked-local" {
+		t.Fatalf("untracked local file overwritten: %q", gotUntracked)
+	}
+}
+
+func TestBeginReplaceSessionRejectsUnsafeRepoAndHoldsLock(t *testing.T) {
+	otherRoot := t.TempDir()
+	otherStore := newStore(t, otherRoot, 100)
+	p := "guides/doc.md"
+	cs, err := otherStore.BeginCommit(context.Background(), stage(t, otherStore, "d.md", "v1"), &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cs.Close()
+
+	root := t.TempDir()
+	if err := os.Symlink(filepath.Join(otherRoot, ".git"), filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	s := newStore(t, root, 100)
+	rs, err := s.BeginReplaceSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rs.Commit(context.Background(), "../escape.md", stage(t, s, "d.md", "v2")); !errors.Is(err, apperr.ErrInvalidDocumentPath) {
+		t.Fatalf("expected ErrInvalidDocumentPath, got %v", err)
+	}
+	if _, err := rs.Commit(context.Background(), p, stage(t, s, "d.md", "v2")); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("expected ErrDocumentStore on symlinked .git, got %v", err)
+	}
+
+	waitCtx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	if _, err := s.BeginReplaceSession(waitCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected write lock held until Close, got %v", err)
+	}
+	if err := rs.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.Rollback(context.Background()); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("expected ErrDocumentStore on Rollback after Close, got %v", err)
+	}
+}
+
+func TestBeginReplaceSessionRollbackPreservesOriginalBytesAndMode(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 100)
+	p := "guides/crlf.md"
+	origBytes := "line1\r\nline2\r\n"
+	cs, err := s.BeginCommit(context.Background(), stage(t, s, "crlf.md", origBytes), &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cs.Close()
+
+	// 开启 core.autocrlf=input 并修改文件权限位，确保纯 git checkout 无法保留原 CRLF 字节与权限
+	git(t, root, "config", "core.autocrlf", "input")
+	target := filepath.Join(root, p)
+	if err := os.Chmod(target, 0640); err != nil {
+		t.Fatal(err)
+	}
+
+	rs, err := s.BeginReplaceSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+
+	if _, err := rs.Commit(context.Background(), p, stage(t, s, "crlf.md", "v2\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.Rollback(context.Background()); err != nil {
+		t.Fatalf("Rollback failed: %v", err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != origBytes {
+		t.Fatalf("Rollback did not preserve exact original CRLF bytes: got=%q want=%q err=%v", got, origBytes, err)
+	}
+	info, err := os.Stat(target)
+	if err != nil || info.Mode().Perm() != 0640 {
+		t.Fatalf("Rollback did not preserve original mode 0640: got=%v err=%v", info.Mode().Perm(), err)
+	}
+}
+
+func TestReadFileReadsContentAndRejectsUnsafePaths(t *testing.T) {
+	root := t.TempDir()
+	s := newStore(t, root, 64)
+	p := "guides/hello.md"
+	cs, err := s.BeginCommit(context.Background(), stage(t, s, "hello.md", "hello-wiki"), &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cs.Close()
+
+	data, err := s.ReadFile(context.Background(), p)
+	if err != nil || string(data) != "hello-wiki" {
+		t.Fatalf("ReadFile failed: data=%q err=%v", data, err)
+	}
+
+	if _, err := s.ReadFile(context.Background(), "../escape.md"); !errors.Is(err, apperr.ErrInvalidDocumentPath) {
+		t.Fatalf("expected ErrInvalidDocumentPath, got %v", err)
+	}
+	if _, err := s.ReadFile(context.Background(), "guides/missing.md"); !errors.Is(err, apperr.ErrDocumentStore) {
+		t.Fatalf("expected ErrDocumentStore on missing file, got %v", err)
+	}
+
+	// symlink 越界拒绝
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	mustWrite(t, outside, "secret")
+	sym := filepath.Join(root, "guides", "sym.md")
+	if err := os.Symlink(outside, sym); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReadFile(context.Background(), "guides/sym.md"); !errors.Is(err, apperr.ErrInvalidDocumentPath) {
+		t.Fatalf("expected ErrInvalidDocumentPath on symlink, got %v", err)
+	}
+
+	// 中间目录软链同样拒绝，且多级正常目录可读取
+	outsideDir := t.TempDir()
+	mustWrite(t, filepath.Join(outsideDir, "leaf.md"), "leak")
+	if err := os.Symlink(outsideDir, filepath.Join(root, "guides", "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReadFile(context.Background(), "guides/linkdir/leaf.md"); !errors.Is(err, apperr.ErrInvalidDocumentPath) {
+		t.Fatalf("expected ErrInvalidDocumentPath on symlink dir, got %v", err)
+	}
+	deep := "a/b/c/deep.md"
+	csDeep, err := s.BeginCommit(context.Background(), stage(t, s, "deep.md", "deep-ok"), &deep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = csDeep.Close()
+	if gotDeep, err := s.ReadFile(context.Background(), deep); err != nil || string(gotDeep) != "deep-ok" {
+		t.Fatalf("ReadFile deep path failed: %q %v", gotDeep, err)
+	}
+}

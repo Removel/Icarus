@@ -81,12 +81,22 @@ type DeleteSession interface {
 	Close() error
 }
 
+// ReplaceSession 在单次仓库写锁内管理已有知识文档的替换提交与无损回滚。
+type ReplaceSession interface {
+	Commit(ctx context.Context, targetRel string, staged *StagedDocument) (SavedDocument, error)
+	Saved() SavedDocument
+	Rollback(ctx context.Context) error
+	Close() error
+}
+
 type DocumentStore interface {
 	MaxFileBytes() int64
 	Stage(ctx context.Context, filename string, reader io.Reader) (*StagedDocument, error)
+	ReadFile(ctx context.Context, relPath string) ([]byte, error)
 	BeginCommit(ctx context.Context, staged *StagedDocument, explicitPath *string) (CommitSession, error)
 	BeginCommitBatch(ctx context.Context, items []BatchCommitItem) (BatchCommitSession, error)
 	BeginDeleteSession(ctx context.Context) (DeleteSession, error)
+	BeginReplaceSession(ctx context.Context) (ReplaceSession, error)
 }
 
 type StoreConfig struct {
@@ -585,6 +595,95 @@ func (s *LocalGitStore) BeginDeleteSession(ctx context.Context) (DeleteSession, 
 		return nil, storeError("acquire write lock", err)
 	}
 	return &localDeleteSession{store: s, release: release}, nil
+}
+
+// BeginReplaceSession 获取仓库写锁并返回两阶段文档替换会话，实际覆盖与 Git 提交由 Commit 触发。
+func (s *LocalGitStore) BeginReplaceSession(ctx context.Context) (ReplaceSession, error) {
+	if s.cfg.RootDir == "" {
+		return nil, storeError("invalid document store configuration", nil)
+	}
+	release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, storeError("acquire write lock", err)
+	}
+	return &localReplaceSession{store: s, release: release}, nil
+}
+
+// ReadFile 在路径安全校验与仓库锁保护下使用 openat+O_NOFOLLOW 无竞争读取已发布知识文档字节。
+func (s *LocalGitStore) ReadFile(ctx context.Context, relPath string) ([]byte, error) {
+	if s.cfg.RootDir == "" {
+		return nil, storeError("invalid document store configuration", nil)
+	}
+	rel, err := NormalizePath(relPath)
+	if err != nil {
+		return nil, err
+	}
+	release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, storeError("acquire store lock", err)
+	}
+	defer func() { _ = release() }()
+
+	dirFD, err := syscall.Open(s.cfg.RootDir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, storeError("open document root", err)
+	}
+	parts := strings.Split(rel, "/")
+	for i := 0; i < len(parts)-1; i++ {
+		nextFD, openErr := syscall.Openat(dirFD, parts[i], syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+		_ = syscall.Close(dirFD)
+		if openErr != nil {
+			if errors.Is(openErr, syscall.ELOOP) {
+				return nil, apperr.ErrInvalidDocumentPath
+			}
+			if errors.Is(openErr, syscall.ENOENT) {
+				return nil, storeError("document not found", os.ErrNotExist)
+			}
+			return nil, storeError("open document directory", openErr)
+		}
+		var st syscall.Stat_t
+		if statErr := syscall.Fstat(nextFD, &st); statErr != nil {
+			_ = syscall.Close(nextFD)
+			return nil, storeError("stat document directory", statErr)
+		}
+		if st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+			_ = syscall.Close(nextFD)
+			return nil, storeError("invalid document parent path", nil)
+		}
+		dirFD = nextFD
+	}
+	leafFD, openErr := syscall.Openat(dirFD, parts[len(parts)-1], syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	_ = syscall.Close(dirFD)
+	if openErr != nil {
+		if errors.Is(openErr, syscall.ELOOP) {
+			return nil, apperr.ErrInvalidDocumentPath
+		}
+		if errors.Is(openErr, syscall.ENOENT) {
+			return nil, storeError("document not found", os.ErrNotExist)
+		}
+		return nil, storeError("open document", openErr)
+	}
+
+	file := os.NewFile(uintptr(leafFD), rel)
+	defer file.Close()
+	fileInfo, statErr := file.Stat()
+	if statErr != nil {
+		return nil, storeError("stat document", statErr)
+	}
+	if !fileInfo.Mode().IsRegular() {
+		return nil, storeError("target document is not a regular file", nil)
+	}
+	if fileInfo.Size() > s.cfg.MaxFileBytes {
+		return nil, apperr.ErrDocumentTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(contextReader{ctx, file}, s.cfg.MaxFileBytes+1))
+	if err != nil {
+		return nil, storeError("read document", err)
+	}
+	if int64(len(data)) > s.cfg.MaxFileBytes {
+		return nil, apperr.ErrDocumentTooLarge
+	}
+	return data, nil
 }
 
 func hasBatchPathConflict(planned map[string]bool, rel string) bool {

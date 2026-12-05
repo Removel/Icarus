@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 )
 
 type localCommitSession struct {
@@ -429,4 +431,309 @@ func (c *localDeleteSession) Close() error {
 		c.closeErr = c.release()
 	}
 	return c.closeErr
+}
+
+type localReplaceSession struct {
+	store      *LocalGitStore
+	saved      SavedDocument
+	parent     string
+	existed    bool
+	origData   []byte
+	origMode   os.FileMode
+	release    func() error
+	mutex      sync.Mutex
+	committed  bool
+	closed     bool
+	rolledBack bool
+	headMoved  bool
+	closeErr   error
+}
+
+func (c *localReplaceSession) Saved() SavedDocument {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	return c.saved
+}
+
+func (c *localReplaceSession) Commit(ctx context.Context, targetRel string, staged *StagedDocument) (_ SavedDocument, retErr error) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if c.closed {
+		return SavedDocument{}, storeError("replace commit after session close", nil)
+	}
+	if c.committed {
+		return SavedDocument{}, storeError("replace session already committed", nil)
+	}
+	if staged == nil {
+		return SavedDocument{}, storeError("missing staged document", nil)
+	}
+	if err := ctx.Err(); err != nil {
+		return SavedDocument{}, storeError("replace commit canceled", err)
+	}
+	rel, err := NormalizePath(targetRel)
+	if err != nil {
+		return SavedDocument{}, err
+	}
+	stagingDir, err := c.store.privateDir("staging")
+	if err != nil {
+		return SavedDocument{}, storeError("check staging directory", err)
+	}
+	info, err := os.Lstat(staged.TempPath)
+	if err != nil || !info.Mode().IsRegular() || filepath.Dir(staged.TempPath) != stagingDir {
+		return SavedDocument{}, storeError("invalid staged file", err)
+	}
+
+	var undoInitialization func() error
+	defer func() {
+		if retErr != nil && undoInitialization != nil {
+			retErr = errors.Join(retErr, compensationError(undoInitialization()))
+		}
+	}()
+	repoExists, err := c.store.validateExistingRepo(ctx)
+	if err != nil {
+		return SavedDocument{}, storeError("validate repository", err)
+	}
+	if !repoExists {
+		if err := c.store.initialize(ctx, &undoInitialization); err != nil {
+			return SavedDocument{}, storeError("initialize repository", err)
+		}
+	}
+	parent, err := c.store.currentHead(ctx)
+	if err != nil {
+		return SavedDocument{}, storeError("read parent revision", err)
+	}
+	if parent == "" {
+		if err := c.store.initialize(ctx, &undoInitialization); err != nil {
+			return SavedDocument{}, storeError("initialize unborn repository", err)
+		}
+		parent, err = c.store.currentHead(ctx)
+		if err != nil || parent == "" {
+			return SavedDocument{}, storeError("read initialized revision", err)
+		}
+	}
+
+	// 检查目标路径及各父目录不含符号链接，非末级必须为目录、末级不得为目录。
+	target := c.store.cfg.RootDir
+	parts := strings.Split(rel, "/")
+	var targetInfo os.FileInfo
+	for i, part := range parts {
+		target = filepath.Join(target, part)
+		linfo, lerr := os.Lstat(target)
+		if errors.Is(lerr, os.ErrNotExist) {
+			continue
+		}
+		if lerr != nil {
+			return SavedDocument{}, storeError("inspect target path", lerr)
+		}
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return SavedDocument{}, apperr.ErrInvalidDocumentPath
+		}
+		if i < len(parts)-1 && !linfo.IsDir() {
+			return SavedDocument{}, storeError("target parent path is not a directory", nil)
+		}
+		if i == len(parts)-1 {
+			if linfo.IsDir() {
+				return SavedDocument{}, storeError("target path is a directory", nil)
+			}
+			targetInfo = linfo
+		}
+	}
+
+	statusOut, err := c.store.git(ctx, "status", "--porcelain", "-z", "--", rel)
+	if err != nil {
+		return SavedDocument{}, storeError("check target document status", err)
+	}
+	if statusOut != "" {
+		return SavedDocument{}, storeError("target document has uncommitted changes", nil)
+	}
+
+	existed := false
+	var origData []byte
+	var origMode os.FileMode
+	if targetInfo != nil {
+		existed = true
+		origMode = targetInfo.Mode().Perm()
+		origData, err = os.ReadFile(target)
+		if err != nil {
+			return SavedDocument{}, storeError("backup target document", err)
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		return SavedDocument{}, storeError("create document directory", err)
+	}
+
+	c.parent = parent
+	c.existed = existed
+	c.origData = origData
+	c.origMode = origMode
+	c.saved = SavedDocument{DocumentPath: rel}
+	placed := false
+	commitAttempted := false
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		cleanCtx := context.WithoutCancel(ctx)
+		compFailed := false
+		if commitAttempted {
+			head, headErr := c.store.currentHead(cleanCtx)
+			if headErr != nil {
+				compFailed = true
+				retErr = errors.Join(retErr, compensationError(headErr))
+			} else if head != parent {
+				actualParent, parentErr := c.store.git(cleanCtx, "rev-parse", "HEAD~1")
+				if parentErr != nil || actualParent != parent {
+					c.saved.DocumentRevision = head
+					compFailed = true
+					retErr = errors.Join(retErr, compensationError(storeError("HEAD changed during failed replace commit", parentErr)))
+				} else if _, refErr := c.store.git(cleanCtx, "update-ref", "HEAD", parent, head); refErr != nil {
+					c.saved.DocumentRevision = head
+					compFailed = true
+					retErr = errors.Join(retErr, compensationError(refErr))
+				}
+			}
+		}
+		if placed && !compFailed {
+			if existed {
+				if _, coErr := c.store.git(cleanCtx, "checkout", parent, "--", rel); coErr != nil {
+					compFailed = true
+					retErr = errors.Join(retErr, compensationError(coErr))
+				} else if writeErr := restoreOriginalFile(target, origData, origMode); writeErr != nil {
+					compFailed = true
+					retErr = errors.Join(retErr, compensationError(writeErr))
+				}
+			} else {
+				_, resetErr := c.store.git(cleanCtx, "reset", parent, "--", rel)
+				rmErr := os.Remove(target)
+				if errors.Is(rmErr, os.ErrNotExist) {
+					rmErr = nil
+				}
+				c.store.removeEmptyParents(filepath.Dir(target))
+				if combined := errors.Join(resetErr, rmErr); combined != nil {
+					compFailed = true
+					retErr = errors.Join(retErr, compensationError(combined))
+				}
+			}
+		}
+		if !compFailed {
+			c.parent = ""
+			c.existed = false
+			c.origData = nil
+			c.origMode = 0
+			c.saved = SavedDocument{}
+		}
+	}()
+
+	if err := moveDocument(staged.TempPath, target); err != nil {
+		return SavedDocument{}, storeError("publish replacement file", err)
+	}
+	placed = true
+	if err := ctx.Err(); err != nil {
+		return SavedDocument{}, storeError("replace commit canceled", err)
+	}
+	cleanCtx := context.WithoutCancel(ctx)
+	if _, err := c.store.git(cleanCtx, "add", "--", rel); err != nil {
+		return SavedDocument{}, storeError("stage replacement document in Git", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return SavedDocument{}, storeError("replace commit canceled", err)
+	}
+	commitAttempted = true
+	if _, err := c.store.git(cleanCtx, "commit", "--only", "-m", "knowledge: update "+rel, "--", rel); err != nil {
+		return SavedDocument{}, storeError("commit replacement document", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return SavedDocument{}, storeError("replace commit canceled", err)
+	}
+	revision, err := c.store.git(cleanCtx, "rev-parse", "HEAD")
+	if err != nil {
+		return SavedDocument{}, storeError("read replacement revision", err)
+	}
+	saved := SavedDocument{
+		DocumentPath:     rel,
+		DocumentRevision: revision,
+		ContentHash:      staged.ContentHash,
+		SizeBytes:        staged.SizeBytes,
+	}
+	c.saved = saved
+	c.committed = true
+	return saved, nil
+}
+
+func (c *localReplaceSession) Rollback(ctx context.Context) error {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if c.rolledBack {
+		return nil
+	}
+	if c.closed {
+		return storeError("rollback after session close", nil)
+	}
+	if c.saved.DocumentRevision == "" {
+		c.rolledBack = true
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return storeError("rollback canceled", err)
+	}
+	head, err := c.store.currentHead(ctx)
+	if err != nil {
+		return storeError("read rollback revision", err)
+	}
+	expected := c.saved.DocumentRevision
+	if c.headMoved {
+		expected = c.parent
+	}
+	if head != expected {
+		return storeError("repository HEAD changed before rollback", nil)
+	}
+	cleanCtx := context.WithoutCancel(ctx)
+	if !c.headMoved {
+		if _, err := c.store.git(cleanCtx, "update-ref", "HEAD", c.parent, c.saved.DocumentRevision); err != nil {
+			current, readErr := c.store.currentHead(cleanCtx)
+			if current == c.parent && readErr == nil {
+				c.headMoved = true
+			}
+			return storeError("restore parent revision", err)
+		}
+		c.headMoved = true
+	}
+	rel := c.saved.DocumentPath
+	target := filepath.Join(c.store.cfg.RootDir, filepath.FromSlash(rel))
+	if c.existed {
+		if _, err := c.store.git(cleanCtx, "checkout", c.parent, "--", rel); err != nil {
+			return storeError("restore replaced document", err)
+		}
+		if err := restoreOriginalFile(target, c.origData, c.origMode); err != nil {
+			return storeError("restore replaced document bytes", err)
+		}
+	} else {
+		if _, err := c.store.git(cleanCtx, "reset", c.parent, "--", rel); err != nil {
+			return storeError("restore replaced document index", err)
+		}
+		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return storeError("remove rolled back document", err)
+		}
+		c.store.removeEmptyParents(filepath.Dir(target))
+	}
+	c.rolledBack = true
+	return nil
+}
+
+func (c *localReplaceSession) Close() error {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if !c.closed {
+		c.closed = true
+		c.closeErr = c.release()
+	}
+	return c.closeErr
+}
+
+func restoreOriginalFile(target string, data []byte, mode os.FileMode) error {
+	if err := os.WriteFile(target, data, mode); err != nil {
+		return err
+	}
+	return os.Chmod(target, mode)
 }
