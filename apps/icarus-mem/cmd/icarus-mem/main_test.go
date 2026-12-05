@@ -154,6 +154,26 @@ func TestRouteGroups(t *testing.T) {
 		{"DELETE", "/api/app/links/batch", `{"ids":["01900000-0000-7000-8000-000000000001"]}`, 200},
 		{"DELETE", "/api/app/links/01900000-0000-7000-8000-000000000001/hard", "", 200},
 		{"DELETE", "/api/app/links/batch/hard", `{"ids":["01900000-0000-7000-8000-000000000001"]}`, 200},
+		{"PATCH", "/api/app/events/01900000-0000-7000-8000-000000000001", `{"content":"x"}`, 200},
+		{"PATCH", "/api/app/events/batch", `{"items":[{"id":"01900000-0000-7000-8000-000000000001","content":"x"}]}`, 200},
+		{"PATCH", "/api/app/rules/01900000-0000-7000-8000-000000000001", `{"content":"x"}`, 200},
+		{"PATCH", "/api/app/rules/batch", `{"items":[{"id":"01900000-0000-7000-8000-000000000001","content":"x"}]}`, 200},
+		{"PATCH", "/api/app/entities/01900000-0000-7000-8000-000000000001", `{"name":"x"}`, 200},
+		{"PATCH", "/api/app/entities/batch", `{"items":[{"id":"01900000-0000-7000-8000-000000000001","name":"x"}]}`, 200},
+		{"PATCH", "/api/app/knowledge/01900000-0000-7000-8000-000000000001", `{"title":"x"}`, 200},
+		{"PATCH", "/api/app/knowledge/batch", `{"items":[{"id":"01900000-0000-7000-8000-000000000001","title":"x"}]}`, 200},
+		{"PATCH", "/api/app/channels/01900000-0000-7000-8000-000000000001", `{"name":"x"}`, 200},
+		{"PATCH", "/api/app/channels/batch", `{"items":[{"id":"01900000-0000-7000-8000-000000000001","name":"x"}]}`, 200},
+		{"PATCH", "/api/app/links/01900000-0000-7000-8000-000000000001", `{"description":"x"}`, 200},
+		{"PATCH", "/api/app/links/batch", `{"items":[{"id":"01900000-0000-7000-8000-000000000001","description":"x"}]}`, 200},
+		{"POST", "/api/app/memories/usage", `{"memory_ids":["01900000-0000-7000-8000-000000000001"]}`, 200},
+		{"POST", "/api/app/memories/maintain", `{}`, 200},
+		{"POST", "/api/app/memories/batch-get", `{"ids":["01900000-0000-7000-8000-000000000001"]}`, 200},
+		{"GET", "/api/app/knowledge/01900000-0000-7000-8000-000000000001/content", "", 200},
+		{"POST", "/api/app/memories/recall/shallow", `{"channel_id":"01900000-0000-7000-8000-000000000001","mode":"bootstrap"}`, 200},
+		{"POST", "/api/app/memories/search", `{"query":"x"}`, 200},
+		{"POST", "/api/app/memories/search/evolution", `{"memory_id":"01900000-0000-7000-8000-000000000001"}`, 200},
+		{"POST", "/api/app/memories/search/links", `{"anchor_id":"01900000-0000-7000-8000-000000000001"}`, 200},
 		{"GET", "/entities", "", 404},
 		{"GET", "/rules", "", 404},
 		{"GET", "/events", "", 404},
@@ -186,6 +206,43 @@ func TestDeleteRoutesUnavailable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			writer := httptest.NewRecorder()
 			router.ServeHTTP(writer, httptest.NewRequest("DELETE", tc.path, strings.NewReader(tc.body)))
+			var result struct {
+				Code  int `json:"code"`
+				Error struct {
+					Stage string `json:"stage"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(writer.Body.Bytes(), &result); err != nil || writer.Code != 200 || result.Code != 900002 || result.Error.Stage != "begin" {
+				t.Fatalf("缺少依赖应返回 900002 + begin: HTTP %d %s, %v", writer.Code, writer.Body, err)
+			}
+		})
+	}
+}
+
+func TestUpdateRoutesUnavailable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
+	registerRoutes(router, nil, nil)
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"events single", "PATCH", "/api/app/events/01900000-0000-7000-8000-000000000001", `{"content":"x"}`},
+		{"knowledge single", "PATCH", "/api/app/knowledge/01900000-0000-7000-8000-000000000001", `{"title":"x"}`},
+		{"channels batch", "PATCH", "/api/app/channels/batch", `{"items":[{"id":"01900000-0000-7000-8000-000000000001","name":"x"}]}`},
+		{"links single", "PATCH", "/api/app/links/01900000-0000-7000-8000-000000000001", `{"description":"x"}`},
+		{"memories usage", "POST", "/api/app/memories/usage", `{"memory_ids":["01900000-0000-7000-8000-000000000001"]}`},
+		{"memories maintain", "POST", "/api/app/memories/maintain", `{}`},
+		{"read batch-get", "POST", "/api/app/memories/batch-get", `{"ids":["01900000-0000-7000-8000-000000000001"]}`},
+		{"read knowledge content", "GET", "/api/app/knowledge/01900000-0000-7000-8000-000000000001/content", ""},
+		{"read shallow recall", "POST", "/api/app/memories/recall/shallow", `{"channel_id":"01900000-0000-7000-8000-000000000001","mode":"bootstrap"}`},
+		{"read search", "POST", "/api/app/memories/search", `{"query":"x"}`},
+		{"read evolution", "POST", "/api/app/memories/search/evolution", `{"memory_id":"01900000-0000-7000-8000-000000000001"}`},
+		{"read links", "POST", "/api/app/memories/search/links", `{"anchor_id":"01900000-0000-7000-8000-000000000001"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writer := httptest.NewRecorder()
+			router.ServeHTTP(writer, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
 			var result struct {
 				Code  int `json:"code"`
 				Error struct {

@@ -15,6 +15,10 @@ import (
 	createservice "github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/service"
 	deletehandler "github.com/Removel/Icarus/apps/icarus-mem/internal/app/delete/handler"
 	deleteservice "github.com/Removel/Icarus/apps/icarus-mem/internal/app/delete/service"
+	readhandler "github.com/Removel/Icarus/apps/icarus-mem/internal/app/read/handler"
+	readservice "github.com/Removel/Icarus/apps/icarus-mem/internal/app/read/service"
+	updatehandler "github.com/Removel/Icarus/apps/icarus-mem/internal/app/update/handler"
+	updateservice "github.com/Removel/Icarus/apps/icarus-mem/internal/app/update/service"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/channel"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/entity"
@@ -116,6 +120,14 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 		memoryDeleteService    *deleteservice.MemoryDeleteService
 		channelDeleteService   *deleteservice.ChannelDeleteService
 		linkDeleteService      *deleteservice.LinkDeleteService
+		memoryUpdateService    *updateservice.MemoryUpdateService
+		knowledgeUpdateService *updateservice.KnowledgeUpdateService
+		channelUpdateService   *updateservice.ChannelUpdateService
+		linkUpdateService      *updateservice.LinkUpdateService
+		lifecycleUpdateService *updateservice.LifecycleService
+		readService            *readservice.ReadService
+		searchService          *readservice.SearchService
+		graphReadService       *readservice.GraphReadService
 	)
 	if connection != nil {
 		memoryService = memory.NewMemoryService(memory.NewMemoryRepository(connection))
@@ -133,10 +145,18 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 		recordCreateService = createservice.NewRecordCreateService(connection, memoryService, channelService, eventService, ruleService, entityService, linkService)
 		channelDeleteService = deleteservice.NewChannelDeleteService(connection, channelService, linkService)
 		linkDeleteService = deleteservice.NewLinkDeleteService(connection, linkService)
+		memoryUpdateService = updateservice.NewMemoryUpdateService(connection, memoryService, eventService, ruleService, entityService)
+		channelUpdateService = updateservice.NewChannelUpdateService(connection, channelService)
+		linkUpdateService = updateservice.NewLinkUpdateService(connection, memoryService, channelService, linkService)
+		lifecycleUpdateService = updateservice.NewLifecycleService(connection, memoryService, updateservice.DefaultLifecyclePolicy())
+		searchService = readservice.NewSearchService(connection, memoryService, channelService, eventService, ruleService, entityService, knowledgeService, linkService)
+		graphReadService = readservice.NewGraphReadService(connection, memoryService, channelService, eventService, ruleService, entityService, knowledgeService, linkService)
 	}
 	knowledgeCreateService := createservice.NewKnowledgeCreateService(connection, memoryService, knowledgeService, docStore)
 	recordKnowledgeService := createservice.NewRecordKnowledgeService(connection, memoryService, channelService, knowledgeService, linkService, docStore)
 	memoryDeleteService = deleteservice.NewMemoryDeleteService(connection, memoryService, eventService, ruleService, entityService, knowledgeService, linkService, docStore)
+	knowledgeUpdateService = updateservice.NewKnowledgeUpdateService(connection, memoryService, knowledgeService, docStore)
+	readService = readservice.NewReadService(connection, memoryService, eventService, ruleService, entityService, knowledgeService, linkService, docStore)
 	domainRoutes := router.Group("/api/domain")
 	memory.NewMemoryHandler(memoryService).RegisterRoutes(domainRoutes)
 	entity.NewEntityHandler(entityService).RegisterRoutes(domainRoutes)
@@ -157,4 +177,12 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 	deletehandler.NewMemoryDeleteHandler(memoryDeleteService).RegisterRoutes(appRoutes)
 	deletehandler.NewChannelDeleteHandler(channelDeleteService).RegisterRoutes(appRoutes)
 	deletehandler.NewLinkDeleteHandler(linkDeleteService).RegisterRoutes(appRoutes)
+	updatehandler.NewMemoryUpdateHandler(memoryUpdateService).RegisterRoutes(appRoutes)
+	updatehandler.NewKnowledgeUpdateHandler(knowledgeUpdateService).RegisterRoutes(appRoutes)
+	updatehandler.NewChannelUpdateHandler(channelUpdateService).RegisterRoutes(appRoutes)
+	updatehandler.NewLinkUpdateHandler(linkUpdateService).RegisterRoutes(appRoutes)
+	updatehandler.NewLifecycleHandler(lifecycleUpdateService).RegisterRoutes(appRoutes)
+	readhandler.NewReadHandler(readService).RegisterRoutes(appRoutes)
+	readhandler.NewSearchHandler(searchService).RegisterRoutes(appRoutes)
+	readhandler.NewGraphReadHandler(graphReadService).RegisterRoutes(appRoutes)
 }
