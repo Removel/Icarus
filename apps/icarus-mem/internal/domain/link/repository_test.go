@@ -169,3 +169,43 @@ func TestLinkRepositoryGetBatchAndIncidentForUpdate(t *testing.T) {
 		t.Fatalf("FindIncidentForUpdate 超过 100 个端点不应被拒绝: %v", err)
 	}
 }
+
+func TestLinkRepositoryFindActiveIncident(t *testing.T) {
+	tx, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=test"), &gorm.Config{
+		DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sql string
+	if err := tx.Callback().Query().After("gorm:query").Register("test:capture", func(db *gorm.DB) {
+		sql = db.Statement.SQL.String()
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewLinkService(NewLinkRepository(tx))
+	ctx := context.Background()
+	id1 := uuid.MustParse("01900000-0000-7000-8000-000000000001")
+
+	if items, err := svc.FindActiveIncident(ctx, nil, "memory", nil, nil, "both"); err != nil || len(items) != 0 {
+		t.Fatalf("空列表期望空切片: %v %v", items, err)
+	}
+	if _, err := svc.FindActiveIncident(ctx, nil, "memory", []uuid.UUID{id1}, []string{"bad"}, "both"); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("非法 category 必须拒绝: %v", err)
+	}
+	if _, err := svc.FindActiveIncident(ctx, nil, "memory", []uuid.UUID{id1}, []string{"evolution"}, "out"); err != nil {
+		t.Fatalf("FindActiveIncident out 失败: %v", err)
+	}
+	if !strings.Contains(sql, "from_kind = $") || strings.Contains(sql, "to_kind = $") || !strings.Contains(sql, "category IN") || strings.Contains(sql, "FOR UPDATE") {
+		t.Fatalf("FindActiveIncident out SQL 异常: sql=%s", sql)
+	}
+
+	sql = ""
+	if _, err := svc.FindActiveIncident(ctx, nil, "channel", []uuid.UUID{id1}, []string{"membership"}, "in"); err != nil {
+		t.Fatalf("FindActiveIncident in 失败: %v", err)
+	}
+	if !strings.Contains(sql, "to_kind = $") || strings.Contains(sql, "from_kind = $") {
+		t.Fatalf("FindActiveIncident in SQL 异常: sql=%s", sql)
+	}
+}

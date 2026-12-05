@@ -3,6 +3,7 @@ package event
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -178,4 +179,58 @@ func (r *EventRepository) DeleteBatch(ctx context.Context, tx *gorm.DB, ids []uu
 		return gorm.ErrRecordNotFound
 	}
 	return nil
+}
+
+// SearchMemoryIDs 按词元模糊匹配事件内容与时间表达，返回去重后的 memory_id 列表。
+func (r *EventRepository) SearchMemoryIDs(ctx context.Context, tx *gorm.DB, tokens []string, limit int) ([]uuid.UUID, error) {
+	return r.SearchMemoryIDsPage(ctx, tx, tokens, nil, uuid.Nil, limit)
+}
+
+// SearchMemoryIDsPage 支持可选 allowedIDs 与 keyset 游标 beforeID 的分页只读检索。
+func (r *EventRepository) SearchMemoryIDsPage(ctx context.Context, tx *gorm.DB, tokens []string, allowedIDs []uuid.UUID, beforeID uuid.UUID, limit int) ([]uuid.UUID, error) {
+	if len(tokens) == 0 {
+		return []uuid.UUID{}, nil
+	}
+	if r == nil || (r.db == nil && tx == nil) {
+		return nil, gorm.ErrInvalidDB
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	q := r.database(ctx, tx).Model(&Event{})
+	if len(allowedIDs) > 0 {
+		q = q.Where("memory_id IN ?", allowedIDs)
+	}
+	if beforeID != uuid.Nil {
+		q = q.Where("memory_id < ?", beforeID)
+	}
+	orGroup := q.Session(&gorm.Session{NewDB: true})
+	added := 0
+	for _, raw := range tokens {
+		tok := strings.TrimSpace(raw)
+		if tok == "" {
+			continue
+		}
+		pat := "%" + escapeILIKE(tok) + "%"
+		cond := `content ILIKE ? ESCAPE '\' OR COALESCE(time_text, '') ILIKE ? ESCAPE '\'`
+		if added == 0 {
+			orGroup = orGroup.Where(cond, pat, pat)
+		} else {
+			orGroup = orGroup.Or(cond, pat, pat)
+		}
+		added++
+	}
+	if added == 0 {
+		return []uuid.UUID{}, nil
+	}
+	var ids []uuid.UUID
+	err := q.Where(orGroup).Order("memory_id DESC").Limit(limit).Pluck("memory_id", &ids).Error
+	return ids, err
+}
+
+func escapeILIKE(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
 }

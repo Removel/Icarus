@@ -66,6 +66,14 @@ func (s *EntityService) List(ctx context.Context, tx *gorm.DB, page, limit int) 
 	return s.repo.List(ctx, tx, page, limit)
 }
 
+func (s *EntityService) SearchMemoryIDs(ctx context.Context, tx *gorm.DB, tokens []string, limit int) ([]uuid.UUID, error) {
+	return s.repo.SearchMemoryIDs(ctx, tx, tokens, limit)
+}
+
+func (s *EntityService) SearchMemoryIDsPage(ctx context.Context, tx *gorm.DB, tokens []string, allowedIDs []uuid.UUID, beforeID uuid.UUID, limit int) ([]uuid.UUID, error) {
+	return s.repo.SearchMemoryIDsPage(ctx, tx, tokens, allowedIDs, beforeID, limit)
+}
+
 // nullableString 接受模型字段与平坦 map 的可空字符串，不接受表达式等隐式转换。
 func nullableString(value any) (*string, bool) {
 	switch v := value.(type) {

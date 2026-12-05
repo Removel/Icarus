@@ -59,6 +59,14 @@ func (s *RuleService) List(ctx context.Context, tx *gorm.DB, page, limit int) ([
 	return s.repo.List(ctx, tx, page, limit)
 }
 
+func (s *RuleService) SearchMemoryIDs(ctx context.Context, tx *gorm.DB, tokens []string, limit int) ([]uuid.UUID, error) {
+	return s.repo.SearchMemoryIDs(ctx, tx, tokens, limit)
+}
+
+func (s *RuleService) SearchMemoryIDsPage(ctx context.Context, tx *gorm.DB, tokens []string, allowedIDs []uuid.UUID, beforeID uuid.UUID, limit int) ([]uuid.UUID, error) {
+	return s.repo.SearchMemoryIDsPage(ctx, tx, tokens, allowedIDs, beforeID, limit)
+}
+
 func nullableString(value any) (*string, bool) {
 	switch v := value.(type) {
 	case nil:

@@ -171,6 +171,63 @@ func (r *LinkRepository) FindIncidentForUpdate(ctx context.Context, tx *gorm.DB,
 	return items, err
 }
 
+// FindActiveIncident 只读查询直接相连的活跃关系（不加锁），支持方向与类别过滤。
+func (r *LinkRepository) FindActiveIncident(ctx context.Context, tx *gorm.DB, endpointKind string, endpointIDs []uuid.UUID, categories []string, direction string) ([]Link, error) {
+	if endpointKind != "memory" && endpointKind != "channel" {
+		return nil, gorm.ErrInvalidData
+	}
+	if direction == "" {
+		direction = "both"
+	}
+	if direction != "both" && direction != "out" && direction != "in" {
+		return nil, gorm.ErrInvalidData
+	}
+	for _, c := range categories {
+		switch c {
+		case "related", "identity", "attribute", "evolution", "membership":
+		default:
+			return nil, gorm.ErrInvalidData
+		}
+	}
+	items := make([]Link, 0)
+	if len(endpointIDs) == 0 {
+		return items, nil
+	}
+	seen := make(map[uuid.UUID]bool, len(endpointIDs))
+	sorted := make([]uuid.UUID, 0, len(endpointIDs))
+	for _, id := range endpointIDs {
+		if id == uuid.Nil {
+			return nil, gorm.ErrInvalidData
+		}
+		if !seen[id] {
+			seen[id] = true
+			sorted = append(sorted, id)
+		}
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].String() < sorted[j].String() })
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	switch direction {
+	case "out":
+		query = query.Where("from_kind = ? AND from_ref IN ?", endpointKind, sorted)
+	case "in":
+		query = query.Where("to_kind = ? AND to_ref IN ?", endpointKind, sorted)
+	default:
+		orGroup := query.Session(&gorm.Session{NewDB: true}).
+			Where("from_kind = ? AND from_ref IN ?", endpointKind, sorted).
+			Or("to_kind = ? AND to_ref IN ?", endpointKind, sorted)
+		query = query.Where(orGroup)
+	}
+	query = query.Where("status = ?", "active")
+	if len(categories) > 0 {
+		query = query.Where("category IN ?", categories)
+	}
+	err = query.Order("id ASC").Find(&items).Error
+	return items, err
+}
+
 // List 默认第 1 页、每页 20 条，上限 100，使用主键打破排序并列。
 func (r *LinkRepository) List(ctx context.Context, tx *gorm.DB, status string, page, limit int) ([]Link, int64, error) {
 	if page < 1 {

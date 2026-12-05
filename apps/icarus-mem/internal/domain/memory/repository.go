@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/google/uuid"
+	"github.com/pgvector/pgvector-go"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -147,6 +148,166 @@ func (r *MemoryRepository) GetBatchForUpdate(ctx context.Context, tx *gorm.DB, i
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	err = query.Where("id IN ?", sorted).Order("id ASC").Find(&items).Error
+	return items, err
+}
+
+// FindDecayCandidatesForUpdate 锁定待评估时间衰减的活跃记忆；指定 ids 时按 UUID 升序加 FOR UPDATE，否则按最久未使用顺序加 FOR UPDATE SKIP LOCKED。
+func (r *MemoryRepository) FindDecayCandidatesForUpdate(ctx context.Context, tx *gorm.DB, ids []uuid.UUID, limit int) ([]Memory, error) {
+	items := make([]Memory, 0)
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) > 0 {
+		seen := make(map[uuid.UUID]bool, len(ids))
+		sorted := make([]uuid.UUID, 0, len(ids))
+		for _, id := range ids {
+			if id == uuid.Nil {
+				return nil, gorm.ErrInvalidData
+			}
+			if !seen[id] {
+				seen[id] = true
+				sorted = append(sorted, id)
+			}
+		}
+		if len(sorted) > 100 {
+			return nil, gorm.ErrInvalidData
+		}
+		sort.Slice(sorted, func(i, j int) bool { return sorted[i].String() < sorted[j].String() })
+		if tx != nil {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		err = query.Where("status = ? AND decay_days IS NOT NULL AND id IN ?", "active", sorted).
+			Order("id ASC").Find(&items).Error
+		return items, err
+	}
+	if limit < 1 || limit > 100 {
+		return nil, gorm.ErrInvalidData
+	}
+	if tx != nil {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
+	}
+	err = query.Where("status = ? AND decay_days IS NOT NULL", "active").
+		Order("COALESCE(last_used_at, created_at) ASC").Order("id ASC").
+		Limit(limit).Find(&items).Error
+	return items, err
+}
+
+// CandidateFilter 描述记忆只读候选初筛条件。
+type CandidateFilter struct {
+	IDs            []uuid.UUID
+	Kinds          []string
+	Tiers          []string
+	Statuses       []string
+	QueryEmbedding *pgvector.Vector
+	OrderByVector  bool
+	Limit          int
+}
+
+func validMemoryStatus(s string) bool {
+	return s == "active" || s == "archived" || s == "deleted"
+}
+
+// GetBatchByStatuses 按指定状态集合只读批量获取记忆元数据（上限 100，不加锁）。
+func (r *MemoryRepository) GetBatchByStatuses(ctx context.Context, tx *gorm.DB, ids []uuid.UUID, statuses []string) ([]Memory, error) {
+	items := make([]Memory, 0)
+	if len(ids) == 0 {
+		return items, nil
+	}
+	if len(statuses) == 0 {
+		return nil, gorm.ErrInvalidData
+	}
+	for _, st := range statuses {
+		if !validMemoryStatus(st) {
+			return nil, gorm.ErrInvalidData
+		}
+	}
+	seen := make(map[uuid.UUID]bool, len(ids))
+	unique := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			return nil, gorm.ErrInvalidData
+		}
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	if len(unique) > 100 {
+		return nil, gorm.ErrInvalidData
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	err = query.Where("id IN ? AND status IN ?", unique, statuses).Order("id ASC").Find(&items).Error
+	return items, err
+}
+
+// SearchCandidates 按过滤条件初筛候选记忆；OrderByVector=true 且有向量时按维度一致的余弦距离排序。
+func (r *MemoryRepository) SearchCandidates(ctx context.Context, tx *gorm.DB, filter CandidateFilter) ([]Memory, error) {
+	statuses := filter.Statuses
+	if len(statuses) == 0 {
+		statuses = []string{"active"}
+	}
+	for _, st := range statuses {
+		if !validMemoryStatus(st) {
+			return nil, gorm.ErrInvalidData
+		}
+	}
+	for _, k := range filter.Kinds {
+		switch k {
+		case "event", "rule", "entity", "knowledge":
+		default:
+			return nil, gorm.ErrInvalidData
+		}
+	}
+	for _, t := range filter.Tiers {
+		switch t {
+		case "short", "mid", "long":
+		default:
+			return nil, gorm.ErrInvalidData
+		}
+	}
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 500 {
+		limit = 500
+	}
+
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	query = query.Where("status IN ?", statuses)
+	if len(filter.IDs) > 0 {
+		for _, id := range filter.IDs {
+			if id == uuid.Nil {
+				return nil, gorm.ErrInvalidData
+			}
+		}
+		query = query.Where("id IN ?", filter.IDs)
+	}
+	if len(filter.Kinds) > 0 {
+		query = query.Where("kind IN ?", filter.Kinds)
+	}
+	if len(filter.Tiers) > 0 {
+		query = query.Where("tier IN ?", filter.Tiers)
+	}
+	if filter.OrderByVector && filter.QueryEmbedding != nil {
+		dims := len(filter.QueryEmbedding.Slice())
+		if dims == 0 {
+			return nil, gorm.ErrInvalidData
+		}
+		query = query.Where("embedding IS NOT NULL AND vector_dims(embedding) = ?", dims).
+			Order(clause.OrderBy{Expression: clause.Expr{SQL: "embedding <=> ? ASC", Vars: []any{*filter.QueryEmbedding}}})
+	} else {
+		query = query.Order("importance DESC").Order("created_at DESC").Order("id DESC")
+	}
+	items := make([]Memory, 0)
+	err = query.Limit(limit).Find(&items).Error
 	return items, err
 }
 

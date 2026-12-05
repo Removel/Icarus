@@ -55,6 +55,18 @@ func (s *MemoryService) GetBatchForUpdate(ctx context.Context, tx *gorm.DB, ids 
 	return s.repo.GetBatchForUpdate(ctx, tx, ids)
 }
 
+func (s *MemoryService) FindDecayCandidatesForUpdate(ctx context.Context, tx *gorm.DB, ids []uuid.UUID, limit int) ([]Memory, error) {
+	return s.repo.FindDecayCandidatesForUpdate(ctx, tx, ids, limit)
+}
+
+func (s *MemoryService) GetBatchByStatuses(ctx context.Context, tx *gorm.DB, ids []uuid.UUID, statuses []string) ([]Memory, error) {
+	return s.repo.GetBatchByStatuses(ctx, tx, ids, statuses)
+}
+
+func (s *MemoryService) SearchCandidates(ctx context.Context, tx *gorm.DB, filter CandidateFilter) ([]Memory, error) {
+	return s.repo.SearchCandidates(ctx, tx, filter)
+}
+
 func (s *MemoryService) List(ctx context.Context, tx *gorm.DB, kind, status, tier string, page, limit int) ([]Memory, int64, error) {
 	return s.repo.List(ctx, tx, kind, status, tier, page, limit)
 }

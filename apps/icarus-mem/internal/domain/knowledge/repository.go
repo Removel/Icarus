@@ -3,8 +3,10 @@ package knowledge
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 )
 
@@ -220,6 +222,67 @@ func (r *KnowledgeRepository) DeleteBatch(ctx context.Context, tx *gorm.DB, ids 
 		return gorm.ErrRecordNotFound
 	}
 	return nil
+}
+
+// SearchMemoryIDs 按词元和/或标签过滤知识登记条目，返回 memory_id 列表。
+func (r *KnowledgeRepository) SearchMemoryIDs(ctx context.Context, tx *gorm.DB, tokens []string, tags []string, limit int) ([]uuid.UUID, error) {
+	return r.SearchMemoryIDsPage(ctx, tx, tokens, tags, nil, uuid.Nil, limit)
+}
+
+func (r *KnowledgeRepository) SearchMemoryIDsPage(ctx context.Context, tx *gorm.DB, tokens []string, tags []string, allowedIDs []uuid.UUID, beforeID uuid.UUID, limit int) ([]uuid.UUID, error) {
+	if len(tokens) == 0 && len(tags) == 0 {
+		return []uuid.UUID{}, nil
+	}
+	q, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	q = q.Model(&Knowledge{})
+	if len(allowedIDs) > 0 {
+		q = q.Where("memory_id IN ?", allowedIDs)
+	}
+	if beforeID != uuid.Nil {
+		q = q.Where("memory_id < ?", beforeID)
+	}
+	if len(tags) > 0 {
+		q = q.Where("tags && ?", pq.StringArray(tags))
+	}
+	if len(tokens) > 0 {
+		orGroup := q.Session(&gorm.Session{NewDB: true})
+		added := 0
+		for _, raw := range tokens {
+			tok := strings.TrimSpace(raw)
+			if tok == "" {
+				continue
+			}
+			pat := "%" + escapeILIKE(tok) + "%"
+			cond := `title ILIKE ? ESCAPE '\' OR description ILIKE ? ESCAPE '\' OR array_to_string(tags, ' ') ILIKE ? ESCAPE '\'`
+			if added == 0 {
+				orGroup = orGroup.Where(cond, pat, pat, pat)
+			} else {
+				orGroup = orGroup.Or(cond, pat, pat, pat)
+			}
+			added++
+		}
+		if added > 0 {
+			q = q.Where(orGroup)
+		} else if len(tags) == 0 {
+			return []uuid.UUID{}, nil
+		}
+	}
+	var ids []uuid.UUID
+	err = q.Order("memory_id DESC").Limit(limit).Pluck("memory_id", &ids).Error
+	return ids, err
+}
+
+func escapeILIKE(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
 }
 
 func validateIDs(ids []uuid.UUID) error {

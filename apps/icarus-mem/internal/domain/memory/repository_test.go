@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/pgvector/pgvector-go"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -181,5 +182,114 @@ func TestMemoryRepositoryGetBatchForUpdate(t *testing.T) {
 	}
 	if strings.Contains(sql, "FOR UPDATE") || strings.Contains(sql, "status") {
 		t.Fatalf("tx=nil 时不应加 FOR UPDATE 或过滤 status: sql=%s", sql)
+	}
+}
+
+func TestMemoryRepositoryFindDecayCandidatesForUpdate(t *testing.T) {
+	tx, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=test"), &gorm.Config{
+		DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sql string
+	var vars []any
+	if err := tx.Callback().Query().After("gorm:query").Register("test:capture", func(db *gorm.DB) {
+		sql = db.Statement.SQL.String()
+		vars = append([]any(nil), db.Statement.Vars...)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewMemoryService(NewMemoryRepository(tx))
+	ctx := context.Background()
+
+	if _, err := svc.FindDecayCandidatesForUpdate(ctx, tx, []uuid.UUID{uuid.Nil}, 10); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("Nil UUID 必须拒绝: %v", err)
+	}
+	tooMany := make([]uuid.UUID, 101)
+	for i := range tooMany {
+		tooMany[i] = uuid.Must(uuid.NewV7())
+	}
+	if _, err := svc.FindDecayCandidatesForUpdate(ctx, tx, tooMany, 10); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("超过 100 条必须拒绝: %v", err)
+	}
+	for _, badLimit := range []int{0, -1, 101} {
+		if _, err := svc.FindDecayCandidatesForUpdate(ctx, tx, nil, badLimit); !errors.Is(err, gorm.ErrInvalidData) {
+			t.Fatalf("扫描 limit=%d 必须拒绝: %v", badLimit, err)
+		}
+	}
+
+	id2 := uuid.MustParse("01900000-0000-7000-8000-000000000002")
+	id1 := uuid.MustParse("01900000-0000-7000-8000-000000000001")
+	if _, err := svc.FindDecayCandidatesForUpdate(ctx, tx, []uuid.UUID{id2, id1, id2}, 0); err != nil {
+		t.Fatalf("指定 ids 查询失败: %v", err)
+	}
+	if !strings.Contains(sql, "status = $") || !strings.Contains(sql, "decay_days IS NOT NULL") ||
+		!strings.Contains(sql, "ORDER BY id ASC") || !strings.Contains(sql, "FOR UPDATE") ||
+		strings.Contains(sql, "SKIP LOCKED") || len(vars) != 3 || vars[0] != "active" || vars[1] != id1 || vars[2] != id2 {
+		t.Fatalf("指定 ids SQL 异常: sql=%s vars=%v", sql, vars)
+	}
+
+	sql = ""
+	if _, err := svc.FindDecayCandidatesForUpdate(ctx, tx, nil, 50); err != nil {
+		t.Fatalf("扫描模式查询失败: %v", err)
+	}
+	if !strings.Contains(sql, "status = $") || !strings.Contains(sql, "decay_days IS NOT NULL") ||
+		!strings.Contains(sql, "COALESCE(last_used_at, created_at) ASC") ||
+		!strings.Contains(sql, "LIMIT $") || len(vars) != 2 || vars[0] != "active" || vars[1] != 50 ||
+		!strings.Contains(sql, "FOR UPDATE SKIP LOCKED") {
+		t.Fatalf("扫描模式 SQL 异常: sql=%s vars=%v", sql, vars)
+	}
+}
+
+func TestMemoryRepositoryGetBatchByStatusesAndSearchCandidates(t *testing.T) {
+	tx, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=test"), &gorm.Config{
+		DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sql string
+	var vars []any
+	if err := tx.Callback().Query().After("gorm:query").Register("test:capture", func(db *gorm.DB) {
+		sql = db.Statement.SQL.String()
+		vars = append([]any(nil), db.Statement.Vars...)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewMemoryService(NewMemoryRepository(tx))
+	ctx := context.Background()
+	id1 := uuid.MustParse("01900000-0000-7000-8000-000000000001")
+
+	if items, err := svc.GetBatchByStatuses(ctx, nil, nil, []string{"active"}); err != nil || len(items) != 0 {
+		t.Fatalf("空列表期望空切片: %v %v", items, err)
+	}
+	if _, err := svc.GetBatchByStatuses(ctx, nil, []uuid.UUID{id1}, []string{"bad"}); !errors.Is(err, gorm.ErrInvalidData) {
+		t.Fatalf("非法 status 必须拒绝: %v", err)
+	}
+	if _, err := svc.GetBatchByStatuses(ctx, nil, []uuid.UUID{id1}, []string{"active", "archived"}); err != nil {
+		t.Fatalf("GetBatchByStatuses 失败: %v", err)
+	}
+	if !strings.Contains(sql, "id IN") || !strings.Contains(sql, "status IN") || strings.Contains(sql, "FOR UPDATE") {
+		t.Fatalf("GetBatchByStatuses SQL 异常: sql=%s vars=%v", sql, vars)
+	}
+
+	sql = ""
+	vec := pgvector.NewVector([]float32{0.1, 0.2, 0.3})
+	if _, err := svc.SearchCandidates(ctx, nil, CandidateFilter{
+		Kinds:          []string{"event", "rule"},
+		Tiers:          []string{"short", "mid"},
+		Statuses:       []string{"active"},
+		QueryEmbedding: &vec,
+		OrderByVector:  true,
+		Limit:          50,
+	}); err != nil {
+		t.Fatalf("SearchCandidates 失败: %v", err)
+	}
+	if !strings.Contains(sql, "status IN") || !strings.Contains(sql, "kind IN") || !strings.Contains(sql, "tier IN") ||
+		!strings.Contains(sql, "vector_dims(embedding)") || !strings.Contains(sql, "embedding <=>") {
+		t.Fatalf("SearchCandidates SQL 异常: sql=%s vars=%v", sql, vars)
 	}
 }

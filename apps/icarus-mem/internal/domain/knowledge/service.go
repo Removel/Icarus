@@ -48,6 +48,14 @@ func (s *KnowledgeService) List(ctx context.Context, tx *gorm.DB, page, limit in
 	return s.repo.List(ctx, tx, page, limit)
 }
 
+func (s *KnowledgeService) SearchMemoryIDs(ctx context.Context, tx *gorm.DB, tokens []string, tags []string, limit int) ([]uuid.UUID, error) {
+	return s.repo.SearchMemoryIDs(ctx, tx, tokens, tags, limit)
+}
+
+func (s *KnowledgeService) SearchMemoryIDsPage(ctx context.Context, tx *gorm.DB, tokens []string, tags []string, allowedIDs []uuid.UUID, beforeID uuid.UUID, limit int) ([]uuid.UUID, error) {
+	return s.repo.SearchMemoryIDsPage(ctx, tx, tokens, tags, allowedIDs, beforeID, limit)
+}
+
 // Update 的字段白名单及值校验由 repository 统一执行。
 func (s *KnowledgeService) Update(ctx context.Context, tx *gorm.DB, id uuid.UUID, fields map[string]any) error {
 	return s.repo.Update(ctx, tx, id, fields)
