@@ -30,6 +30,7 @@ type ShallowRecallResponse struct {
 }
 
 type SearchRequest struct {
+	Mode            string
 	Query           string
 	QueryEmbedding  *pgvector.Vector
 	Kinds           []string
@@ -117,6 +118,7 @@ func DecodeShallowRecallRequest(reader io.Reader) (ShallowRecallRequest, error) 
 
 func DecodeSearchRequest(reader io.Reader) (SearchRequest, error) {
 	var raw struct {
+		Mode            json.RawMessage `json:"mode"`
 		Query           *string         `json:"query"`
 		QueryEmbedding  json.RawMessage `json:"query_embedding"`
 		Kinds           json.RawMessage `json:"kinds"`
@@ -130,6 +132,15 @@ func DecodeSearchRequest(reader io.Reader) (SearchRequest, error) {
 	}
 	if err := DecodeSingleObject("memory", reader, &raw); err != nil {
 		return SearchRequest{}, err
+	}
+	mode := "hybrid"
+	if len(raw.Mode) > 0 {
+		if err := json.Unmarshal(raw.Mode, &mode); err != nil || bytes.Equal(bytes.TrimSpace(raw.Mode), []byte("null")) {
+			return SearchRequest{}, InvalidArgError("memory", nil, "mode", "mode 必须是 keyword、vector 或 hybrid", "省略 mode 使用 hybrid", gorm.ErrInvalidData)
+		}
+		if mode != "keyword" && mode != "vector" && mode != "hybrid" {
+			return SearchRequest{}, InvalidArgError("memory", nil, "mode", "mode 必须是 keyword、vector 或 hybrid", "省略 mode 使用 hybrid", gorm.ErrInvalidData)
+		}
 	}
 	query, err := decodeOptionalQuery("memory", raw.Query)
 	if err != nil {
@@ -192,6 +203,7 @@ func DecodeSearchRequest(reader io.Reader) (SearchRequest, error) {
 		return SearchRequest{}, err
 	}
 	return SearchRequest{
+		Mode:            mode,
 		Query:           query,
 		Kinds:           kinds,
 		ChannelID:       chID,

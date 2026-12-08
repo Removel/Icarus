@@ -2,12 +2,17 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/read/dto"
@@ -18,6 +23,221 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/link"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 )
+
+// TestSearchModesIntegration 仅在显式指定隔离 PG 时执行，在随机 schema 中使用真实筛选和向量 SQL。
+func TestSearchModesIntegration(t *testing.T) {
+	dsn := os.Getenv("ICARUS_MEM_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("未指定隔离 PostgreSQL DSN")
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = pool.Close() })
+	if err := db.Exec("CREATE EXTENSION IF NOT EXISTS vector").Error; err != nil {
+		t.Fatal(err)
+	}
+	schema := "search_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err := db.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("SET search_path TO " + schema + ",public").Error; err != nil {
+		t.Fatal(err)
+	}
+	migration, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "migrations", "0001_init.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(string(migration)).Error; err != nil {
+		t.Fatal(err)
+	}
+	ch := uuid.Must(uuid.NewV7())
+	if err := db.Create(&channel.Channel{ID: ch, Name: "测试主题", Status: "active"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var good, legacy, wrongDim, archived uuid.UUID
+	for i, tc := range []struct {
+		status, tier, tag string
+		member            bool
+		vec               *pgvector.Vector
+	}{
+		{"active", "short", "db", true, vectorPtr(1, 0, 0)},
+		{"active", "short", "db", true, nil},
+		{"active", "short", "db", true, vectorPtr(1, 0)},
+		{"archived", "short", "db", true, vectorPtr(1, 0, 0)},
+		{"deleted", "short", "db", true, vectorPtr(1, 0, 0)},
+		{"active", "long", "db", true, vectorPtr(1, 0, 0)},
+		{"active", "short", "other", true, vectorPtr(1, 0, 0)},
+		{"active", "short", "db", false, vectorPtr(1, 0, 0)},
+	} {
+		id := uuid.Must(uuid.NewV7())
+		switch i {
+		case 0:
+			good = id
+		case 1:
+			legacy = id
+		case 2:
+			wrongDim = id
+		case 3:
+			archived = id
+		}
+		m := memory.Memory{ID: id, Kind: "knowledge", Status: tc.status, Tier: tc.tier, Importance: 1, SourceTrust: 1, Source: "test", Embedding: tc.vec}
+		if err := db.Create(&m).Error; err != nil {
+			t.Fatal(err)
+		}
+		k := knowledge.Knowledge{MemoryID: id, Title: "部署配置", Description: "部署", Tags: []string{tc.tag}, DocumentPath: "test.md", DocumentRevision: "test", ContentHash: "test"}
+		if err := db.Create(&k).Error; err != nil {
+			t.Fatal(err)
+		}
+		if tc.member {
+			l := link.Link{ID: uuid.Must(uuid.NewV7()), FromKind: "memory", FromRef: id, ToKind: "channel", ToRef: ch, Category: "membership", Description: "测试", Status: "active", Source: "test"}
+			if err := db.Create(&l).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	svc := newTestSearchService(db)
+	for _, mode := range []string{"keyword", "vector", "hybrid"} {
+		resp, err := svc.Search(context.Background(), dto.SearchRequest{Mode: mode, Query: "部署", Kinds: []string{"knowledge"}, ChannelID: &ch, Tiers: []string{"short"}, Tags: []string{"db"}, TopK: 20, VecWeight: 0.7, TextWeight: 0.3}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[uuid.UUID]bool{good: true}
+		if mode != "vector" {
+			want[legacy] = true
+			want[wrongDim] = true
+		}
+		if len(resp.Items) != len(want) {
+			t.Fatalf("模式 %s 未保持复合过滤: %+v want=%v", mode, resp.Items, want)
+		}
+		for _, item := range resp.Items {
+			if !want[item.Memory.ID] {
+				t.Fatalf("模式 %s 越界候选: %+v", mode, item)
+			}
+		}
+		resp, err = svc.Search(context.Background(), dto.SearchRequest{Mode: mode, Query: "部署", Kinds: []string{"knowledge"}, ChannelID: &ch, Tiers: []string{"short"}, Tags: []string{"db"}, IncludeArchived: true, TopK: 20, VecWeight: 0.7, TextWeight: 0.3}, time.Now())
+		if err != nil || len(resp.Items) != len(want)+1 {
+			t.Fatalf("模式 %s 归档过滤错误: %+v %v", mode, resp, err)
+		}
+		seen := false
+		for _, item := range resp.Items {
+			if item.Memory.ID == archived {
+				seen = true
+			}
+		}
+		if !seen {
+			t.Fatal("include_archived 未包含归档条目")
+		}
+	}
+	// 同一真实数据库验证无 embedding 的纯关键词通路。
+	svc.embedder = nil
+	if resp, err := svc.Search(context.Background(), dto.SearchRequest{Mode: "keyword", Query: "部署", TopK: 1}, time.Now()); err != nil || len(resp.Items) != 1 {
+		t.Fatalf("无模型关键词查询失败: %+v %v", resp, err)
+	}
+	t.Log(fmt.Sprintf("真实 PG 三模式过滤通过，schema=%s", schema))
+}
+
+func vectorPtr(values ...float32) *pgvector.Vector { v := pgvector.NewVector(values); return &v }
+
+func TestSearchModesRecallAndScoring(t *testing.T) {
+	for _, tc := range []struct {
+		mode                       string
+		embed, text, vector        int
+		want, wantText, wantVector float64
+	}{
+		{"keyword", 0, 1, 0, 0.25, 0.5, 0},
+		{"vector", 1, 0, 1, 0.5, 0, 1},
+		{"hybrid", 1, 1, 1, 0.425, 0.5, 1},
+		{"", 1, 1, 1, 0.425, 0.5, 1},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			for _, weights := range [][2]float64{{0.7, 0.3}, {0, 1}} {
+				db := newReadTestDB(t)
+				svc := newTestSearchService(db)
+				id := uuid.Must(uuid.NewV7())
+				v := pgvector.NewVector([]float32{1, 0, 0})
+				untrusted := pgvector.NewVector([]float32{0, 1, 0})
+				embedCalls, textCalls, vectorCalls := 0, 0, 0
+				svc.embedder = embedFunc(func(_ context.Context, texts []string) ([][]float32, error) {
+					embedCalls++
+					if len(texts) != 1 || texts[0] != "部署 配置" {
+						t.Fatalf("生成文本错误: %v", texts)
+					}
+					return [][]float32{{1, 0, 0}}, nil
+				})
+				_ = db.Callback().Query().After("gorm:query").Register("test:modes", func(d *gorm.DB) {
+					switch dest := d.Statement.Dest.(type) {
+					case *[]uuid.UUID:
+						if strings.Contains(d.Statement.SQL.String(), "ILIKE") {
+							textCalls++
+						}
+						*dest = []uuid.UUID{id}
+					case *[]memory.Memory:
+						if strings.Contains(d.Statement.SQL.String(), "embedding <=>") {
+							vectorCalls++
+						}
+						*dest = []memory.Memory{{ID: id, Kind: "event", Status: "active", Importance: 1, SourceTrust: 1, Embedding: &v}}
+					case *[]event.Event:
+						*dest = []event.Event{{MemoryID: id, Content: "部署"}}
+					}
+				})
+				resp, err := svc.Search(context.Background(), dto.SearchRequest{Mode: tc.mode, Query: "部署 配置", QueryEmbedding: &untrusted, Kinds: []string{"event"}, TopK: 10, VecWeight: weights[0], TextWeight: weights[1]}, time.Now())
+				if err != nil || len(resp.Items) != 1 {
+					t.Fatalf("模式 %q: resp=%+v err=%v", tc.mode, resp, err)
+				}
+				if embedCalls != tc.embed || textCalls != tc.text || vectorCalls != tc.vector {
+					t.Fatalf("模式 %q 调用错误: embed/text/vector=%d/%d/%d", tc.mode, embedCalls, textCalls, vectorCalls)
+				}
+				want := tc.want
+				if (tc.mode == "hybrid" || tc.mode == "") && weights[0] == 0 {
+					want = 0.25
+				}
+				item := resp.Items[0]
+				if math.Abs(item.Score-want) > 1e-9 || item.ScoreBreakdown.Text != tc.wantText || item.ScoreBreakdown.Vector != tc.wantVector {
+					t.Fatalf("模式 %q 分数错误: %+v want=%v", tc.mode, item, want)
+				}
+			}
+		})
+	}
+}
+
+func TestKeywordSearchWithoutEmbedder(t *testing.T) {
+	for _, configured := range []bool{false, true} {
+		svc := newTestSearchService(newReadTestDB(t))
+		svc.embedder = nil
+		if configured {
+			svc.embedder = embedFunc(func(context.Context, []string) ([][]float32, error) {
+				t.Fatal("关键词搜索不得调用 embedding")
+				return nil, nil
+			})
+		}
+		resp, err := svc.Search(context.Background(), dto.SearchRequest{Mode: "keyword", Query: "部署", TopK: 10}, time.Now())
+		if err != nil || resp.Items == nil || len(resp.Items) != 0 {
+			t.Fatalf("关键词空结果错误: %+v %v", resp, err)
+		}
+	}
+}
+
+func TestSearchInvalidModeBeforeDependencies(t *testing.T) {
+	db := newReadTestDB(t)
+	svc := newTestSearchService(db)
+	svc.embedder = embedFunc(func(context.Context, []string) ([][]float32, error) {
+		t.Fatal("非法模式不得调用模型")
+		return nil, nil
+	})
+	_ = db.Callback().Query().Before("gorm:query").Register("test:no_query", func(*gorm.DB) { t.Fatal("非法模式不得查询数据库") })
+	_, err := svc.Search(context.Background(), dto.SearchRequest{Mode: "bad", Query: "部署", TopK: 10}, time.Now())
+	code, _, _, _ := apperr.Resolve(err, apperr.CodeMemoryNotFound)
+	if code != apperr.CodeInvalidArgument {
+		t.Fatalf("非法模式应返回参数错误: %v", err)
+	}
+}
 
 func TestSearchGeneratesQueryEmbedding(t *testing.T) {
 	for _, fail := range []bool{false, true} {

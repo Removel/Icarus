@@ -203,17 +203,26 @@ func (s *SearchService) ShallowRecall(ctx context.Context, req dto.ShallowRecall
 
 // Search 执行跨全库或指定类型/主题/层级的复合语义检索（合并文本匹配与向量检索候选集）。
 func (s *SearchService) Search(ctx context.Context, req dto.SearchRequest, now time.Time) (*dto.SearchResponse, error) {
+	if req.Mode == "" {
+		req.Mode = "hybrid"
+	}
+	if req.Mode != "keyword" && req.Mode != "vector" && req.Mode != "hybrid" {
+		return nil, dto.InvalidArgError("memory", nil, "mode", "mode 必须是 keyword、vector 或 hybrid", "", gorm.ErrInvalidData)
+	}
 	if err := s.available(); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(req.Query) == "" {
 		return nil, dto.InvalidArgError("memory", nil, "query", "必须提供非空白 query", "提供检索文本", gorm.ErrInvalidData)
 	}
-	vectors, err := util.GenerateEmbeddings(ctx, s.embedder, []string{req.Query})
-	if err != nil {
-		return nil, apperr.WithDetails(err, &dto.ReadError{Stage: "embedding", Outcome: "not_applied", Cause: err})
+	req.QueryEmbedding = nil
+	if req.Mode != "keyword" {
+		vectors, err := util.GenerateEmbeddings(ctx, s.embedder, []string{req.Query})
+		if err != nil {
+			return nil, apperr.WithDetails(err, &dto.ReadError{Stage: "embedding", Outcome: "not_applied", Cause: err})
+		}
+		req.QueryEmbedding = &vectors[0]
 	}
-	req.QueryEmbedding = &vectors[0]
 
 	var channelSet map[uuid.UUID]bool
 	var channelMemberList []uuid.UUID
@@ -243,7 +252,13 @@ func (s *SearchService) Search(ctx context.Context, req dto.SearchRequest, now t
 	if len(targetKinds) == 0 {
 		targetKinds = []string{"event", "rule", "entity", "knowledge"}
 	}
-	tokens := scorer.TokenizeQuery(req.Query)
+	scoreQuery := req.Query
+	var tokens []string
+	if req.Mode == "vector" {
+		scoreQuery = ""
+	} else {
+		tokens = scorer.TokenizeQuery(req.Query)
+	}
 
 	candidateMap := make(map[uuid.UUID]memory.Memory)
 
@@ -374,7 +389,7 @@ func (s *SearchService) Search(ctx context.Context, req dto.SearchRequest, now t
 	scored := make([]dto.ScoredMemoryItem, len(candidates))
 	for i, m := range candidates {
 		det := details[m.ID]
-		total, bd := scorer.ScoreMemory(m, det.TextDoc, req.Query, tokens, req.QueryEmbedding, req.VecWeight, req.TextWeight, now)
+		total, bd := scorer.ScoreMemory(m, det.TextDoc, scoreQuery, tokens, req.QueryEmbedding, req.VecWeight, req.TextWeight, now)
 		scored[i] = dto.ScoredMemoryItem{
 			Memory:         memory.NewMemoryResponse(m),
 			Detail:         det.Detail,

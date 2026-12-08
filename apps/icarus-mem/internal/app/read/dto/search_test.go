@@ -9,6 +9,38 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 )
 
+func TestSearchModeDecode(t *testing.T) {
+	for _, tc := range []struct {
+		mode string
+		want string
+	}{
+		{"", "hybrid"},
+		{`,"mode":"keyword"`, "keyword"},
+		{`,"mode":"vector"`, "vector"},
+		{`,"mode":"hybrid"`, "hybrid"},
+	} {
+		req, err := DecodeSearchRequest(strings.NewReader(`{"query":"部署"` + tc.mode + `}`))
+		if err != nil {
+			t.Fatalf("合法搜索模式被拒绝: %s: %v", tc.want, err)
+		}
+		if req.Mode != tc.want {
+			t.Fatalf("mode=%q, want %q", req.Mode, tc.want)
+		}
+	}
+	for _, mode := range []string{`""`, `null`, `"bad"`, `1`, `true`} {
+		_, err := DecodeSearchRequest(strings.NewReader(`{"query":"部署","mode":` + mode + `}`))
+		code, _, _, _ := apperr.Resolve(err, apperr.CodeMemoryNotFound)
+		if code != apperr.CodeInvalidArgument {
+			t.Fatalf("非法模式 %s 未返回参数错误: %v", mode, err)
+		}
+	}
+	for _, mode := range []string{"keyword", "vector", "hybrid"} {
+		if _, err := DecodeSearchRequest(strings.NewReader(`{"query":"部署","mode":"` + mode + `","query_embedding":null}`)); err == nil {
+			t.Fatalf("%s 不得接受外部向量", mode)
+		}
+	}
+}
+
 func TestSearchRejectsExternalEmbedding(t *testing.T) {
 	for _, value := range []string{`null`, `[0.1,0.2]`} {
 		if _, err := DecodeSearchRequest(strings.NewReader(`{"query":"PG","query_embedding":` + value + `}`)); err == nil {

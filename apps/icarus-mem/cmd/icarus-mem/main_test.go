@@ -281,6 +281,26 @@ func (g *mainGraphWriter) Exec(_ context.Context, _ string, p map[string]any) (*
 	})
 }
 
+func TestSearchModeRoutesWithoutEmbedding(t *testing.T) {
+	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=unused"), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.Use(response.ErrorMiddleware())
+	registerRoutes(r, db, nil, nil, time.Second, nil)
+	for _, tc := range []struct {
+		mode string
+		code string
+	}{{"keyword", `"code":0`}, {"vector", `"code":900002`}, {"hybrid", `"code":900002`}, {"bad", `"code":100001`}} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("POST", "/api/app/memories/search", strings.NewReader(`{"query":"部署","mode":"`+tc.mode+`"}`)))
+		if !strings.Contains(w.Body.String(), tc.code) {
+			t.Fatalf("模式 %s 响应错误: %s", tc.mode, w.Body.String())
+		}
+	}
+}
+
 func TestDomainWriteGraphRouteWiring(t *testing.T) {
 	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=unused"), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
 	if err != nil {
