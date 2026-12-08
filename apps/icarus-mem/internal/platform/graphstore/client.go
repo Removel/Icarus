@@ -17,6 +17,11 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/config"
 )
 
+// Reader 是只读查询所需的命令接口，复用 Client 的连接、超时和错误处理。
+type Reader interface {
+	Read(context.Context, string, map[string]any) (*falkordb.QueryResult, error)
+}
+
 // Writer 是现有写原语所需的命令接口，Client 和测试执行器均可实现。
 type Writer interface {
 	Exec(context.Context, string, map[string]any) (*falkordb.QueryResult, error)

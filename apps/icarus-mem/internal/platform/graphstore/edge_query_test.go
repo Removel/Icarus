@@ -202,4 +202,16 @@ func TestNeighborsAndQueryRows(t *testing.T) {
 	if exec.calls[len(exec.calls)-1].args[0] != "GRAPH.RO_QUERY" {
 		t.Fatal("readOnly=true 必须走 GRAPH.RO_QUERY")
 	}
+	scan := func(r *falkordb.Record) (int64, error) { v, _ := r.Get("cnt"); return toInt64(v) }
+	rows, err = ReadRows(context.Background(), client, "RETURN 7 AS cnt", nil, scan)
+	if err != nil || len(rows) != 1 || rows[0] != 7 || exec.calls[len(exec.calls)-1].args[0] != "GRAPH.RO_QUERY" {
+		t.Fatalf("只读扫描失败: %v %v", rows, err)
+	}
+	if _, err := ReadRows[int64](context.Background(), (*Client)(nil), "RETURN 1", nil, scan); err == nil {
+		t.Fatal("nil 只读客户端必须返回错误")
+	}
+	rows, err = QueryRows(context.Background(), client, false, "RETURN 7 AS cnt", nil, scan)
+	if err != nil || len(rows) != 1 || rows[0] != 7 || exec.calls[len(exec.calls)-1].args[0] != "GRAPH.QUERY" {
+		t.Fatalf("原写模式扫描不得退化成只读: %v %v", rows, err)
+	}
 }

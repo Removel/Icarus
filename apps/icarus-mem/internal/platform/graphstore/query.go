@@ -112,6 +112,26 @@ func Neighbors[T any](ctx context.Context, c *Client, start NodeRef, relType str
 	return items, nil
 }
 
+// ReadRows 使用只读依赖执行查询，与 QueryRows 共用结果扫描。
+func ReadRows[T any](ctx context.Context, c Reader, cypher string, params map[string]any, scan func(*falkordb.Record) (T, error)) ([]T, error) {
+	if c == nil {
+		return nil, apperr.New(apperr.CodeServiceUnavailable, "未配置图存储服务", gorm.ErrInvalidDB)
+	}
+	if client, ok := c.(*Client); ok {
+		if err := ensureClient(client); err != nil {
+			return nil, err
+		}
+	}
+	if scan == nil {
+		return nil, fmt.Errorf("%w: scan 回调不能为空", gorm.ErrInvalidData)
+	}
+	result, err := c.Read(ctx, cypher, params)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(result, scan)
+}
+
 // QueryRows 执行自定义 Cypher 并通过 scan 映射每条记录。
 func QueryRows[T any](ctx context.Context, c *Client, readOnly bool, cypher string, params map[string]any, scan func(*falkordb.Record) (T, error)) ([]T, error) {
 	if err := ensureClient(c); err != nil {
@@ -132,6 +152,10 @@ func QueryRows[T any](ctx context.Context, c *Client, readOnly bool, cypher stri
 	if err != nil {
 		return nil, err
 	}
+	return scanRows(result, scan)
+}
+
+func scanRows[T any](result *falkordb.QueryResult, scan func(*falkordb.Record) (T, error)) ([]T, error) {
 	rows := make([]T, 0)
 	if result == nil {
 		return rows, nil
