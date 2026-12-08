@@ -17,7 +17,7 @@ func TestChannelCreateHandler(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(response.ErrorMiddleware())
-	NewChannelCreateHandler(service.NewChannelCreateService(nil, nil)).RegisterRoutes(router.Group("/api/app"))
+	NewChannelCreateHandler(service.NewChannelCreateService(nil, nil, new(testGraphWriter), 5000000000)).RegisterRoutes(router.Group("/api/app"))
 
 	for _, tc := range []struct {
 		path, body   string

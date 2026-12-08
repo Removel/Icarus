@@ -14,7 +14,7 @@ func TestKnowledgeHandlerRoutes(t *testing.T) {
 	id := uuid.New()
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	NewKnowledgeHandler(nil).RegisterRoutes(router)
+	NewKnowledgeHandler(nil, nil, nil, nil).RegisterRoutes(router)
 	for _, tc := range []struct {
 		method, url, body string
 		code              int

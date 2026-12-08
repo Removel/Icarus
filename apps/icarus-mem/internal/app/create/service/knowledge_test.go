@@ -29,7 +29,7 @@ func knowledgeTestService(t *testing.T) (*KnowledgeCreateService, *gorm.DB, *cre
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewKnowledgeCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(nil)), store), db, tx, root
+	return NewKnowledgeCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(nil)), store, new(testGraphWriter), 5000000000), db, tx, root
 }
 
 func knowledgeTestRequest() dto.KnowledgeCreateRequest {
@@ -51,6 +51,35 @@ func knowledgeEmptyStaging(t *testing.T, root string) {
 	entries, err := os.ReadDir(filepath.Join(root, ".icarus-mem", "staging"))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("暂存文件未清理: %v, %v", entries, err)
+	}
+}
+
+func TestKnowledgeGraphFailureKeepsCommittedFile(t *testing.T) {
+	svc, db, tx, root := knowledgeTestService(t)
+	var m memory.Memory
+	var k knowledge.Knowledge
+	db.Callback().Create().After("gorm:create").Register("test:graph_store", func(d *gorm.DB) {
+		switch v := d.Statement.Dest.(type) {
+		case *memory.Memory:
+			m = *v
+		case *knowledge.Knowledge:
+			k = *v
+		}
+	})
+	db.Callback().Query().After("gorm:query").Register("test:graph_load", func(d *gorm.DB) {
+		switch v := d.Statement.Dest.(type) {
+		case *[]memory.Memory:
+			*v = []memory.Memory{m}
+		case *[]knowledge.Knowledge:
+			*v = []knowledge.Knowledge{k}
+		}
+	})
+	svc.graph = &testGraphWriter{err: errors.New("graph unavailable")}
+	_, err := svc.CreateKnowledge(context.Background(), knowledgeTestRequest(), "keep.md", strings.NewReader("keep body"))
+	code, _, _, _ := apperr.Resolve(err, 100004)
+	body, readErr := os.ReadFile(filepath.Join(root, "raw/keep.md"))
+	if code != 900005 || tx.commits != 1 || tx.rollbacks != 0 || readErr != nil || string(body) != "keep body" || knowledgeGit(t, root, "show", "HEAD:raw/keep.md") != "keep body" {
+		t.Fatalf("图错误不得回退已提交文件: err=%v body=%q read=%v tx=%+v", err, body, readErr, tx)
 	}
 }
 

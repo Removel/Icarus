@@ -1,6 +1,7 @@
 package event
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 )
 
 func TestEventHandlerRoutes(t *testing.T) {
@@ -18,7 +21,7 @@ func TestEventHandlerRoutes(t *testing.T) {
 	}
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	NewEventHandler(nil).RegisterRoutes(router)
+	NewEventHandler(nil, nil, nil, nil).RegisterRoutes(router)
 	for _, req := range []struct {
 		method, path, body string
 		code               int
@@ -47,5 +50,28 @@ func TestEventHandlerRoutes(t *testing.T) {
 		if w.Code != 200 || result.Code != req.code {
 			t.Fatalf("%s %s: %d %s", req.method, req.path, w.Code, w.Body.String())
 		}
+	}
+}
+
+func testDomainWrite(_ context.Context, _ func() []uuid.UUID, write func() error) error {
+	return write()
+}
+
+func TestCreateUsesInjectedObjectWrite(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	called := false
+	run := func(_ context.Context, ids func() []uuid.UUID, _ func() error) error {
+		called = true
+		if len(ids()) != 1 {
+			t.Fatal("遗漏目标身份")
+		}
+		return apperr.New(900005, "已保存", nil)
+	}
+	NewEventHandler(NewEventService(nil), run, testDomainWrite, testDomainWrite).RegisterRoutes(r)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", "/events", strings.NewReader(`{"memory_id":"01900000-0000-7000-8000-000000000001","content":"事件"}`)))
+	if !called || !strings.Contains(w.Body.String(), "900005") {
+		t.Fatalf("写入口没有进入对象编排: %s", w.Body.String())
 	}
 }

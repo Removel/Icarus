@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -18,6 +20,7 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/link"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/docstore"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type UploadedKnowledgeFile struct {
@@ -27,12 +30,14 @@ type UploadedKnowledgeFile struct {
 }
 
 type RecordKnowledgeService struct {
-	db        *gorm.DB
-	memory    *memory.MemoryService
-	channel   *channel.ChannelService
-	knowledge *knowledge.KnowledgeService
-	link      *link.LinkService
-	docStore  docstore.DocumentStore
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	channel      *channel.ChannelService
+	knowledge    *knowledge.KnowledgeService
+	link         *link.LinkService
+	docStore     docstore.DocumentStore
 }
 
 func NewRecordKnowledgeService(
@@ -42,15 +47,16 @@ func NewRecordKnowledgeService(
 	knowledgeSvc *knowledge.KnowledgeService,
 	linkSvc *link.LinkService,
 	docStore docstore.DocumentStore,
+	graph graphstore.Writer, graphTimeout time.Duration,
 ) *RecordKnowledgeService {
-	return &RecordKnowledgeService{
+	return &RecordKnowledgeService{graph: graph, graphTimeout: graphTimeout,
 		db: db, memory: memorySvc, channel: channelSvc,
 		knowledge: knowledgeSvc, link: linkSvc, docStore: docStore,
 	}
 }
 
 func (s *RecordKnowledgeService) Available() error {
-	if s == nil || s.db == nil || s.memory == nil || s.channel == nil ||
+	if s == nil || s.graph == nil || s.db == nil || s.memory == nil || s.channel == nil ||
 		s.knowledge == nil || s.link == nil || s.docStore == nil {
 		return utils.WithCreateDetails(utils.UnavailableCreate("knowledge"))
 	}
@@ -58,7 +64,7 @@ func (s *RecordKnowledgeService) Available() error {
 }
 
 func (s *RecordKnowledgeService) MaxFileBytes() int64 {
-	if s == nil || s.docStore == nil {
+	if s == nil || s.graph == nil || s.docStore == nil {
 		return 0
 	}
 	return s.docStore.MaxFileBytes()
@@ -323,6 +329,30 @@ func (s *RecordKnowledgeService) CreateKnowledgeRecords(
 	}
 	closed = true
 
+	memoryIDs := make([]uuid.UUID, len(memories))
+	for i, m := range memories {
+		memoryIDs[i] = m.ID
+	}
+	linkIDs := make([]uuid.UUID, len(allLinks))
+	for i, l := range allLinks {
+		linkIDs[i] = l.ID
+	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := func() error {
+			if err := util.WriteMemoryNodes(graphCtx, s.db, s.graph, memoryIDs); err != nil {
+				return err
+			}
+			if err := util.WriteLinkEdges(graphCtx, s.db, s.graph, linkIDs); err != nil {
+				return err
+			}
+			return nil
+		}()
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, memoryIDs, nil, linkIDs)
+		}
+	}
 	resp := &dto.RecordKnowledgeResponse{
 		Items:       make([]dto.RecordKnowledgeItemResponse, len(prepared.Items)),
 		Links:       make([]dto.RecordLinkResultResponse, len(explicitLinks)),

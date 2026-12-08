@@ -23,7 +23,7 @@ func TestLinkUpdateHandler(t *testing.T) {
 	_ = db.Callback().Query().After("gorm:query").Register("test:lhuq", func(d *gorm.DB) {
 		switch dest := d.Statement.Dest.(type) {
 		case *[]memory.Memory:
-			*dest = []memory.Memory{{ID: m1, Status: "active"}}
+			*dest = []memory.Memory{{ID: m1, Kind: "event", Status: "active"}}
 		case *[]channel.Channel:
 			*dest = []channel.Channel{{ID: c1, Status: "active"}}
 		case *[]link.Link:

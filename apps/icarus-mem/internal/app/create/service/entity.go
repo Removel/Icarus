@@ -3,24 +3,32 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/dto"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/utils"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/entity"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type EntityCreateService struct {
-	db     *gorm.DB
-	memory *memory.MemoryService
-	entity *entity.EntityService
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	entity       *entity.EntityService
 }
 
-func NewEntityCreateService(db *gorm.DB, memoryService *memory.MemoryService, entityService *entity.EntityService) *EntityCreateService {
-	return &EntityCreateService{db: db, memory: memoryService, entity: entityService}
+func NewEntityCreateService(db *gorm.DB, memoryService *memory.MemoryService, entityService *entity.EntityService,
+	graph graphstore.Writer, graphTimeout time.Duration,
+) *EntityCreateService {
+	return &EntityCreateService{graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, entity: entityService}
 }
 
 func (s *EntityCreateService) CreateEntity(ctx context.Context, request dto.EntityCreateRequest) (*dto.EntityCreateResponse, error) {
@@ -66,7 +74,7 @@ func (s *EntityCreateService) CreateEntityBatch(ctx context.Context, requests []
 }
 
 func (s *EntityCreateService) write(ctx context.Context, metadata []memory.Memory, details []entity.Entity, batch bool) ([]dto.EntityCreateResponse, error) {
-	if s == nil || s.entity == nil {
+	if s == nil || s.graph == nil || s.entity == nil {
 		return nil, utils.UnavailableCreate("entity")
 	}
 	err := utils.WriteCreate(ctx, s.db, s.memory, "entity", metadata, batch, func(tx *gorm.DB, i int, id uuid.UUID) error {
@@ -76,9 +84,31 @@ func (s *EntityCreateService) write(ctx context.Context, metadata []memory.Memor
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]uuid.UUID, len(metadata))
+	for i, m := range metadata {
+		ids[i] = m.ID
+	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := util.WriteMemoryNodes(graphCtx, s.db, s.graph, ids)
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, ids, nil, nil)
+		}
+	}
 	results := make([]dto.EntityCreateResponse, len(metadata))
 	for i := range metadata {
 		results[i] = dto.EntityCreateResponse{Memory: memory.NewMemoryResponse(metadata[i]), Entity: entity.NewEntityResponse(details[i])}
 	}
 	return results, nil
+}
+
+// RunDomainWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *EntityCreateService) RunDomainWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "entity", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, false)
 }

@@ -19,6 +19,9 @@ func TestChannelSoftAndHardDelete(t *testing.T) {
 	// 软删除幂等且不触碰 memory 表
 	dbSoft, txSoft := newDeleteTestDB(t)
 	_ = dbSoft.Callback().Query().After("gorm:query").Register("test:csq", func(d *gorm.DB) {
+		if txSoft.commits > 0 {
+			return
+		}
 		if d.Statement.Table == "memory" {
 			t.Fatal("channel 删除不得查询 memory 表")
 		}
@@ -40,6 +43,9 @@ func TestChannelSoftAndHardDelete(t *testing.T) {
 	// 硬删不触碰 memory 表
 	dbCh, txCh := newDeleteTestDB(t)
 	_ = dbCh.Callback().Query().After("gorm:query").Register("test:cq", func(d *gorm.DB) {
+		if txCh.commits > 0 {
+			return
+		}
 		if d.Statement.Table == "memory" {
 			t.Fatal("channel 删除不得查询 memory 表")
 		}

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -124,5 +125,80 @@ func TestMemoryUpdateEventsRulesAndEntities(t *testing.T) {
 	code, _, _, _ = apperr.Resolve(err, apperr.CodeMemoryNotFound)
 	if code != apperr.CodeMemoryNotFound || txMiss.rollbacks != 1 || !strings.Contains(rule.NewRuleResponse(rule.Rule{}).Content, "") {
 		t.Fatalf("缺失 rule 期望 200001 + 回滚: code=%d tx=%+v", code, txMiss)
+	}
+}
+
+func TestMemoryUpdateServiceGraphFailureAfterCommit(t *testing.T) {
+	db, tx := newUpdateTestDB(t)
+	id := uuid.Must(uuid.NewV7())
+	content := "旧内容"
+	if err := db.Callback().Query().After("gorm:query").Register("test:graph_read", func(d *gorm.DB) {
+		switch v := d.Statement.Dest.(type) {
+		case *[]memory.Memory:
+			*v = []memory.Memory{{ID: id, Kind: "event", Status: "archived"}}
+		case *[]event.Event:
+			*v = []event.Event{{MemoryID: id, Content: content}}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Update().After("gorm:update").Register("test:graph_update", func(d *gorm.DB) {
+		d.RowsAffected = 1
+		content = "新内容"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := &testGraphWriter{err: errors.New("lost graph reply"), exec: func(_ string, p map[string]any) {
+		if tx.commits != 1 {
+			t.Fatal("更新尚未提交就写图")
+		}
+		props := p["props"].(map[string]any)
+		if props["content"] != "新内容" || props["status"] != "archived" || props["time_text"] != nil {
+			t.Fatalf("应写最终主副表并清空可空值: %v", props)
+		}
+	}}
+	svc := newTestMemoryUpdateService(db)
+	svc.graph = g
+	_, err := svc.UpdateEvents(context.Background(), []dto.EventUpdatePlan{{ID: id, DetailFields: map[string]any{"content": "新内容"}}})
+	code, _, details, _ := apperr.Resolve(err, 100004)
+	result, ok := details.(*apperr.WriteResultDetails)
+	if code != apperr.CodeGraphStoreError || !ok || result.PGOutcome != "committed" || tx.rollbacks != 0 || g.calls != 1 {
+		t.Fatalf("图失败不得重试或回滚 PG: %v %+v", err, tx)
+	}
+}
+
+func TestMemoryUpdateServiceDomainPartialWrite(t *testing.T) {
+	db, tx := newUpdateTestDB(t)
+	id := uuid.Must(uuid.NewV7())
+	count := int32(0)
+	if err := db.Callback().Query().After("gorm:query").Register("test:direct_state", func(d *gorm.DB) {
+		if v, ok := d.Statement.Dest.(*[]memory.Memory); ok {
+			*v = []memory.Memory{{ID: id, Kind: "event", Status: "active", UseCount: count}}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := &testGraphWriter{}
+	svc := newTestMemoryUpdateService(db)
+	svc.graph = g
+	err := svc.RunDomainMemoryWrite(context.Background(), func() []uuid.UUID { return []uuid.UUID{id} }, func() error {
+		count = 1
+		return gorm.ErrRecordNotFound
+	})
+	code, _, details, _ := apperr.Resolve(err, 200001)
+	result, ok := details.(*apperr.WriteResultDetails)
+	if code != apperr.CodeMemoryNotFound || !ok || result.PGOutcome != "partial" || g.calls != 1 || tx.begins != 0 {
+		t.Fatalf("单表部分成功必须同步且保留非零码，不新增事务: %v %+v calls=%d", err, tx, g.calls)
+	}
+}
+
+func TestMemoryUpdateServiceDomainFailureWithoutChanges(t *testing.T) {
+	db, _ := newUpdateTestDB(t)
+	g := &testGraphWriter{}
+	svc := newTestMemoryUpdateService(db)
+	svc.graph = g
+	err := svc.RunDomainMemoryWrite(context.Background(), func() []uuid.UUID { return nil }, func() error { return gorm.ErrInvalidData })
+	if err == nil || g.calls != 0 {
+		t.Fatalf("没有确认变化不得写图: %v calls=%d", err, g.calls)
 	}
 }

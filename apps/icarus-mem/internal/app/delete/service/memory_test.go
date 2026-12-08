@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/event"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,6 +45,12 @@ func TestMemorySoftDelete(t *testing.T) {
 	var ops []string
 	var linkBatchSizes []int
 	if err := db.Callback().Query().After("gorm:query").Register("test:q", func(d *gorm.DB) {
+		if tx.commits > 0 {
+			if d.Statement.ConnPool == tx {
+				t.Fatal("写后读取不得复用事务")
+			}
+			return
+		}
 		if d.Statement.ConnPool != tx {
 			t.Fatal("软删除查询必须复用事务")
 		}
@@ -284,6 +291,21 @@ func TestMemoryHardDeleteWithKnowledge(t *testing.T) {
 		t.Fatalf("工作区文件应已删除, got %v", statErr)
 	}
 
+	// 图阶段失败不能恢复已提交的知识文件删除，也不能重跑 PG。
+	t.Run("图失败保留文件删除", func(t *testing.T) {
+		graphRoot, graphStore, _ := setupStore(t)
+		graphDB, graphTx := newDeleteTestDB(t)
+		registerKnowledgeDB(t, graphDB, graphTx, false)
+		svc := newTestMemoryDeleteService(graphDB, graphStore)
+		svc.graph = &testGraphWriter{err: errors.New("graph unavailable")}
+		_, err := svc.HardDelete(context.Background(), []uuid.UUID{m1})
+		code, _, _, _ := apperr.Resolve(err, 200001)
+		_, statErr := os.Stat(filepath.Join(graphRoot, docRel))
+		if code != 900005 || !errors.Is(statErr, os.ErrNotExist) || graphTx.begins != 1 || graphTx.commits != 1 || graphTx.rollbacks != 0 {
+			t.Fatalf("图失败不得恢复文件或重放 PG: %v stat=%v tx=%+v", err, statErr, graphTx)
+		}
+	})
+
 	// 3. docstore.Commit 失败 -> 回滚 PG 并返回 900006
 	_, storeFailDoc, _ := setupStore(t)
 	spyFailDoc := &spyDocStore{DocumentStore: storeFailDoc, commitErr: errors.Join(apperr.ErrDocumentStore, errors.New("git boom"))}
@@ -340,5 +362,132 @@ func TestMemoryHardDeleteWithKnowledge(t *testing.T) {
 	det, ok = details.(*dto.DeleteError)
 	if code != apperr.CodeDocumentStoreError || !ok || det.Outcome != "unknown" || len(det.IDs) == 0 || txCompInc.rollbacks != 1 || spyCompInc.lastSession.rollbacks != 0 {
 		t.Fatalf("Commit 补偿失败期望 900006 + unknown + IDs: code=%d det=%#v tx=%+v err=%v", code, det, txCompInc, err)
+	}
+}
+
+func TestMemoryDeleteServiceGraphFailureDoesNotRepeatPG(t *testing.T) {
+	db, tx := newDeleteTestDB(t)
+	id := uuid.Must(uuid.NewV7())
+	if err := db.Callback().Query().After("gorm:query").Register("test:graph_read", func(d *gorm.DB) {
+		if tx.commits == 0 {
+			if v, ok := d.Statement.Dest.(*[]memory.Memory); ok {
+				*v = []memory.Memory{{ID: id, Kind: "event", Status: "active"}}
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Delete().After("gorm:delete").Register("test:graph_delete", func(d *gorm.DB) { d.RowsAffected = 1 }); err != nil {
+		t.Fatal(err)
+	}
+	g := &testGraphWriter{err: errors.New("private connection"), exec: func(q string, p map[string]any) {
+		if tx.commits != 1 || !strings.Contains(q, "DETACH DELETE n") || p["id"] != id.String() {
+			t.Fatalf("应仅在提交后删除目标节点: %s %v %+v", q, p, tx)
+		}
+	}}
+	svc := newTestMemoryDeleteService(db, nil)
+	svc.graph = g
+	_, err := svc.HardDelete(context.Background(), []uuid.UUID{id})
+	code, _, _, _ := apperr.Resolve(err, 100004)
+	if code != 900005 || tx.begins != 1 || tx.commits != 1 || tx.rollbacks != 0 || g.calls != 1 {
+		t.Fatalf("图失败不得触发 PG 重放: err=%v tx=%+v calls=%d", err, tx, g.calls)
+	}
+}
+
+func TestMemoryDeleteServiceDomainSidecarKeepsNode(t *testing.T) {
+	db, _ := newDeleteTestDB(t)
+	id := uuid.Must(uuid.NewV7())
+	hasDetail := true
+	if err := db.Callback().Query().After("gorm:query").Register("test:sidecar_state", func(d *gorm.DB) {
+		switch v := d.Statement.Dest.(type) {
+		case *[]memory.Memory:
+			*v = []memory.Memory{{ID: id, Kind: "event", Status: "active"}}
+		case *[]event.Event:
+			if hasDetail {
+				*v = []event.Event{{MemoryID: id, Content: "旧内容"}}
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := &testGraphWriter{exec: func(q string, p map[string]any) {
+		if !strings.Contains(q, "MERGE (n:Memory") {
+			t.Fatal("副表删除不能删除记忆节点")
+		}
+		if value, exists := p["props"].(map[string]any)["content"]; !exists || value != nil {
+			t.Fatal("旧副表属性未清除")
+		}
+	}}
+	svc := newTestMemoryDeleteService(db, nil)
+	svc.graph = g
+	if err := svc.RunDomainEventWrite(context.Background(), func() []uuid.UUID { return []uuid.UUID{id} }, func() error {
+		hasDetail = false
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if g.calls != 1 {
+		t.Fatalf("应更新原记忆节点: %d", g.calls)
+	}
+}
+
+func TestMemoryDeleteServiceDomainPartialDeleteKeepsLinkDetails(t *testing.T) {
+	db, _ := newDeleteTestDB(t)
+	id, missing, edgeID := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	exists := true
+	if err := db.Callback().Query().After("gorm:query").Register("test:partial_dangling", func(d *gorm.DB) {
+		switch v := d.Statement.Dest.(type) {
+		case *[]memory.Memory:
+			if exists {
+				*v = []memory.Memory{{ID: id, Kind: "event", Status: "active"}}
+			}
+		case *[]link.Link:
+			*v = []link.Link{{ID: edgeID, FromKind: "memory", FromRef: id, ToKind: "memory", ToRef: missing}}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc := newTestMemoryDeleteService(db, nil)
+	err := svc.RunDomainMemoryWrite(context.Background(), func() []uuid.UUID { return []uuid.UUID{id, missing} }, func() error {
+		exists = false
+		return gorm.ErrRecordNotFound
+	})
+	code, _, details, _ := apperr.Resolve(err, 200001)
+	d, ok := details.(*apperr.WriteResultDetails)
+	if code != 200001 || !ok || d.PGOutcome != "partial" || len(d.LinkIDs) != 1 || d.LinkIDs[0] != edgeID || !strings.Contains(d.Suggestion, "悬空关系") {
+		t.Fatalf("部分成功不得丢失已识别的悬空关系和提示: code=%d details=%+v", code, details)
+	}
+}
+
+func TestMemoryDeleteServiceDomainHardDeleteReportsLinks(t *testing.T) {
+	db, _ := newDeleteTestDB(t)
+	id, edgeID, other := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	exists := true
+	if err := db.Callback().Query().After("gorm:query").Register("test:dangling", func(d *gorm.DB) {
+		switch v := d.Statement.Dest.(type) {
+		case *[]memory.Memory:
+			if exists {
+				*v = []memory.Memory{{ID: id, Kind: "event", Status: "active"}}
+			}
+		case *[]link.Link:
+			*v = []link.Link{{ID: edgeID, FromKind: "memory", FromRef: id, ToKind: "memory", ToRef: other, Status: "active"}}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := &testGraphWriter{}
+	svc := newTestMemoryDeleteService(db, nil)
+	svc.graph = g
+	err := svc.RunDomainMemoryWrite(context.Background(), func() []uuid.UUID { return []uuid.UUID{id} }, func() error {
+		exists = false
+		return nil
+	})
+	code, _, details, _ := apperr.Resolve(err, 200001)
+	if code != 900005 || g.calls != 1 {
+		t.Fatalf("PG 悬空关系不得被宣称完全同步: %v calls=%d", err, g.calls)
+	}
+	d, ok := details.(*apperr.WriteResultDetails)
+	if !ok || len(d.LinkIDs) != 1 || d.LinkIDs[0] != edgeID {
+		t.Fatalf("缺少悬空边 ID: %+v", d)
 	}
 }

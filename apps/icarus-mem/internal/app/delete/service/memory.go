@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/delete/dto"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/entity"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/event"
@@ -17,17 +19,20 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/rule"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/docstore"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type MemoryDeleteService struct {
-	db        *gorm.DB
-	memory    *memory.MemoryService
-	event     *event.EventService
-	rule      *rule.RuleService
-	entity    *entity.EntityService
-	knowledge *knowledge.KnowledgeService
-	link      *link.LinkService
-	docStore  docstore.DocumentStore
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	event        *event.EventService
+	rule         *rule.RuleService
+	entity       *entity.EntityService
+	knowledge    *knowledge.KnowledgeService
+	link         *link.LinkService
+	docStore     docstore.DocumentStore
 }
 
 func NewMemoryDeleteService(
@@ -39,22 +44,23 @@ func NewMemoryDeleteService(
 	knowledgeSvc *knowledge.KnowledgeService,
 	linkSvc *link.LinkService,
 	docStore docstore.DocumentStore,
+	graph graphstore.Writer, graphTimeout time.Duration,
 ) *MemoryDeleteService {
-	return &MemoryDeleteService{
+	return &MemoryDeleteService{graph: graph, graphTimeout: graphTimeout,
 		db: db, memory: memorySvc, event: eventSvc, rule: ruleSvc,
 		entity: entitySvc, knowledge: knowledgeSvc, link: linkSvc, docStore: docStore,
 	}
 }
 
 func (s *MemoryDeleteService) softAvailable() error {
-	if s == nil || s.db == nil || s.memory == nil || s.link == nil {
+	if s == nil || s.graph == nil || s.db == nil || s.memory == nil || s.link == nil {
 		return unavailableDelete("memory", "未配置删除所需的数据库或领域服务")
 	}
 	return nil
 }
 
 func (s *MemoryDeleteService) hardAvailable() error {
-	if s == nil || s.db == nil || s.memory == nil || s.event == nil ||
+	if s == nil || s.graph == nil || s.db == nil || s.memory == nil || s.event == nil ||
 		s.rule == nil || s.entity == nil || s.knowledge == nil || s.link == nil {
 		return unavailableDelete("memory", "未配置删除所需的数据库或领域服务")
 	}
@@ -107,6 +113,22 @@ func (s *MemoryDeleteService) SoftDelete(ctx context.Context, ids []uuid.UUID) (
 	if err != nil {
 		return nil, err
 	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := func() error {
+			if err := util.WriteMemoryNodes(graphCtx, s.db, s.graph, ids); err != nil {
+				return err
+			}
+			if err := util.WriteLinkEdges(graphCtx, s.db, s.graph, cascadedLinkIDs); err != nil {
+				return err
+			}
+			return nil
+		}()
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, ids, nil, cascadedLinkIDs)
+		}
+	}
 	return &dto.DeleteResponse{
 		DeletedIDs:           copyUUIDs(ids),
 		CascadedLinkIDs:      cascadedLinkIDs,
@@ -147,6 +169,24 @@ func (s *MemoryDeleteService) HardDelete(ctx context.Context, ids []uuid.UUID) (
 		if needRetryWithDocLock && attempt == 0 {
 			needsDocLock = true
 			continue
+		}
+		if err == nil {
+			{
+				graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+				graphErr := func() error {
+					if err := util.WriteMemoryNodes(graphCtx, s.db, s.graph, ids); err != nil {
+						return err
+					}
+					if err := util.WriteLinkEdges(graphCtx, s.db, s.graph, resp.CascadedLinkIDs); err != nil {
+						return err
+					}
+					return nil
+				}()
+				graphCancel()
+				if graphErr != nil {
+					return nil, apperr.GraphWriteFailure(graphErr, ids, nil, resp.CascadedLinkIDs)
+				}
+			}
 		}
 		return resp, err
 	}
@@ -383,4 +423,54 @@ func wrapSubtableDeleteErr(err error) error {
 		return apperr.New(apperr.CodeDatabaseError, "数据存储服务异常", err)
 	}
 	return err
+}
+
+// RunDomainMemoryWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *MemoryDeleteService) RunDomainMemoryWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "memory", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, true)
+}
+
+// RunDomainEventWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *MemoryDeleteService) RunDomainEventWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "event", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, true)
+}
+
+// RunDomainRuleWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *MemoryDeleteService) RunDomainRuleWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "rule", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, true)
+}
+
+// RunDomainEntityWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *MemoryDeleteService) RunDomainEntityWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "entity", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, true)
+}
+
+// RunDomainKnowledgeWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *MemoryDeleteService) RunDomainKnowledgeWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "knowledge", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, true)
 }

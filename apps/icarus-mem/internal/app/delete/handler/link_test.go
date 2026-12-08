@@ -17,6 +17,9 @@ func TestLinkDeleteHandler(t *testing.T) {
 	db := newHandlerTestDB(t)
 	missingMode := false
 	_ = db.Callback().Query().After("gorm:query").Register("test:lhq", func(d *gorm.DB) {
+		if _, inTx := d.Statement.ConnPool.(*handlerTestTx); !inTx {
+			return
+		}
 		if missingMode {
 			return
 		}

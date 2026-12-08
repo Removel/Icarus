@@ -17,7 +17,7 @@ import (
 func TestChannelCreateServiceWrites(t *testing.T) {
 	for _, batch := range []bool{false, true} {
 		db, tx := createTestDB(t)
-		svc := NewChannelCreateService(db, channel.NewChannelService(channel.NewChannelRepository(nil)))
+		svc := NewChannelCreateService(db, channel.NewChannelService(channel.NewChannelRepository(nil)), new(testGraphWriter), 5000000000)
 
 		var createCount int
 		if err := db.Callback().Create().After("gorm:create").Register("test:channel_create", func(db *gorm.DB) {
@@ -57,7 +57,7 @@ func TestChannelCreateServiceWrites(t *testing.T) {
 
 func TestChannelCreateServiceGuardsAndConflicts(t *testing.T) {
 	// 缺少依赖
-	if _, err := NewChannelCreateService(nil, nil).CreateChannel(context.Background(), dto.ChannelCreateRequest{Name: "a", Description: "b"}); err == nil {
+	if _, err := NewChannelCreateService(nil, nil, new(testGraphWriter), 5000000000).CreateChannel(context.Background(), dto.ChannelCreateRequest{Name: "a", Description: "b"}); err == nil {
 		t.Fatal("nil 依赖必须报错")
 	} else if code, _, _, _ := apperr.Resolve(err, apperr.CodeResourceNotFound); code != apperr.CodeServiceUnavailable {
 		t.Fatalf("期望 900002，实际 %d", code)
@@ -65,7 +65,7 @@ func TestChannelCreateServiceGuardsAndConflicts(t *testing.T) {
 
 	// 批量长度校验
 	db, tx := createTestDB(t)
-	svc := NewChannelCreateService(db, channel.NewChannelService(channel.NewChannelRepository(nil)))
+	svc := NewChannelCreateService(db, channel.NewChannelService(channel.NewChannelRepository(nil)), new(testGraphWriter), 5000000000)
 	if _, err := svc.CreateChannelBatch(context.Background(), nil); err == nil || tx.begins != 0 {
 		t.Fatalf("空批量不能开事务: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestChannelCreateServiceGuardsAndConflicts(t *testing.T) {
 
 	// 事务内活跃同名查重命中 -> 100005 并回滚
 	db, tx = createTestDB(t)
-	svc = NewChannelCreateService(db, channel.NewChannelService(channel.NewChannelRepository(nil)))
+	svc = NewChannelCreateService(db, channel.NewChannelService(channel.NewChannelRepository(nil)), new(testGraphWriter), 5000000000)
 	if err := db.Callback().Query().After("gorm:query").Register("test:dup_channel", func(db *gorm.DB) {
 		if dest, ok := db.Statement.Dest.(*[]channel.Channel); ok {
 			*dest = []channel.Channel{{ID: uuid.Must(uuid.NewV7()), Name: "已存在主题", Status: "active"}}
@@ -108,7 +108,7 @@ func TestChannelCreateServiceGuardsAndConflicts(t *testing.T) {
 
 	// 数据库唯一约束兜底 -> 100005
 	db, tx = createTestDB(t)
-	svc = NewChannelCreateService(db, channel.NewChannelService(channel.NewChannelRepository(nil)))
+	svc = NewChannelCreateService(db, channel.NewChannelService(channel.NewChannelRepository(nil)), new(testGraphWriter), 5000000000)
 	if err := db.Callback().Create().Before("gorm:create").Register("test:unique_err", func(db *gorm.DB) {
 		if strings.Contains(db.Statement.Table, "channel") {
 			_ = db.AddError(gorm.ErrDuplicatedKey)
@@ -125,7 +125,7 @@ func TestChannelCreateServiceGuardsAndConflicts(t *testing.T) {
 
 	// 真实 PostgreSQL 23505 驱动错误兜底 -> 100005
 	db, tx = createTestDB(t)
-	svc = NewChannelCreateService(db, channel.NewChannelService(channel.NewChannelRepository(nil)))
+	svc = NewChannelCreateService(db, channel.NewChannelService(channel.NewChannelRepository(nil)), new(testGraphWriter), 5000000000)
 	if err := db.Callback().Create().Before("gorm:create").Register("test:pg_23505", func(db *gorm.DB) {
 		if strings.Contains(db.Statement.Table, "channel") {
 			_ = db.AddError(&pgconn.PgError{Code: "23505", Message: "duplicate key value violates unique constraint"})

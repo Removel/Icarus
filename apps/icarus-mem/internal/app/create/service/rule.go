@@ -3,24 +3,32 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/dto"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/utils"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/rule"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type RuleCreateService struct {
-	db     *gorm.DB
-	memory *memory.MemoryService
-	rule   *rule.RuleService
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	rule         *rule.RuleService
 }
 
-func NewRuleCreateService(db *gorm.DB, memoryService *memory.MemoryService, ruleService *rule.RuleService) *RuleCreateService {
-	return &RuleCreateService{db: db, memory: memoryService, rule: ruleService}
+func NewRuleCreateService(db *gorm.DB, memoryService *memory.MemoryService, ruleService *rule.RuleService,
+	graph graphstore.Writer, graphTimeout time.Duration,
+) *RuleCreateService {
+	return &RuleCreateService{graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, rule: ruleService}
 }
 
 func (s *RuleCreateService) CreateRule(ctx context.Context, request dto.RuleCreateRequest) (*dto.RuleCreateResponse, error) {
@@ -66,7 +74,7 @@ func (s *RuleCreateService) CreateRuleBatch(ctx context.Context, requests []dto.
 }
 
 func (s *RuleCreateService) write(ctx context.Context, metadata []memory.Memory, details []rule.Rule, batch bool) ([]dto.RuleCreateResponse, error) {
-	if s == nil || s.rule == nil {
+	if s == nil || s.graph == nil || s.rule == nil {
 		return nil, utils.UnavailableCreate("rule")
 	}
 	err := utils.WriteCreate(ctx, s.db, s.memory, "rule", metadata, batch, func(tx *gorm.DB, i int, id uuid.UUID) error {
@@ -76,9 +84,31 @@ func (s *RuleCreateService) write(ctx context.Context, metadata []memory.Memory,
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]uuid.UUID, len(metadata))
+	for i, m := range metadata {
+		ids[i] = m.ID
+	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := util.WriteMemoryNodes(graphCtx, s.db, s.graph, ids)
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, ids, nil, nil)
+		}
+	}
 	results := make([]dto.RuleCreateResponse, len(metadata))
 	for i := range metadata {
 		results[i] = dto.RuleCreateResponse{Memory: memory.NewMemoryResponse(metadata[i]), Rule: rule.NewRuleResponse(details[i])}
 	}
 	return results, nil
+}
+
+// RunDomainWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *RuleCreateService) RunDomainWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "rule", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, false)
 }

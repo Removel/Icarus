@@ -27,7 +27,7 @@ func TestLinkUpdateRestoreEndpointsAndDeduplication(t *testing.T) {
 	_ = dbSelf.Callback().Query().After("gorm:query").Register("test:lqself", func(d *gorm.DB) {
 		switch dest := d.Statement.Dest.(type) {
 		case *[]memory.Memory:
-			*dest = []memory.Memory{{ID: m1, Status: "active"}}
+			*dest = []memory.Memory{{ID: m1, Kind: "event", Status: "active"}}
 		case *[]channel.Channel:
 			*dest = []channel.Channel{{ID: c1, Status: "active"}}
 		case *[]link.Link:
@@ -47,7 +47,7 @@ func TestLinkUpdateRestoreEndpointsAndDeduplication(t *testing.T) {
 	_ = dbDup.Callback().Query().After("gorm:query").Register("test:lqdup", func(d *gorm.DB) {
 		switch dest := d.Statement.Dest.(type) {
 		case *[]memory.Memory:
-			*dest = []memory.Memory{{ID: m1, Status: "active"}}
+			*dest = []memory.Memory{{ID: m1, Kind: "event", Status: "active"}}
 		case *[]channel.Channel:
 			*dest = []channel.Channel{{ID: c1, Status: "active"}}
 		case *[]link.Link:
@@ -113,7 +113,7 @@ func TestLinkUpdateRestoreEndpointsAndDeduplication(t *testing.T) {
 	_ = dbHandoff.Callback().Query().After("gorm:query").Register("test:lhq", func(d *gorm.DB) {
 		switch dest := d.Statement.Dest.(type) {
 		case *[]memory.Memory:
-			*dest = []memory.Memory{{ID: m1, Status: "active"}}
+			*dest = []memory.Memory{{ID: m1, Kind: "event", Status: "active"}}
 		case *[]channel.Channel:
 			*dest = []channel.Channel{{ID: c1, Status: "active"}}
 		case *[]link.Link:

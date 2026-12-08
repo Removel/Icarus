@@ -81,7 +81,7 @@ func recordKnowledgeHandlerService(t *testing.T, limit int64) (*service.RecordKn
 		knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(nil)),
 		link.NewLinkService(link.NewLinkRepository(nil)),
 		store,
-	)
+		new(testGraphWriter), 5000000000)
 	return svc, db, root
 }
 

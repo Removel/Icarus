@@ -2,16 +2,23 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"mime/multipart"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/FalkorDB/falkordb-go/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/event"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/config"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/response"
 )
 
@@ -46,7 +53,7 @@ func TestKnowledgeRouteUnavailable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			router := gin.New()
 			router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-			registerRoutes(router, tc.connection, nil)
+			registerRoutes(router, tc.connection, nil, nil, 5000000000)
 			request := httptest.NewRequest("POST", "/api/app/knowledge", bytes.NewReader(body.Bytes()))
 			request.Header.Set("Content-Type", form.FormDataContentType())
 			writer := httptest.NewRecorder()
@@ -83,7 +90,7 @@ func TestRecordsRoutesUnavailable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			router := gin.New()
 			router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-			registerRoutes(router, tc.connection, nil)
+			registerRoutes(router, tc.connection, nil, nil, 5000000000)
 			writer := httptest.NewRecorder()
 			router.ServeHTTP(writer, httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body)))
 			var result struct {
@@ -103,7 +110,7 @@ func TestRecoveryAndErrorMiddleware(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-	registerRoutes(router, nil, nil)
+	registerRoutes(router, nil, nil, nil, 5000000000)
 	router.GET("/panic", func(*gin.Context) { panic("private panic detail") })
 	writer := httptest.NewRecorder()
 	router.ServeHTTP(writer, httptest.NewRequest("GET", "/panic", nil))
@@ -119,7 +126,7 @@ func TestRouteGroups(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-	registerRoutes(router, nil, nil)
+	registerRoutes(router, nil, nil, nil, 5000000000)
 	for _, tc := range []struct {
 		method, path, body string
 		status             int
@@ -195,7 +202,7 @@ func TestDeleteRoutesUnavailable(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-	registerRoutes(router, nil, nil)
+	registerRoutes(router, nil, nil, nil, 5000000000)
 	for _, tc := range []struct {
 		name, path, body string
 	}{
@@ -223,7 +230,7 @@ func TestUpdateRoutesUnavailable(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-	registerRoutes(router, nil, nil)
+	registerRoutes(router, nil, nil, nil, 5000000000)
 	for _, tc := range []struct {
 		name, method, path, body string
 	}{
@@ -253,5 +260,63 @@ func TestUpdateRoutesUnavailable(t *testing.T) {
 				t.Fatalf("缺少依赖应返回 900002 + begin: HTTP %d %s, %v", writer.Code, writer.Body, err)
 			}
 		})
+	}
+}
+
+type mainGraphWriter struct {
+	calls int
+	props map[string]any
+}
+
+func (g *mainGraphWriter) Exec(_ context.Context, _ string, p map[string]any) (*falkordb.QueryResult, error) {
+	g.calls++
+	g.props = p["props"].(map[string]any)
+	return falkordb.QueryResultNew(&falkordb.Graph{}, []any{
+		[]any{[]any{int64(falkordb.COLUMN_SCALAR), "props"}},
+		[]any{[]any{[]any{
+			int64(falkordb.VALUE_MAP),
+			[]any{"id", []any{int64(falkordb.VALUE_STRING), "id"}},
+		}}},
+		[]any{"Nodes deleted: 1", "Relationships deleted: 1"},
+	})
+}
+
+func TestDomainWriteGraphRouteWiring(t *testing.T) {
+	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=unused"), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.Must(uuid.NewV7())
+	var detail event.Event
+	db.Callback().Create().After("gorm:create").Register("test:store", func(d *gorm.DB) {
+		if e, ok := d.Statement.Dest.(*event.Event); ok {
+			detail = *e
+		}
+	})
+	db.Callback().Query().After("gorm:query").Register("test:read", func(d *gorm.DB) {
+		switch v := d.Statement.Dest.(type) {
+		case *[]memory.Memory:
+			*v = []memory.Memory{{ID: id, Kind: "event", Status: "active"}}
+		case *[]event.Event:
+			if detail.MemoryID != uuid.Nil {
+				*v = []event.Event{detail}
+			}
+		}
+	})
+	g := &mainGraphWriter{}
+	r := gin.New()
+	r.Use(response.ErrorMiddleware())
+	registerRoutes(r, db, nil, g, time.Second)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", "/api/domain/events", strings.NewReader(`{"memory_id":"`+id.String()+`","content":"路由图写"}`)))
+	if !strings.Contains(w.Body.String(), `"code":0`) || g.calls != 1 || g.props["content"] != "路由图写" {
+		t.Fatalf("domain 未接入对象图编排: %s graph=%+v", w.Body.String(), g)
+	}
+}
+
+func TestNoDatabaseDoesNotOpenGraph(t *testing.T) {
+	client, err := openGraph(context.Background(), nil, config.FalkorDB{Address: "invalid", Graph: "bad name"})
+	if err != nil || client != nil {
+		t.Fatalf("无 PG 时不应连接图: %v %v", client, err)
 	}
 }

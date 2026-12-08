@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/dto"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/utils"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/channel"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/entity"
@@ -16,16 +18,19 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/link"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/rule"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type RecordCreateService struct {
-	db      *gorm.DB
-	memory  *memory.MemoryService
-	channel *channel.ChannelService
-	event   *event.EventService
-	rule    *rule.RuleService
-	entity  *entity.EntityService
-	link    *link.LinkService
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	channel      *channel.ChannelService
+	event        *event.EventService
+	rule         *rule.RuleService
+	entity       *entity.EntityService
+	link         *link.LinkService
 }
 
 func NewRecordCreateService(
@@ -36,15 +41,16 @@ func NewRecordCreateService(
 	ruleSvc *rule.RuleService,
 	entitySvc *entity.EntityService,
 	linkSvc *link.LinkService,
+	graph graphstore.Writer, graphTimeout time.Duration,
 ) *RecordCreateService {
-	return &RecordCreateService{
+	return &RecordCreateService{graph: graph, graphTimeout: graphTimeout,
 		db: db, memory: memorySvc, channel: channelSvc,
 		event: eventSvc, rule: ruleSvc, entity: entitySvc, link: linkSvc,
 	}
 }
 
 func (s *RecordCreateService) Available() error {
-	if s == nil || s.db == nil || s.memory == nil || s.channel == nil ||
+	if s == nil || s.graph == nil || s.db == nil || s.memory == nil || s.channel == nil ||
 		s.event == nil || s.rule == nil || s.entity == nil || s.link == nil {
 		return utils.WithCreateDetails(utils.UnavailableCreate("record"))
 	}
@@ -221,6 +227,30 @@ func (s *RecordCreateService) CreateRecords(ctx context.Context, req dto.RecordC
 	}
 	closed = true
 
+	memoryIDs := make([]uuid.UUID, len(allMemories))
+	for i, m := range allMemories {
+		memoryIDs[i] = m.ID
+	}
+	linkIDs := make([]uuid.UUID, len(allLinks))
+	for i, l := range allLinks {
+		linkIDs[i] = l.ID
+	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := func() error {
+			if err := util.WriteMemoryNodes(graphCtx, s.db, s.graph, memoryIDs); err != nil {
+				return err
+			}
+			if err := util.WriteLinkEdges(graphCtx, s.db, s.graph, linkIDs); err != nil {
+				return err
+			}
+			return nil
+		}()
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, memoryIDs, nil, linkIDs)
+		}
+	}
 	resp := &dto.RecordCreateResponse{
 		Events:      make([]dto.RecordMemoryRefResponse, len(prepared.Events)),
 		Rules:       make([]dto.RecordMemoryRefResponse, len(prepared.Rules)),
@@ -244,4 +274,14 @@ func (s *RecordCreateService) CreateRecords(ctx context.Context, req dto.RecordC
 		resp.Memberships[i] = dto.RecordMembershipResponse{Ref: ref, ID: allLinks[len(explicitLinks)+i].ID}
 	}
 	return resp, nil
+}
+
+// RunDomainMemoryCreate 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *RecordCreateService) RunDomainMemoryCreate(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "memory", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, false)
 }

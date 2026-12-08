@@ -118,6 +118,16 @@ func TestKnowledgeUpdateMetadataAndFileReplace(t *testing.T) {
 		t.Fatalf("磁盘文件未更新: %q", diskBytes)
 	}
 
+	// 图阶段失败也必须保留已完成的新文件和 Git 提交。
+	graphFailSvc := newTestKnowledgeUpdateService(dbOK, storeOK)
+	graphFailSvc.graph = &testGraphWriter{err: errors.New("graph unavailable")}
+	_, graphErr := graphFailSvc.UpdateOne(context.Background(), dto.KnowledgeUpdatePlan{ID: m1, MemoryFields: map[string]any{}, DetailFields: map[string]any{}}, &UploadedKnowledgeFile{Filename: "new.md", Content: strings.NewReader("v3-keep")})
+	graphCode, _, _, _ := apperr.Resolve(graphErr, 200001)
+	graphBody, _ := os.ReadFile(filepath.Join(rootOK, docRel))
+	if graphCode != 900005 || string(graphBody) != "v3-keep" || txOK.rollbacks != 0 {
+		t.Fatalf("图失败错误回退了知识文件: %v %q %+v", graphErr, graphBody, txOK)
+	}
+
 	// 4. PG 提交前写入失败 -> 触发 ReplaceSession.Rollback 无损恢复 v1 内容与 HEAD
 	rootPre, storePre, revPre := setupStore(t)
 	spyPre := &spyReplaceDocStore{DocumentStore: storePre}

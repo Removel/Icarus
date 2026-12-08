@@ -13,7 +13,7 @@ import (
 func TestChannelHandlerRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	NewChannelHandler(nil).RegisterRoutes(router)
+	NewChannelHandler(nil, nil, nil, nil).RegisterRoutes(router)
 	id := uuid.NewString()
 	for _, tc := range []struct {
 		method, url, body string

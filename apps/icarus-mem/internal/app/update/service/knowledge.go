@@ -7,15 +7,18 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/update/dto"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/knowledge"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/docstore"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type UploadedKnowledgeFile struct {
@@ -24,10 +27,12 @@ type UploadedKnowledgeFile struct {
 }
 
 type KnowledgeUpdateService struct {
-	db        *gorm.DB
-	memory    *memory.MemoryService
-	knowledge *knowledge.KnowledgeService
-	docStore  docstore.DocumentStore
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	knowledge    *knowledge.KnowledgeService
+	docStore     docstore.DocumentStore
 }
 
 func NewKnowledgeUpdateService(
@@ -35,21 +40,22 @@ func NewKnowledgeUpdateService(
 	memorySvc *memory.MemoryService,
 	knowledgeSvc *knowledge.KnowledgeService,
 	docStore docstore.DocumentStore,
+	graph graphstore.Writer, graphTimeout time.Duration,
 ) *KnowledgeUpdateService {
-	return &KnowledgeUpdateService{
+	return &KnowledgeUpdateService{graph: graph, graphTimeout: graphTimeout,
 		db: db, memory: memorySvc, knowledge: knowledgeSvc, docStore: docStore,
 	}
 }
 
 func (s *KnowledgeUpdateService) MaxFileBytes() int64 {
-	if s == nil || s.docStore == nil {
+	if s == nil || s.graph == nil || s.docStore == nil {
 		return 0
 	}
 	return s.docStore.MaxFileBytes()
 }
 
 func (s *KnowledgeUpdateService) dbAvailable() error {
-	if s == nil || s.db == nil || s.memory == nil || s.knowledge == nil {
+	if s == nil || s.graph == nil || s.db == nil || s.memory == nil || s.knowledge == nil {
 		return unavailableUpdate("knowledge", "未配置更新所需的数据库或领域服务")
 	}
 	return nil
@@ -147,6 +153,14 @@ func (s *KnowledgeUpdateService) UpdateBatch(ctx context.Context, plans []dto.Kn
 	})
 	if err != nil {
 		return nil, err
+	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := util.WriteMemoryNodes(graphCtx, s.db, s.graph, ids)
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, ids, nil, nil)
+		}
 	}
 	return result, nil
 }
@@ -341,8 +355,26 @@ func (s *KnowledgeUpdateService) UpdateOne(ctx context.Context, plan dto.Knowled
 	}
 	closed = true
 
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := util.WriteMemoryNodes(graphCtx, s.db, s.graph, ids)
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, ids, nil, nil)
+		}
+	}
 	return &dto.KnowledgeUpdateResponse{
 		Memory:    memory.NewMemoryResponse(mRows[0]),
 		Knowledge: knowledge.NewKnowledgeResponse(updatedKRows[0]),
 	}, nil
+}
+
+// RunDomainWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *KnowledgeUpdateService) RunDomainWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "knowledge", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, false)
 }

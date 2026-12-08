@@ -5,39 +5,46 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/dto"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/utils"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/knowledge"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/docstore"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 // Package service 编排完整记忆创建；通用辅助逻辑位于 utils。
 type KnowledgeCreateService struct {
-	db        *gorm.DB
-	memory    *memory.MemoryService
-	knowledge *knowledge.KnowledgeService
-	docStore  docstore.DocumentStore
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	knowledge    *knowledge.KnowledgeService
+	docStore     docstore.DocumentStore
 }
 
-func NewKnowledgeCreateService(db *gorm.DB, memoryService *memory.MemoryService, knowledgeService *knowledge.KnowledgeService, docStore docstore.DocumentStore) *KnowledgeCreateService {
-	return &KnowledgeCreateService{db: db, memory: memoryService, knowledge: knowledgeService, docStore: docStore}
+func NewKnowledgeCreateService(db *gorm.DB, memoryService *memory.MemoryService, knowledgeService *knowledge.KnowledgeService, docStore docstore.DocumentStore,
+	graph graphstore.Writer, graphTimeout time.Duration,
+) *KnowledgeCreateService {
+	return &KnowledgeCreateService{graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, knowledge: knowledgeService, docStore: docStore}
 }
 
 func (s *KnowledgeCreateService) Available() error {
-	if s == nil || s.db == nil || s.memory == nil || s.knowledge == nil || s.docStore == nil {
+	if s == nil || s.graph == nil || s.db == nil || s.memory == nil || s.knowledge == nil || s.docStore == nil {
 		return utils.WithCreateDetails(utils.UnavailableCreate("knowledge"))
 	}
 	return nil
 }
 
 func (s *KnowledgeCreateService) MaxFileBytes() int64 {
-	if s == nil || s.docStore == nil {
+	if s == nil || s.graph == nil || s.docStore == nil {
 		return 0
 	}
 	return s.docStore.MaxFileBytes()
@@ -113,5 +120,23 @@ func (s *KnowledgeCreateService) CreateKnowledge(ctx context.Context, request dt
 		}
 		return nil, utils.WithCreateDetails(err)
 	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := util.WriteMemoryNodes(graphCtx, s.db, s.graph, []uuid.UUID{items[0].ID})
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, []uuid.UUID{items[0].ID}, nil, nil)
+		}
+	}
 	return &dto.KnowledgeCreateResponse{Memory: memory.NewMemoryResponse(items[0]), Knowledge: knowledge.NewKnowledgeResponse(*detail)}, nil
+}
+
+// RunDomainWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *KnowledgeCreateService) RunDomainWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "knowledge", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, false)
 }

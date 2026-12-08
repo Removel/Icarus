@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"math"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/update/dto"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type LifecyclePolicy struct {
@@ -37,18 +39,22 @@ func DefaultLifecyclePolicy() LifecyclePolicy {
 }
 
 type LifecycleService struct {
-	db     *gorm.DB
-	memory *memory.MemoryService
-	policy LifecyclePolicy
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	policy       LifecyclePolicy
 }
 
-func NewLifecycleService(db *gorm.DB, memorySvc *memory.MemoryService, policy LifecyclePolicy) *LifecycleService {
-	return &LifecycleService{db: db, memory: memorySvc, policy: policy}
+func NewLifecycleService(db *gorm.DB, memorySvc *memory.MemoryService, policy LifecyclePolicy,
+	graph graphstore.Writer, graphTimeout time.Duration,
+) *LifecycleService {
+	return &LifecycleService{graph: graph, graphTimeout: graphTimeout, db: db, memory: memorySvc, policy: policy}
 }
 
 // RecordUsage 递增被真正使用到的活跃记忆统计并按 LifecyclePolicy 执行可控晋升（保留有限 decay_days）。
 func (s *LifecycleService) RecordUsage(ctx context.Context, ids []uuid.UUID, now time.Time) (*dto.UsageFeedbackResponse, error) {
-	if s == nil || s.db == nil || s.memory == nil {
+	if s == nil || s.graph == nil || s.db == nil || s.memory == nil {
 		return nil, unavailableUpdate("memory", "未配置更新所需的数据库或领域服务")
 	}
 	if len(ids) == 0 || len(ids) > 100 {
@@ -155,12 +161,20 @@ func (s *LifecycleService) RecordUsage(ctx context.Context, ids []uuid.UUID, now
 	if err != nil {
 		return nil, err
 	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := util.WriteMemoryNodes(graphCtx, s.db, s.graph, ids)
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, ids, nil, nil)
+		}
+	}
 	return &resp, nil
 }
 
 // Maintain 按打分公式评估带半衰期的活跃记忆，执行 long -> mid 降级或 active -> archived 归档。
 func (s *LifecycleService) Maintain(ctx context.Context, req dto.MaintainRequest, now time.Time) (*dto.MaintainResponse, error) {
-	if s == nil || s.db == nil || s.memory == nil {
+	if s == nil || s.graph == nil || s.db == nil || s.memory == nil {
 		return nil, unavailableUpdate("memory", "未配置更新所需的数据库或领域服务")
 	}
 	if now.IsZero() {
@@ -288,6 +302,20 @@ func (s *LifecycleService) Maintain(ctx context.Context, req dto.MaintainRequest
 		return nil, apperr.WithDetails(err, det)
 	}
 	closed = true
+	changedIDs := make([]uuid.UUID, 0, len(updates))
+	for id := range updates {
+		changedIDs = append(changedIDs, id)
+	}
+	if len(changedIDs) > 0 {
+		{
+			graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+			graphErr := util.WriteMemoryNodes(graphCtx, s.db, s.graph, changedIDs)
+			graphCancel()
+			if graphErr != nil {
+				return nil, apperr.GraphWriteFailure(graphErr, changedIDs, nil, nil)
+			}
+		}
+	}
 	return resp, nil
 }
 

@@ -18,7 +18,7 @@ func TestRuleHandlerRoutes(t *testing.T) {
 	}
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	NewRuleHandler(nil).RegisterRoutes(router)
+	NewRuleHandler(nil, nil, nil, nil).RegisterRoutes(router)
 	for _, req := range []struct {
 		method, path, body string
 		code               int

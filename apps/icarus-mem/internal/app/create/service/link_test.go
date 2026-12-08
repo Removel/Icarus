@@ -22,7 +22,7 @@ func newLinkTestService(db *gorm.DB) *LinkCreateService {
 		memory.NewMemoryService(memory.NewMemoryRepository(nil)),
 		channel.NewChannelService(channel.NewChannelRepository(nil)),
 		link.NewLinkService(link.NewLinkRepository(nil)),
-	)
+		new(testGraphWriter), 5000000000)
 }
 
 func TestLinkCreateServiceWritesAndLockOrdering(t *testing.T) {
@@ -35,6 +35,12 @@ func TestLinkCreateServiceWritesAndLockOrdering(t *testing.T) {
 
 		var queryTables []string
 		if err := db.Callback().Query().After("gorm:query").Register("test:link_queries", func(db *gorm.DB) {
+			if tx.commits > 0 {
+				if db.Statement.ConnPool == tx {
+					t.Fatal("写后读取不得复用已提交事务")
+				}
+				return
+			}
 			if db.Statement.ConnPool != tx {
 				t.Fatal("事务内查询必须复用同一事务")
 			}

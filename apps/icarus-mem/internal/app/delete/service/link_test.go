@@ -25,6 +25,9 @@ func TestLinkSoftAndHardDelete(t *testing.T) {
 	// Link 软删成功且 CascadedLinkIDs / BrokenEvolutionLinks 为空数组
 	dbLinkOK, txLinkOK := newDeleteTestDB(t)
 	_ = dbLinkOK.Callback().Query().After("gorm:query").Register("test:lq", func(d *gorm.DB) {
+		if txLinkOK.commits > 0 {
+			return
+		}
 		if dest, ok := d.Statement.Dest.(*[]link.Link); ok {
 			*dest = []link.Link{{ID: l1, Status: "active"}}
 		}
@@ -40,6 +43,9 @@ func TestLinkSoftAndHardDelete(t *testing.T) {
 	// Link 硬删成功
 	dbLinkHard, txLinkHard := newDeleteTestDB(t)
 	_ = dbLinkHard.Callback().Query().After("gorm:query").Register("test:lhq", func(d *gorm.DB) {
+		if txLinkHard.commits > 0 {
+			return
+		}
 		if dest, ok := d.Statement.Dest.(*[]link.Link); ok {
 			*dest = []link.Link{{ID: l1, Status: "deleted"}}
 		}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/FalkorDB/falkordb-go/v2"
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -51,21 +52,21 @@ func newHandlerTestRouter(t *testing.T, db *gorm.DB, docStore docstore.DocumentS
 		event.NewEventService(event.NewEventRepository(db)),
 		rule.NewRuleService(rule.NewRuleRepository(db)),
 		entity.NewEntityService(entity.NewEntityRepository(db)),
-	)
+		new(testGraphWriter), 5000000000)
 	kUpd := service.NewKnowledgeUpdateService(
 		db,
 		memSvc,
 		knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(db)),
 		docStore,
-	)
-	chUpd := service.NewChannelUpdateService(db, channel.NewChannelService(channel.NewChannelRepository(db)))
+		new(testGraphWriter), 5000000000)
+	chUpd := service.NewChannelUpdateService(db, channel.NewChannelService(channel.NewChannelRepository(db)), new(testGraphWriter), 5000000000)
 	lUpd := service.NewLinkUpdateService(
 		db,
 		memSvc,
 		channel.NewChannelService(channel.NewChannelRepository(db)),
 		link.NewLinkService(link.NewLinkRepository(db)),
-	)
-	lifeSvc := service.NewLifecycleService(db, memSvc, service.DefaultLifecyclePolicy())
+		new(testGraphWriter), 5000000000)
+	lifeSvc := service.NewLifecycleService(db, memSvc, service.DefaultLifecyclePolicy(), new(testGraphWriter), 5000000000)
 
 	NewMemoryUpdateHandler(memUpd).RegisterRoutes(app)
 	NewKnowledgeUpdateHandler(kUpd).RegisterRoutes(app)
@@ -85,4 +86,17 @@ func newHandlerTestDB(t *testing.T) *gorm.DB {
 	}
 	db.Statement.ConnPool = &handlerTestPool{ConnPool: db.Statement.ConnPool, tx: &handlerTestTx{ConnPool: db.Statement.ConnPool}}
 	return db
+}
+
+type testGraphWriter struct{}
+
+func (*testGraphWriter) Exec(context.Context, string, map[string]any) (*falkordb.QueryResult, error) {
+	return falkordb.QueryResultNew(&falkordb.Graph{}, []any{
+		[]any{[]any{int64(falkordb.COLUMN_SCALAR), "props"}},
+		[]any{[]any{[]any{
+			int64(falkordb.VALUE_MAP),
+			[]any{"id", []any{int64(falkordb.VALUE_STRING), "id"}},
+		}}},
+		[]any{"Nodes deleted: 1", "Relationships deleted: 1"},
+	})
 }

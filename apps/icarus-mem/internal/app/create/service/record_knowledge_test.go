@@ -37,7 +37,7 @@ func recordKnowledgeTestService(t *testing.T) (*RecordKnowledgeService, *gorm.DB
 		knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(nil)),
 		link.NewLinkService(link.NewLinkRepository(nil)),
 		store,
-	)
+		new(testGraphWriter), 5000000000)
 	return svc, db, tx, root
 }
 

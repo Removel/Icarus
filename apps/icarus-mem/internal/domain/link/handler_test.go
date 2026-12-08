@@ -13,7 +13,7 @@ import (
 func TestLinkHandlerRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	NewLinkHandler(nil).RegisterRoutes(router)
+	NewLinkHandler(nil, nil, nil, nil).RegisterRoutes(router)
 	id := uuid.NewString()
 	for _, tc := range []struct {
 		method, url, body string

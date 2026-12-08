@@ -18,7 +18,7 @@ func TestEntityHandlerRoutes(t *testing.T) {
 	}
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	NewEntityHandler(nil).RegisterRoutes(router)
+	NewEntityHandler(nil, nil, nil, nil).RegisterRoutes(router)
 	for _, req := range []struct {
 		method, path, body string
 		code               int

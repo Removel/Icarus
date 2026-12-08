@@ -5,25 +5,27 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
+
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
 const (
-	CodeInvalidArgument    = 100001
-	CodeMissingArgument    = 100002
-	CodeInvalidRequestBody = 100003
-	CodeResourceNotFound   = 100004
-	CodeResourceConflict   = 100005
+	CodeInvalidArgument     = 100001
+	CodeMissingArgument     = 100002
+	CodeInvalidRequestBody  = 100003
+	CodeResourceNotFound    = 100004
+	CodeResourceConflict    = 100005
 	CodeMemoryNotFound      = 200001
 	CodeMemoryStateConflict = 200002
 	CodeMemoryKindMismatch  = 200003
-	CodeInternalError      = 900001
-	CodeServiceUnavailable = 900002
-	CodeOperationTimeout   = 900003
-	CodeDatabaseError      = 900004
-	CodeGraphStoreError    = 900005
-	CodeDocumentStoreError = 900006
+	CodeInternalError       = 900001
+	CodeServiceUnavailable  = 900002
+	CodeOperationTimeout    = 900003
+	CodeDatabaseError       = 900004
+	CodeGraphStoreError     = 900005
+	CodeDocumentStoreError  = 900006
 )
 
 var (
@@ -37,6 +39,24 @@ var (
 	ErrGraphConflict          = errors.New("graph constraint conflict")
 	ErrInvalidGraphIdentifier = errors.New("invalid graph identifier")
 )
+
+// WriteResultDetails 区分 PG 保存结果与后续图写结果；ID 仅用于核对。
+type WriteResultDetails struct {
+	Stage        string      `json:"stage"`
+	Outcome      string      `json:"outcome"`
+	PGOutcome    string      `json:"pg_outcome"`
+	GraphOutcome string      `json:"graph_outcome"`
+	MemoryIDs    []uuid.UUID `json:"memory_ids,omitempty"`
+	ChannelIDs   []uuid.UUID `json:"channel_ids,omitempty"`
+	LinkIDs      []uuid.UUID `json:"link_ids,omitempty"`
+	Suggestion   string      `json:"suggestion"`
+}
+
+// GraphWriteFailure 不把图失败伪装成已提交 PG 的回滚。
+func GraphWriteFailure(cause error, memoryIDs, channelIDs, linkIDs []uuid.UUID) error {
+	return &Error{Code: CodeGraphStoreError, Message: "PG 已保存，图同步失败或结果尚未确认，请勿重复提交原写入请求", Cause: cause,
+		Details: &WriteResultDetails{Stage: "sync_graph", Outcome: "pg_committed", PGOutcome: "committed", GraphOutcome: "unknown", MemoryIDs: memoryIDs, ChannelIDs: channelIDs, LinkIDs: linkIDs, Suggestion: "按返回 ID 核对 PG 与图状态，勿重复提交原写入请求"}}
+}
 
 // Error 携带业务码、安全文案、已脱敏详情与内部错误原因。
 type Error struct {

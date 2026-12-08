@@ -1,6 +1,8 @@
 package rule
 
 import (
+	"context"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
@@ -8,9 +10,16 @@ import (
 )
 
 // RuleHandler 只处理 HTTP 参数与响应，所有数据操作通过注入的 service。
-type RuleHandler struct{ service *RuleService }
+type writeRunner func(context.Context, func() []uuid.UUID, func() error) error
 
-func NewRuleHandler(service *RuleService) *RuleHandler { return &RuleHandler{service: service} }
+type RuleHandler struct {
+	service                         *RuleService
+	runCreate, runUpdate, runDelete writeRunner
+}
+
+func NewRuleHandler(service *RuleService, runCreate, runUpdate, runDelete writeRunner) *RuleHandler {
+	return &RuleHandler{service: service, runCreate: runCreate, runUpdate: runUpdate, runDelete: runDelete}
+}
 
 // RegisterRoutes 注册单表单条及批量 CRUD；编排接口可直接调用 service 并传入事务。
 func (h *RuleHandler) RegisterRoutes(router gin.IRouter) {
@@ -47,7 +56,7 @@ func (h *RuleHandler) create(c *gin.Context) {
 	if !h.ready(c) {
 		return
 	}
-	if err := h.service.Create(c.Request.Context(), nil, item); err != nil {
+	if err := h.executeWrite(c, h.runCreate, func() []uuid.UUID { return []uuid.UUID{item.MemoryID} }, func() error { return h.service.Create(c.Request.Context(), nil, item) }); err != nil {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
@@ -131,7 +140,7 @@ func (h *RuleHandler) update(c *gin.Context) {
 	if !h.ready(c) {
 		return
 	}
-	if err := h.service.Update(c.Request.Context(), nil, uuid.MustParse(id.ID), fields); err != nil {
+	if err := h.executeWrite(c, h.runUpdate, func() []uuid.UUID { return []uuid.UUID{uuid.MustParse(id.ID)} }, func() error { return h.service.Update(c.Request.Context(), nil, uuid.MustParse(id.ID), fields) }); err != nil {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
@@ -147,7 +156,7 @@ func (h *RuleHandler) deleteOne(c *gin.Context) {
 	if !h.ready(c) {
 		return
 	}
-	if err := h.service.Delete(c.Request.Context(), nil, uuid.MustParse(request.ID)); err != nil {
+	if err := h.executeWrite(c, h.runDelete, func() []uuid.UUID { return []uuid.UUID{uuid.MustParse(request.ID)} }, func() error { return h.service.Delete(c.Request.Context(), nil, uuid.MustParse(request.ID)) }); err != nil {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
@@ -172,7 +181,13 @@ func (h *RuleHandler) batchCreate(c *gin.Context) {
 	if !h.ready(c) {
 		return
 	}
-	if err := h.service.CreateBatch(c.Request.Context(), nil, items); err != nil {
+	if err := h.executeWrite(c, h.runCreate, func() []uuid.UUID {
+		out := make([]uuid.UUID, len(items))
+		for i, item := range items {
+			out[i] = item.MemoryID
+		}
+		return out
+	}, func() error { return h.service.CreateBatch(c.Request.Context(), nil, items) }); err != nil {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
@@ -206,7 +221,13 @@ func (h *RuleHandler) batchUpdate(c *gin.Context) {
 	if !h.ready(c) {
 		return
 	}
-	if err := h.service.UpdateBatch(c.Request.Context(), nil, updates); err != nil {
+	if err := h.executeWrite(c, h.runUpdate, func() []uuid.UUID {
+		out := make([]uuid.UUID, 0, len(updates))
+		for id := range updates {
+			out = append(out, id)
+		}
+		return out
+	}, func() error { return h.service.UpdateBatch(c.Request.Context(), nil, updates) }); err != nil {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
@@ -227,9 +248,16 @@ func (h *RuleHandler) batchDelete(c *gin.Context) {
 	if !h.ready(c) {
 		return
 	}
-	if err := h.service.DeleteBatch(c.Request.Context(), nil, ids); err != nil {
+	if err := h.executeWrite(c, h.runDelete, func() []uuid.UUID { return ids }, func() error { return h.service.DeleteBatch(c.Request.Context(), nil, ids) }); err != nil {
 		response.ServiceFailure(c, err, 100004)
 		return
 	}
 	response.Success(c, nil)
+}
+
+func (h *RuleHandler) executeWrite(c *gin.Context, run writeRunner, ids func() []uuid.UUID, write func() error) error {
+	if run == nil {
+		return apperr.New(apperr.CodeServiceUnavailable, "未配置图写编排", nil)
+	}
+	return run(c.Request.Context(), ids, write)
 }

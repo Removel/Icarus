@@ -4,22 +4,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/dto"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/utils"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/channel"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type ChannelCreateService struct {
-	db      *gorm.DB
-	channel *channel.ChannelService
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	channel      *channel.ChannelService
 }
 
-func NewChannelCreateService(db *gorm.DB, channelService *channel.ChannelService) *ChannelCreateService {
-	return &ChannelCreateService{db: db, channel: channelService}
+func NewChannelCreateService(db *gorm.DB, channelService *channel.ChannelService,
+	graph graphstore.Writer, graphTimeout time.Duration,
+) *ChannelCreateService {
+	return &ChannelCreateService{graph: graph, graphTimeout: graphTimeout, db: db, channel: channelService}
 }
 
 func (s *ChannelCreateService) CreateChannel(ctx context.Context, request dto.ChannelCreateRequest) (*dto.ChannelCreateResponse, error) {
@@ -82,7 +90,7 @@ func (s *ChannelCreateService) CreateChannelBatch(ctx context.Context, requests 
 }
 
 func (s *ChannelCreateService) write(ctx context.Context, items []channel.Channel, batch bool) ([]dto.ChannelCreateResponse, error) {
-	if s == nil || s.db == nil || s.channel == nil {
+	if s == nil || s.graph == nil || s.db == nil || s.channel == nil {
 		return nil, utils.WithCreateDetails(utils.UnavailableCreate("channel"))
 	}
 	names := make([]string, len(items))
@@ -130,6 +138,18 @@ func (s *ChannelCreateService) write(ctx context.Context, items []channel.Channe
 		return nil, utils.WithCreateDetails(err)
 	}
 
+	ids := make([]uuid.UUID, len(items))
+	for i, item := range items {
+		ids[i] = item.ID
+	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := util.WriteChannelNodes(graphCtx, s.db, s.graph, ids)
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, nil, ids, nil)
+		}
+	}
 	results := make([]dto.ChannelCreateResponse, len(items))
 	for i := range items {
 		results[i] = dto.ChannelCreateResponse{Channel: channel.NewChannelResponse(items[i])}
@@ -147,4 +167,14 @@ func channelConflictError(issues []dto.CreateIssue) error {
 			Cause:   gorm.ErrDuplicatedKey,
 		},
 	)
+}
+
+// RunDomainWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *ChannelCreateService) RunDomainWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "channel", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteChannelNodes(graphCtx, s.db, s.graph, targets)
+	}, false)
 }

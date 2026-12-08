@@ -17,7 +17,7 @@ func TestLinkCreateHandler(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(response.ErrorMiddleware())
-	NewLinkCreateHandler(service.NewLinkCreateService(nil, nil, nil, nil)).RegisterRoutes(router.Group("/api/app"))
+	NewLinkCreateHandler(service.NewLinkCreateService(nil, nil, nil, nil, new(testGraphWriter), 5000000000)).RegisterRoutes(router.Group("/api/app"))
 
 	valid := `{"from_kind":"memory","from_ref":"01900000-0000-7000-8000-000000000001","to_kind":"channel","to_ref":"01900000-0000-7000-8000-000000000002","category":"membership","description":"归属","source":"conversation"}`
 	selfLoop := `{"from_kind":"memory","from_ref":"01900000-0000-7000-8000-000000000001","to_kind":"memory","to_ref":"01900000-0000-7000-8000-000000000001","category":"related","description":"自环","source":"conversation"}`

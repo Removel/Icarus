@@ -6,6 +6,7 @@ import (
 	"io"
 	"testing"
 
+	"github.com/FalkorDB/falkordb-go/v2"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
@@ -59,7 +60,7 @@ func newTestMemoryUpdateService(db *gorm.DB) *MemoryUpdateService {
 		event.NewEventService(event.NewEventRepository(db)),
 		rule.NewRuleService(rule.NewRuleRepository(db)),
 		entity.NewEntityService(entity.NewEntityRepository(db)),
-	)
+		new(testGraphWriter), 5000000000)
 }
 
 func newTestKnowledgeUpdateService(db *gorm.DB, docStore docstore.DocumentStore) *KnowledgeUpdateService {
@@ -68,11 +69,11 @@ func newTestKnowledgeUpdateService(db *gorm.DB, docStore docstore.DocumentStore)
 		memory.NewMemoryService(memory.NewMemoryRepository(db)),
 		knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(db)),
 		docStore,
-	)
+		new(testGraphWriter), 5000000000)
 }
 
 func newTestChannelUpdateService(db *gorm.DB) *ChannelUpdateService {
-	return NewChannelUpdateService(db, channel.NewChannelService(channel.NewChannelRepository(db)))
+	return NewChannelUpdateService(db, channel.NewChannelService(channel.NewChannelRepository(db)), new(testGraphWriter), 5000000000)
 }
 
 func newTestLinkUpdateService(db *gorm.DB) *LinkUpdateService {
@@ -81,11 +82,11 @@ func newTestLinkUpdateService(db *gorm.DB) *LinkUpdateService {
 		memory.NewMemoryService(memory.NewMemoryRepository(db)),
 		channel.NewChannelService(channel.NewChannelRepository(db)),
 		link.NewLinkService(link.NewLinkRepository(db)),
-	)
+		new(testGraphWriter), 5000000000)
 }
 
 func newTestLifecycleService(db *gorm.DB) *LifecycleService {
-	return NewLifecycleService(db, memory.NewMemoryService(memory.NewMemoryRepository(db)), DefaultLifecyclePolicy())
+	return NewLifecycleService(db, memory.NewMemoryService(memory.NewMemoryRepository(db)), DefaultLifecyclePolicy(), new(testGraphWriter), 5000000000)
 }
 
 type spyReplaceSession struct {
@@ -130,4 +131,28 @@ func (s *spyReplaceDocStore) BeginReplaceSession(ctx context.Context) (docstore.
 type uploadedDocReader struct {
 	Filename string
 	Content  io.Reader
+}
+
+type testGraphWriter struct {
+	calls int
+	err   error
+	exec  func(string, map[string]any)
+}
+
+func (g *testGraphWriter) Exec(_ context.Context, q string, p map[string]any) (*falkordb.QueryResult, error) {
+	g.calls++
+	if g.exec != nil {
+		g.exec(q, p)
+	}
+	if g.err != nil {
+		return nil, g.err
+	}
+	return falkordb.QueryResultNew(&falkordb.Graph{}, []any{
+		[]any{[]any{int64(falkordb.COLUMN_SCALAR), "props"}},
+		[]any{[]any{[]any{
+			int64(falkordb.VALUE_MAP),
+			[]any{"id", []any{int64(falkordb.VALUE_STRING), "id"}},
+		}}},
+		[]any{"Nodes deleted: 1", "Relationships deleted: 1"},
+	})
 }

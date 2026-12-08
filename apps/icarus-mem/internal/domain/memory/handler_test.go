@@ -29,7 +29,7 @@ func TestMemoryHandlerServiceInjection(t *testing.T) {
 			}
 			router := gin.New()
 			service := NewMemoryService(NewMemoryRepository(connection))
-			NewMemoryHandler(service).RegisterRoutes(router)
+			NewMemoryHandler(service, nil, nil, nil).RegisterRoutes(router)
 			recorder := httptest.NewRecorder()
 			router.ServeHTTP(recorder, httptest.NewRequest("GET", "/memories/01900000-0000-7000-8000-000000000001", nil))
 			var result struct {
@@ -47,7 +47,7 @@ func TestMemoryHandlerServiceInjection(t *testing.T) {
 
 func TestMemoryHandlers(t *testing.T) {
 	router := gin.New()
-	NewMemoryHandler(nil).RegisterRoutes(router)
+	NewMemoryHandler(nil, nil, nil, nil).RegisterRoutes(router)
 
 	const id = "01900000-0000-7000-8000-000000000001"
 	const createBody = `{"kind":"event","tier":"short","importance":0,"source_trust":0,"source":"conversation","decay_days":null}`

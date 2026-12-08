@@ -5,23 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/dto"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/utils"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/channel"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/link"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type LinkCreateService struct {
-	db      *gorm.DB
-	memory  *memory.MemoryService
-	channel *channel.ChannelService
-	link    *link.LinkService
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	channel      *channel.ChannelService
+	link         *link.LinkService
 }
 
 func NewLinkCreateService(
@@ -29,8 +34,9 @@ func NewLinkCreateService(
 	memoryService *memory.MemoryService,
 	channelService *channel.ChannelService,
 	linkService *link.LinkService,
+	graph graphstore.Writer, graphTimeout time.Duration,
 ) *LinkCreateService {
-	return &LinkCreateService{db: db, memory: memoryService, channel: channelService, link: linkService}
+	return &LinkCreateService{graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, channel: channelService, link: linkService}
 }
 
 func (s *LinkCreateService) CreateLink(ctx context.Context, request dto.LinkCreateRequest) (*dto.LinkCreateResponse, error) {
@@ -95,7 +101,7 @@ func (s *LinkCreateService) CreateLinkBatch(ctx context.Context, requests []dto.
 }
 
 func (s *LinkCreateService) write(ctx context.Context, items []link.Link, batch bool) ([]dto.LinkCreateResponse, error) {
-	if s == nil || s.db == nil || s.memory == nil || s.channel == nil || s.link == nil {
+	if s == nil || s.graph == nil || s.db == nil || s.memory == nil || s.channel == nil || s.link == nil {
 		return nil, utils.WithCreateDetails(utils.UnavailableCreate("link"))
 	}
 
@@ -171,6 +177,18 @@ func (s *LinkCreateService) write(ctx context.Context, items []link.Link, batch 
 		return nil, utils.WithCreateDetails(err)
 	}
 
+	ids := make([]uuid.UUID, len(items))
+	for i, item := range items {
+		ids[i] = item.ID
+	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := util.WriteLinkEdges(graphCtx, s.db, s.graph, ids)
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, nil, nil, ids)
+		}
+	}
 	results := make([]dto.LinkCreateResponse, len(items))
 	for i := range items {
 		results[i] = dto.LinkCreateResponse{Link: link.NewLinkResponse(items[i])}
@@ -261,4 +279,14 @@ func validateActiveEndpoints(items []link.Link, activeMem, activeCh map[uuid.UUI
 			Cause:   gorm.ErrRecordNotFound,
 		},
 	)
+}
+
+// RunDomainWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *LinkCreateService) RunDomainWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "link", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteLinkEdges(graphCtx, s.db, s.graph, targets)
+	}, false)
 }

@@ -2,26 +2,33 @@ package service
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/delete/dto"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/link"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type LinkDeleteService struct {
-	db   *gorm.DB
-	link *link.LinkService
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	link         *link.LinkService
 }
 
-func NewLinkDeleteService(db *gorm.DB, linkSvc *link.LinkService) *LinkDeleteService {
-	return &LinkDeleteService{db: db, link: linkSvc}
+func NewLinkDeleteService(db *gorm.DB, linkSvc *link.LinkService,
+	graph graphstore.Writer, graphTimeout time.Duration,
+) *LinkDeleteService {
+	return &LinkDeleteService{graph: graph, graphTimeout: graphTimeout, db: db, link: linkSvc}
 }
 
 func (s *LinkDeleteService) available() error {
-	if s == nil || s.db == nil || s.link == nil {
+	if s == nil || s.graph == nil || s.db == nil || s.link == nil {
 		return unavailableDelete("link", "未配置删除所需的数据库或领域服务")
 	}
 	return nil
@@ -66,9 +73,27 @@ func (s *LinkDeleteService) execute(ctx context.Context, ids []uuid.UUID, hard b
 	if err != nil {
 		return nil, err
 	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := util.WriteLinkEdges(graphCtx, s.db, s.graph, ids)
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, nil, nil, ids)
+		}
+	}
 	return &dto.DeleteResponse{
 		DeletedIDs:           copyUUIDs(ids),
 		CascadedLinkIDs:      []uuid.UUID{},
 		BrokenEvolutionLinks: []dto.BrokenEvolutionLink{},
 	}, nil
+}
+
+// RunDomainWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *LinkDeleteService) RunDomainWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "link", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteLinkEdges(graphCtx, s.db, s.graph, targets)
+	}, true)
 }

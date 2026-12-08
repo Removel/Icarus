@@ -2,11 +2,14 @@ package apperr
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
@@ -121,5 +124,18 @@ func TestErrorPreservesCause(t *testing.T) {
 	var structured *Error
 	if !errors.As(wrapped, &structured) || structured.Details == nil {
 		t.Fatal("错误详情包装无法通过 errors.As 读取")
+	}
+}
+
+func TestCommittedGraphFailure(t *testing.T) {
+	id := uuid.Must(uuid.NewV7())
+	err := GraphWriteFailure(errors.New("private connection password"), []uuid.UUID{id}, nil, nil)
+	code, message, details, _ := Resolve(err, CodeResourceNotFound)
+	payload, _ := json.Marshal(details)
+	if code != CodeGraphStoreError || !strings.Contains(message, "PG 已保存") || !strings.Contains(string(payload), id.String()) || strings.Contains(string(payload), "password") {
+		t.Fatalf("失败契约不正确: %d %s %s", code, message, payload)
+	}
+	if d := details.(*WriteResultDetails); d.PGOutcome != "committed" || d.GraphOutcome != "unknown" {
+		t.Fatalf("不能声称 PG 回滚或图没执行: %+v", d)
 	}
 }

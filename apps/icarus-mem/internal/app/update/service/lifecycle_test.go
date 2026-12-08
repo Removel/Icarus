@@ -137,3 +137,16 @@ func TestMaintainDemoteArchiveAndDryRun(t *testing.T) {
 		t.Fatalf("指定缺失 ID 期望 200001 + 回滚: code=%d tx=%+v", code, txMiss)
 	}
 }
+
+func TestMaintainDryRunSkipsGraph(t *testing.T) {
+	db, _ := newUpdateTestDB(t)
+	g := &testGraphWriter{}
+	svc := newTestLifecycleService(db)
+	svc.graph = g
+	if _, err := svc.Maintain(context.Background(), dto.MaintainRequest{Limit: 10, DryRun: true}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if g.calls != 0 {
+		t.Fatal("dry-run 不得写图")
+	}
+}

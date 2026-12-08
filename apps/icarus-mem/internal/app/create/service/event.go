@@ -4,24 +4,32 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/dto"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/create/utils"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/event"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type EventCreateService struct {
-	db     *gorm.DB
-	memory *memory.MemoryService
-	event  *event.EventService
+	graph        graphstore.Writer
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	event        *event.EventService
 }
 
-func NewEventCreateService(db *gorm.DB, memoryService *memory.MemoryService, eventService *event.EventService) *EventCreateService {
-	return &EventCreateService{db: db, memory: memoryService, event: eventService}
+func NewEventCreateService(db *gorm.DB, memoryService *memory.MemoryService, eventService *event.EventService,
+	graph graphstore.Writer, graphTimeout time.Duration,
+) *EventCreateService {
+	return &EventCreateService{graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, event: eventService}
 }
 
 func (s *EventCreateService) CreateEvent(ctx context.Context, request dto.EventCreateRequest) (*dto.EventCreateResponse, error) {
@@ -67,7 +75,7 @@ func (s *EventCreateService) CreateEventBatch(ctx context.Context, requests []dt
 }
 
 func (s *EventCreateService) write(ctx context.Context, metadata []memory.Memory, details []event.Event, batch bool) ([]dto.EventCreateResponse, error) {
-	if s == nil || s.event == nil {
+	if s == nil || s.graph == nil || s.event == nil {
 		return nil, utils.UnavailableCreate("event")
 	}
 	err := utils.WriteCreate(ctx, s.db, s.memory, "event", metadata, batch, func(tx *gorm.DB, i int, id uuid.UUID) error {
@@ -77,9 +85,31 @@ func (s *EventCreateService) write(ctx context.Context, metadata []memory.Memory
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]uuid.UUID, len(metadata))
+	for i, m := range metadata {
+		ids[i] = m.ID
+	}
+	{
+		graphCtx, graphCancel := context.WithTimeout(ctx, s.graphTimeout)
+		graphErr := util.WriteMemoryNodes(graphCtx, s.db, s.graph, ids)
+		graphCancel()
+		if graphErr != nil {
+			return nil, apperr.GraphWriteFailure(graphErr, ids, nil, nil)
+		}
+	}
 	results := make([]dto.EventCreateResponse, len(metadata))
 	for i := range metadata {
 		results[i] = dto.EventCreateResponse{Memory: memory.NewMemoryResponse(metadata[i]), Event: event.NewEventResponse(details[i])}
 	}
 	return results, nil
+}
+
+// RunDomainWrite 在原单表写入周围核对落库结果，不改变事务或文档语义。
+func (s *EventCreateService) RunDomainWrite(ctx context.Context, ids func() []uuid.UUID, write func() error) error {
+	if s == nil || s.graph == nil {
+		return gorm.ErrInvalidDB
+	}
+	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "event", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
+		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
+	}, false)
 }

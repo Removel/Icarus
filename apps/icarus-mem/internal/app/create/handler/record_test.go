@@ -49,16 +49,16 @@ func TestRecordCreateHandlerErrors(t *testing.T) {
 		rule.NewRuleService(rule.NewRuleRepository(nil)),
 		entity.NewEntityService(entity.NewEntityRepository(nil)),
 		link.NewLinkService(link.NewLinkRepository(nil)),
-	)
-	unavailableSvc := service.NewRecordCreateService(nil, nil, nil, nil, nil, nil, nil)
+		new(testGraphWriter), 5000000000)
+	unavailableSvc := service.NewRecordCreateService(nil, nil, nil, nil, nil, nil, nil, new(testGraphWriter), 5000000000)
 	for _, tc := range []struct {
-		name         string
-		svc          *service.RecordCreateService
-		body         string
-		wantCode     int
-		wantStage    string
-		wantPath     string
-		wantObjType  string
+		name        string
+		svc         *service.RecordCreateService
+		body        string
+		wantCode    int
+		wantStage   string
+		wantPath    string
+		wantObjType string
 	}{
 		{"unavailable db", unavailableSvc, valid, 900002, "begin", "", "record"},
 		{"empty body", unavailableSvc, "", 100002, "decode", "", "record"},
@@ -105,7 +105,7 @@ func TestRecordCreateHandlerSuccess(t *testing.T) {
 		rule.NewRuleService(rule.NewRuleRepository(nil)),
 		entity.NewEntityService(entity.NewEntityRepository(nil)),
 		link.NewLinkService(link.NewLinkRepository(nil)),
-	)
+		new(testGraphWriter), 5000000000)
 
 	body := fmt.Sprintf(`{
 		"channel_id":%q,
