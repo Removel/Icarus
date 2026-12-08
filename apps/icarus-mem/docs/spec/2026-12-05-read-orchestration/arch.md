@@ -2,7 +2,7 @@
 
 ## 1. 状态、目标与范围
 
-本文描述当前 `apps/icarus-mem/internal/app/read` 的读取与检索实现，以代码和测试为准。Search/Recall 的非空 query 由后端通过 `app/util` 调用配置的 embedding 服务生成查询向量。
+本文描述当前 `apps/icarus-mem/internal/app/read` 的读取与检索实现，以代码和测试为准。Search 按 `keyword/vector/hybrid` 选择召回与评分；仅 vector/hybrid 和 Recall 的非空 query 调用 embedding。links/evolution 由 FalkorDB 发现关系，再用 PG 批量核验及补齐详情。
 
 **目标**：面向 Agent 浅召回（开场注入与对话中潜意识检索）、Agent 深搜索工具（统一关键词/向量检索、演化链追溯、关系邻居跳转）以及人用户/调用侧按 ID 聚合读取与知识正文获取，提供纯只读、可组合、按生命周期公式复合重排的检索编排接口（共 **6** 条路由）。
 
@@ -15,17 +15,19 @@
   4. `POST /api/app/memories/search`：统一语义/关键词与类型过滤搜索（支持不传 `kinds` 全局搜，或传 `kinds` 单类/多类检索，合并原 `type search` 与 `global search`）；
   5. `POST /api/app/memories/search/evolution`：沿 `evolution` 边向前/向后追溯记忆演化链；
   6. `POST /api/app/memories/search/links`：按 `memory_id` 或 `channel_id` 沿 `link` 做 `1..N` 跳关系邻居检索。
-- **现阶段纯 PostgreSQL 权威查询（暂不接入 FalkorDB）**：
-  - 写入当前已在 PG 提交后同步 FalkorDB，但 `read` 的成员归属、边过滤、演化链与关系跳转仍直接查询 PostgreSQL `link` 与 `memory` 表；embedding 服务仅生成查询向量，不参与存储读取。
+- **PG 内容读取与 FalkorDB 拓扑发现分工**：
+  - links/evolution 使用同一个 graphstore.Client 的只读依赖；根节点图检查与有界多跳查询发现关系 ID，再通过已有领域方法批量核验 PG 边/节点、补齐详情，BFS 只在内存快照上运行。
+  - BatchGet、浅召回、文字搜索和 channel 归属读取仍直接查 PG；embedding 仅负责生成向量。
+  - 图缺投影不会由 PG 遍历补召回；PG 根可见但图缺根时返回 900002。图错误不静默回退，不能宣称图/PG 结果原子一致。
 - **不修改持久化数据与使用统计**：
   - 所有 `read` / `search` / `recall` 接口**绝不修改 `use_count`、`last_used_at` 或 `tier`**；“被动召回”与“真正使用”严格隔离，真正使用时由调用侧另行调用 `POST /api/app/memories/usage`。
-- **空匹配结果契约**：只要锚点资源（`channel_id`、`anchor_id`、`memory_id`）本身存在且可见，未命中任何记忆、邻接边或演化边时均按成功返回空数组 `[]`（不报 `200001`/`100004`）。
+- **空匹配结果契约**：锚点在 PG 存在且可见、图查询所需起点投影也存在时，未命中记忆或关系成功返回空数组 `[]`；图缺根、图错误不伪装为空结果。
 - **分片与可见性边界**：调用 `knowledge.GetBatch` 等单批上限为 100 的领域方法时按 `<= 100` 分片；`search/evolution` BFS 仅沿可见节点向外扩展（`include_archived=false` 时不穿过 `archived` 节点；任何模式均不穿过 `deleted` 节点）。
 - **复合打分与无向量优雅退化**：
   - 沿用生命周期设计公式：
     `Score = [ clip(P_type · I · S, 0.05, 1.0) · δ · min(1 + 0.1·ln(1+n), 1.5) ] · (w_vec · cos(q,m) + w_text · text_match(q,m))`
   - 默认融合权重 `w_vec = 0.7`、`w_text = 0.3`（允许调用方显式传值覆盖，需满足有限非负且不全为 `0`，如专有名词较多时传 `0.5 / 0.5`）；
-  - 目标历史记录无向量或维度不匹配时，按既有规则使用纯文本相关性 × 生命周期权重排序；浅召回无 query 时不调用模型，直接按生命周期权重排序。非空 query 生成失败明确返回错误，不静默降级。
+  - hybrid 的历史记录无向量或维度不匹配时，按纯文本相关性 × 生命周期排序；keyword 始终只按文本 × 生命周期，vector 只按向量 × 生命周期且不召回无可用向量的条目。浅召回无 query 时不调用模型，直接按生命周期排序。需要生成向量的操作失败时明确报错，不静默降级。
 
 ---
 
@@ -34,7 +36,7 @@
 | 决策点 | 采用方案 | 淘汰方案与权衡理由 |
 | --- | --- | --- |
 | **搜索入口粒度** | **合并为统一 `POST /api/app/memories/search`**（通过 `kinds` 过滤） | 淘汰拆为 `search/type` 与 `search/global` 2 个接口：底层打分重排引擎完全相同，合并后减少冗余 DTO/Handler，支持单类/多类/全局检索，Agent 工具层只需填不同 `kinds` 即可映射不同工具名。 |
-| **图关系遍历数据源** | **现阶段直接查 PostgreSQL `link` 表** | 淘汰立即强制依赖 FalkorDB：读取维持 PG 权威路径，不因为写端已补齐图同步而在本次改动中切换数据源。 |
+| **图关系遍历数据源** | **FalkorDB 发现拓扑，PG 批量核验和补详情** | 不再逐层查 PG；也不从图重新解码整套领域详情。图缺路径仍可能漏召回，历史覆盖和同步修复须单独处理。 |
 | **多表聚合与排序实现** | **在 `app/read` 编排层通过聚合查询 + Go 侧复合打分与轻量检索原语协作** | 淘汰在 `domain/*` 内部引入跨表 `JOIN`：遵守 `AGENTS.md` 与现行各领域层“单表纯净、零跨表导入”红线；由 `app/read` 协调筛选候选集并按需补齐 4 张副表详情。 |
 | **文档正文读取方式** | **`docstore` 新增只读 `ReadFile(ctx, relPath)`（受路径校验与共享锁保护）** | 淘汰直接从 HTTP 层拼接 `Wiki.Dir` 读盘：避免路径穿越与读取到替换写入中的半成品文件。 |
 
@@ -72,7 +74,8 @@
 
 ### 3.4 统一搜索：`POST /api/app/memories/search`
 - **请求体**：
-  - `query`（必填非空白字符串，无 NUL；后端生成查询向量）；
+  - `mode`（可选 `keyword/vector/hybrid`，省略默认 hybrid；显式空值、null 或未知值报参数错误）；
+  - `query`（必填非空白字符串，无 NUL；仅 vector/hybrid 后端生成查询向量）；
   - `query_embedding` 禁止传入，包括 `null`；
   - `kinds`（可选非空字符串数组，元素限定 `event`/`rule`/`entity`/`knowledge`，不允许重复；省略或未传表示跨全库 4 类搜索）；
   - `channel_id`（可选非零 UUID；传入时校验 `channel` 存在且活跃，仅搜索归属于该 `channel` 的记忆）；
@@ -89,7 +92,7 @@
   - `direction`（可选：`"both"` 默认 / `"backward"` 溯源前驱 / `"forward"` 追踪后继）；
   - `max_depth`（可选整数 `1..10`，默认 `5`）；
   - `include_archived`（可选布尔，默认 `false`，是否包含已 `archived` 的历史版本节点；`deleted` 节点始终跳过）。
-- **处理**：以 `memory_id` 为起点按 BFS 分层遍历 `link` 表中 `category = 'evolution' AND status = 'active'` 的有向边（`from -> to` 为演进方向），用 `visited` 集合防环与去重，单次返回节点上限 `100`（超限按 BFS 层次截断并返回 `truncated: true`）。
+- **处理**：FalkorDB 使用 `LINK.category='evolution'` 且 active 的有界路径发现关系（不是独立的 EVOLUTION 关系类型），路径内节点均需可见；PG 按 ID 批量核验节点和边后，原 BFS 在内存拓扑上执行，用 visited 防环，最多返回 100 节点，超限标记 `truncated: true`。
 - **响应体**：`{"root_id": "...", "truncated": false, "nodes": [{"memory": ..., "detail": ..., "depth": -1}], "edges": [{"id": "...", "from_ref": "...", "to_ref": "...", "description": "..."}]}`。
 
 ### 3.6 关系邻居查询：`POST /api/app/memories/search/links`
@@ -100,6 +103,7 @@
   - `direction`（可选 `"both"` 默认 / `"out"` / `"in"`）；
   - `depth`（可选整数 `1..3`，默认 `1`）；
   - `limit`（可选整数 `1..100`，默认 `50`）。
+- **处理**：`graph_query.go` 共用 loadGraph，查询根投影和有界方向路径，收集不同关系 IDs；10000 边是单次拓扑预算，超过返回 900002，不返回任意截断子图。PG 批量 GetBatch 核验 active 边、可见 memory/channel；图和批量核验共用图阶段超时。图错误 900005，取消/超时 900003。随后仅对内存拓扑分层遍历及截断，不逐层访问 PG。
 - **响应体**：`{"anchor_kind": "memory", "anchor_id": "...", "truncated": false, "neighbors": [{"kind": "memory", "memory": ..., "detail": ..., "channel": ..., "depth": 1}], "edges": [...]}`（当邻居为 `channel` 时填充 `channel` 摘要，为 `memory` 时填充 `memory` + `detail`）。
 
 ---
@@ -128,7 +132,7 @@
 
 ### 5.2 `internal/domain`（保持单表纯净，零跨表导入）
 - `internal/domain/memory`：新增只读候选检索辅助（例如按 `status`/`kinds`/`tiers`/可选 `ids` 过滤并支持可选 `query_embedding` 余弦排序的只读查询方法 `SearchCandidates`），以及不限 `status='active'` 但按需过滤 `status IN ?` 的批量读取 `GetBatchByStatuses`（供 `include_archived=true` 聚合与演化链读取）。
-- `internal/domain/link`：新增只读活跃边批量查询辅助 `FindActiveIncident`（不带 `FOR UPDATE`，支持按方向、端点集合、关系类别过滤，供 `app/read` 分层 BFS 使用）。
+- `internal/domain/link`：`FindActiveIncident` 继续供 BatchGet 和浅召回等 PG 读取使用；图关系与演化接口改为按图返回的 ID 调用既有 `GetBatch` 核验，不新增反向依赖。
 - `internal/domain/{event,rule,entity,knowledge}`：按需补充基于子串关键字初筛的 `SearchMemoryIDs`（或在 `app/read` 通过干净的只读 Repository/Query 组合实现——优先在各 domain 暴露单表只读候选匹配方法，保持跨表隔离红线）。
 
 ---
@@ -136,6 +140,6 @@
 ## 6. 错误码与不做事项
 
 - **错误码**：沿用 `100001`（参数错误/weights 全 0/Search 的空 query 或外部向量输入/tags 与 kinds 冲突）、`100002`（缺必填参数）、`100003`（JSON 格式/未知字段）、`100004`（`channel` 不存在或非活跃）、`200001`（`memory` 不存在或不可见）、`200003`（`knowledge/:id/content` 目标非 `knowledge`）、`900002`（DB、`docStore` 或所需 embedding 服务不可用）、`900003`（模型请求超时或取消）、`900004` / `900006`（PG / `docstore` 读取异常）。
-- **不做事项**：不接入 FalkorDB；不在 `read` 中自动更新 `use_count`/`last_used_at`；不调用 LLM Rerank；查询 Embedding 由 `platform/embedding` 的通用 HTTP 客户端提供，文本及向量转换辅助位于 `app/util/embedding.go`；不返回被 `deleted` 的记录；不暴露服务器本地绝对路径。
+- **不做事项**：不自动回填或修复历史图；不在 `read` 中自动更新 `use_count`/`last_used_at`；不调用 LLM Rerank；查询 Embedding 由 `platform/embedding` 的通用 HTTP 客户端提供，文本及向量转换辅助位于 `app/util/embedding.go`；不返回被 `deleted` 的记录；不暴露服务器本地绝对路径。
 
 来源无关配置、历史向量与模型切换限制见 [后端 Embedding](../2026-12-08-backend-embedding/plan.md)。

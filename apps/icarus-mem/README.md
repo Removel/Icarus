@@ -1,6 +1,6 @@
 # icarus-mem
 
-Icarus 的记忆后端服务（Go + Gin + GORM），提供记忆、知识文档、主题和关系的创建、更新、删除、生命周期维护及读取检索接口。PostgreSQL 是权威源；写入确认提交后，在请求内写 FalkorDB。读取业务继续使用原 PG/docstore 路径。
+Icarus 的记忆后端服务（Go + Gin + GORM），提供记忆、知识文档、主题和关系的创建、更新、删除、生命周期维护及读取检索接口。PostgreSQL 是权威源；写入确认提交后，在请求内写 FalkorDB。关系和演化查询由 FalkorDB 发现多跳拓扑，PG 批量核验并补详情；其他读取沿用 PG/docstore。
 
 完整接口见 [docs/API.md](docs/API.md)，写同步架构与实施记录见 [docs/spec/2026-12-08-pg-falkordb-write-sync/](docs/spec/2026-12-08-pg-falkordb-write-sync/arch.md)。
 
@@ -45,10 +45,14 @@ go run ./cmd/icarus-mem -config config.yaml
 
 - `platform/embedding` 负责 HTTP 调用，`app/util/embedding.go` 提供业务共用文本规则与向量转换，创建/更新/检索 service 决定调用时机。
 - `/api/app` 四类记忆及两个 records 入口在创建持久化前生成向量；更新按完整对象合并补丁，仅生成文本变化时重算。知识使用标题、描述及标签，不处理附件全文，只替换附件不重算。
-- Search 要求非空 `query`，后端生成查询向量；无 query 的浅召回不调用模型。所有相关请求拒绝外部 `embedding` / `query_embedding`，包括 `null`，响应中的向量不受影响。
+- Search 要求非空 `query`，`mode` 可选 `keyword/vector/hybrid`（省略默认 hybrid）；keyword 不调用 embedding，vector/hybrid 后端生成查询向量。无 query 的浅召回不调用模型。所有相关请求拒绝外部 `embedding` / `query_embedding`，包括 `null`，响应中的向量不受影响。
 - 上游失败返回服务不可用，超时或取消沿用操作超时错误；创建不落库，更新回滚，检索不静默降级。只改元数据、channel/link 和删除等操作不依赖模型。内容更新会在既有 PG 事务内持锁等待有超时限制的生成调用。
 - 默认 url/model 均空，服务仍可启动；需要生成向量的业务返回 `900002`。`/api/domain` 仍是单表原语，不自动生成或重算，业务写入使用 `/api/app`。
 - 不回填历史数据，不记录向量模型版本。写入与查询应保持同一模型；换模型后历史向量须单独处理，维度相同不保证可以混用。
+
+## 图读取
+
+`/api/app/memories/search/links` 与 `/search/evolution` 不调用 embedding。图查询发现有界路径中的关系 ID，PG 批量核验节点和边，原有 BFS 在内存中处理可见性、深度和截断，不逐跳查 PG。图缺根投影、图故障或关系超过 10000 条预算时明确报错，不回退 PG 遍历。批量核验不能补回图中缺失的路径，切换存量环境前需要单独核对图覆盖。
 
 ## 写入结果与限制
 
@@ -67,4 +71,4 @@ go vet ./...
 go build ./...
 ```
 
-默认测试离线运行，底层重试测试只监听本地临时 TCP 端口，不连接生产 PG/FalkorDB。真实服务验证应使用隔离数据库、图名和文档目录并另行授权。
+默认测试离线运行，底层重试测试只监听本地临时 TCP 端口，不连接生产 PG/FalkorDB。可选集成测试仅在显式设置 `ICARUS_MEM_TEST_GRAPH_ADDRESS` / `ICARUS_MEM_TEST_PG_DSN` 时运行；必须指向获准的隔离实例，测试会在随机名称的图或 schema 中写入样例数据，不自动删除这些命名空间。推荐使用无挂载的临时容器，完成后整体清理容器。测试使用固定向量替身，不调用外部 embedding 服务。

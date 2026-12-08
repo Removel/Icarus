@@ -69,7 +69,7 @@ embedding:
 
 ### 检索
 
-Search 要求非空 query，后端生成一次查询向量，再执行既有候选召回与复合评分。ShallowRecall 有 query 时生成，无 query 时保持生命周期召回。
+Search 要求非空 query；`mode=vector/hybrid`（省略默认 hybrid）由后端生成一次查询向量，`mode=keyword` 不调用模型。三模式的召回与评分规则见 [搜索模式计划](../2026-12-08-search-modes/plan.md)。ShallowRecall 有 query 时生成，无 query 时保持生命周期召回。
 
 生成失败明确返回错误，不静默降级。历史记录无向量或维度不匹配时仍沿用已有评分处理。
 

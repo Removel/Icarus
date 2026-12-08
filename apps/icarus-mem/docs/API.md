@@ -376,18 +376,30 @@
 
 - **Method & Path**：`POST /api/app/memories/search`
 - **请求字段**：
-  - `query`（必填非空白字符串，由后端生成查询向量）；禁止传入 `query_embedding`（包括 `null`）
+  - `query`（必填非空白字符串）；禁止传入 `query_embedding`（包括 `null`）
+  - `mode`（可选）：`keyword` 仅关键词、`vector` 仅向量、`hybrid` 混合；省略默认 `hybrid`，显式空字符串、`null` 或其他值报参数错误。只有 `vector` / `hybrid` 调用后端 embedding 服务
   - `kinds`（可选非空不重复数组，元素取自 `event`/`rule`/`entity`/`knowledge`；省略代表跨全部 4 类搜索）
   - `channel_id`（可选，限定归属到该活跃 `channel` 下的记忆）
   - `tiers`（可选非空不重复数组，取自 `short`/`mid`/`long`）
   - `tags`（可选字符串数组，仅当 `kinds` 省略或包含 `knowledge` 时允许传入）
   - `include_archived`（可选布尔，默认 `false`）
   - `top_k`（`1..100`，默认 `20`）
-  - `vec_weight` / `text_weight`（可选非负有限数且不全为 `0`，默认 `0.7` / `0.3`）
+  - `vec_weight` / `text_weight`（可选非负有限数且不全为 `0`，默认 `0.7` / `0.3`）；仅影响 `hybrid` 评分，不控制召回分支
 - **打分与退化**：
-  - 复合公式：`lifecycle * (vec_weight * cos + text_weight * text)`；
-  - 历史记录无向量或与查询向量维度不匹配时，以纯文本分 × 生命周期分参与排序，不会被 `0.7 * 0` 稀释。查询向量生成失败返回错误，不静默降级为纯文本搜索。
+  - `keyword`：`lifecycle * text`，不调用 embedding，不执行向量召回；未配置模型也可使用；
+  - `vector`：`lifecycle * cos`，不执行关键词召回或文本评分，无向量或维度不匹配记录不参与候选；
+  - `hybrid`：合并两类候选，沿用 `lifecycle * (vec_weight * cos + text_weight * text)`；历史记录无向量或维度不匹配时以纯文本分 × 生命周期分参与排序，不会被权重稀释。
+  - 单模式仍校验权重数值，但不使用它们缩放分数；未使用的 `score_breakdown` 分量为 `0`。`vector` / `hybrid` 生成查询向量失败返回错误，不静默降级。
 - **响应（`data`）**：`{"total_candidates": 6, "items": [ ... ]}`（结构同 4.3 `items`，无 `hop` 字段）。
+
+### 图读取的数据来源与限制（4.5 / 4.6）
+
+- 两个接口不调用 embedding。FalkorDB 执行多跳关系发现；PG 按返回的关系/端点 ID 批量核验当前状态，复用详情读取；应用仅在内存拓扑上做 BFS、深度标注和截断，不逐跳查询 PG。
+- 图查询约束路径内的所有节点和边；PG 核验后不可见的中间节点或边也会阻断遍历。图存在但 PG 已删除的关系不会返回。
+- 根节点在 PG 不存在或不可见时沿用原 not-found；PG 有根但图缺少根投影时返回 `900002`，提示核对图同步。根存在且无邻居时成功返回空数组。
+- 图数据可能落后于 PG，历史关系不会自动补齐；批量核验只能剔除陈旧结果，不能召回图中缺失的路径。不承诺 PG/图跨库快照一致性，不自动回退 PG 遍历。
+- 图读取和拓扑批量核验共用 `falkordb.operation_timeout` 预算（未给正值时为 5s），受请求 deadline 约束。最多读取 10000 条不同关系，超过返回 `900002` 并要求缩小范围；不会拿任意截断的子图冒充完整结果。图错误为 `900005`，超时/取消为 `900003`。
+- `BatchGet(include_links)`、浅召回及搜索中的 channel 归属查询仍使用原 PG 路径，不属于本次图遍历切换。
 
 ### 4.5 演化链追踪（Evolution Search）
 
