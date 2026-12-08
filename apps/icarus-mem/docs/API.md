@@ -86,7 +86,7 @@
 | `code` | 含义 | 处理建议 |
 | --- | --- | --- |
 | `0` | 成功 | 正常处理 `data`（空查询列表返回 `[]` 仍为 `code = 0`） |
-| `100001` | 参数错误 | UUID 非法、零值 UUID、数组空/超 100/批内重复、枚举值错误、空更新、`PATCH status="deleted"`、向量维度/数值非法等 |
+| `100001` | 参数错误 | UUID 非法、零值 UUID、数组空/超 100/批内重复、枚举值错误、空更新、`PATCH status="deleted"`、外部传入向量等 |
 | `100002` | 缺少必要参数 | 缺少请求体、缺少必填字段（`ids`/`items`/`memory_ids`/`channel_id`/`mode` 等）或上传文件为空文件名 |
 | `100003` | 请求体格式错误 | JSON 语法错误、尾随多余 JSON、**传入了未知或只读禁止字段**（如 `id`/`kind`/`use_count`/`from_ref`/`node_type`/`decay_days` 等） |
 | `100004` | 资源不存在 | `channel` 或 `link` 不存在（含激活 `link` 时 `channel` 端点不存在） |
@@ -128,6 +128,9 @@
 
 ## 三、创建接口（Create）
 
+完整业务创建需要配置 embedding 服务。服务使用来源无关的 `embedding.url / model / timeout`；配置方法见 [README](../README.md#embedding)。事件文本为 content + time_text，规则为 content + condition，实体为类型/名称或属性内容，知识为 title + description + tags；知识附件全文不参与向量生成。各流程在现有持久化之前生成向量，上游失败返回 `900002`，超时/取消返回 `900003`，错误阶段为 `embedding`。
+
+
 ### 3.1 面向 Agent：混合记录整批创建
 
 - **Method & Path**：`POST /api/app/records`
@@ -137,7 +140,7 @@
   - `events` / `rules` / `entities` 至少 1 项，合计最多 `100` 条；`links` 最多 `100` 条；数组字段不可显式传 `null`。
   - 每条新记忆必须指定请求内唯一短标签 `ref`（`<= 64` 字符），供 `links` 通过 `{"ref": "..."}` 互连；引用已有记忆用 `{"memory_id": "..."}`。
   - **禁止传入** `decay_days`、`id`、`status`、`use_count`、`last_used_at`、`created_at`、`updated_at`；`events`/`rules` 禁止传 `tier`（后端固定 `event=short, decay_days=14`；`rule=long, decay_days=null`）；`entities` 必须显式传 `tier`（`short`/`mid`/`long`，`decay_days=null`）。
-  - `embedding` 可选（有限数值非空浮点数组，或省略/`null`）。
+  - `embedding` 由后端按业务内容生成，禁止外部传入（包括 `null`）。生成失败在事务开始前返回错误，不部分创建。
 
 **请求示例**：
 ```json
@@ -152,8 +155,7 @@
       "time_range": "[2026-12-05T00:00:00Z,2026-12-05T23:59:59Z]",
       "importance": 0.8,
       "source_trust": 1.0,
-      "source": "user_stated",
-      "embedding": [0.01, 0.02]
+      "source": "user_stated"
     }
   ],
   "rules": [
@@ -295,7 +297,7 @@
 | `POST /api/app/channels/batch` | 批量创建主题（`items`: `1..100`） | `{"items":[{"name":"...","description":"..."}]}` |
 | `POST /api/app/links` | 创建单条关系（校验两端活跃、禁止自环与重复五元组） | `{"from_kind":"memory","from_ref":"...","to_kind":"channel","to_ref":"...","category":"membership","description":"...","source":"manual","source_ref":null}` |
 | `POST /api/app/links/batch` | 批量创建关系（`items`: `1..100`） | `{"items":[...]}` |
-| `POST /api/app/events` / `/batch` | 单/批量创建事件（`decay_days` 必填正数或 `null`） | `{"content":"...","time_text":null,"time_range":null,"importance":0.8,"source_trust":1,"source":"manual","decay_days":14,"embedding":null}` |
+| `POST /api/app/events` / `/batch` | 单/批量创建事件（`decay_days` 必填正数或 `null`） | `{"content":"...","time_text":null,"time_range":null,"importance":0.8,"source_trust":1,"source":"manual","decay_days":14}` |
 | `POST /api/app/rules` / `/batch` | 单/批量创建规则 | `{"content":"...","condition":null,"importance":1,"source_trust":1,"source":"manual","decay_days":null}` |
 | `POST /api/app/entities` / `/batch` | 单/批量创建实体/属性 | `{"node_type":"entity","entity_type":"person","name":"张三","tier":"long","importance":0.8,"source_trust":1,"source":"manual","decay_days":null}` |
 | `POST /api/app/knowledge` | 单篇知识上传（`multipart/form-data`：`metadata` + `file`） | `metadata` 含 `title`/`description`/`tags`/`document_path`/`importance`/`source_trust`/`source`/`decay_days` |
@@ -346,7 +348,7 @@
   - `mode`（必填）：
     - `"bootstrap"`：对话开场加载，召回该 `channel` 下活跃的 `long` / `mid` 记忆，默认 `top_k=20`、`expand_hops=0`；
     - `"turn"`：对话进行中潜意识召回，召回该 `channel` 下活跃的 `short` 记忆，默认 `top_k=10`、`expand_hops=1`（沿活跃**非 `membership`** 边扩展 1 跳相关记忆）。
-  - `query`（可选检索词）、`query_embedding`（可选浮点向量数组）
+  - `query`（可选检索词；非空时由后端生成查询向量，无 query 时不调用模型）；禁止传入 `query_embedding`（包括 `null`）
   - `top_k`（`1..50`）、`expand_hops`（`0..1`）、`vec_weight` / `text_weight`（默认 `0.7` / `0.3`）
 
 **响应（`data`）**：
@@ -374,7 +376,7 @@
 
 - **Method & Path**：`POST /api/app/memories/search`
 - **请求字段**：
-  - `query`（可选字符串）、`query_embedding`（可选向量数组）——**至少提供其中之一**
+  - `query`（必填非空白字符串，由后端生成查询向量）；禁止传入 `query_embedding`（包括 `null`）
   - `kinds`（可选非空不重复数组，元素取自 `event`/`rule`/`entity`/`knowledge`；省略代表跨全部 4 类搜索）
   - `channel_id`（可选，限定归属到该活跃 `channel` 下的记忆）
   - `tiers`（可选非空不重复数组，取自 `short`/`mid`/`long`）
@@ -384,7 +386,7 @@
   - `vec_weight` / `text_weight`（可选非负有限数且不全为 `0`，默认 `0.7` / `0.3`）
 - **打分与退化**：
   - 复合公式：`lifecycle * (vec_weight * cos + text_weight * text)`；
-  - 若请求未传 `query_embedding` 或某记录无向量（如部分 `knowledge`），自动以纯文本分 × 生命周期分参与排序，不会被 `0.7 * 0` 稀释；若仅传 `query_embedding` 而无 `query`，则无向量记录不参与向量命中。
+  - 历史记录无向量或与查询向量维度不匹配时，以纯文本分 × 生命周期分参与排序，不会被 `0.7 * 0` 稀释。查询向量生成失败返回错误，不静默降级为纯文本搜索。
 - **响应（`data`）**：`{"total_candidates": 6, "items": [ ... ]}`（结构同 4.3 `items`，无 `hop` 字段）。
 
 ### 4.5 演化链追踪（Evolution Search）
@@ -453,6 +455,7 @@
 ### 5.1 直接更新接口（`PATCH`，支持单条与批量）
 
 所有 `PATCH` 接口采用**部分字段更新**（未传字段保持原值，传至少 1 个合法字段）：
+- **向量由后端维护**：禁止传入 `embedding`，包括 `null`。后端合并完整内容后比较生成文本，变化时重算并与内容在同一事务保存；仅修改状态、评分等元数据或只换知识附件不重算。生成失败时更新回滚。
 - **重要状态规则**：
   - `PATCH` 的目标 `status` **仅允许 `"active"` 或 `"archived"`**（禁止传入 `"deleted"`，传 `"deleted"` 报 `100001`；软删除请统一调用 `DELETE` 接口）；
   - 允许通过 `PATCH` 将处于软删除（`status = "deleted"`）的记录恢复为 `"active"` 或 `"archived"`（恢复 `memory` 时**不会自动恢复**此前级联软删的旧 `link`）。
@@ -460,7 +463,7 @@
 
 | 接口 | 可修改字段（全可选，至少传 1 项） |
 | --- | --- |
-| `PATCH /api/app/events/:id`<br>`PATCH /api/app/events/batch` | **通用元数据**：`status`、`tier`、`importance`、`source_trust`、`source`、`source_ref`（可传 `null`）、`decay_days`（正数或 `null`）、`embedding`（浮点数组或 `null`）<br>**事件副表**：`content`、`time_text`（或 `null`）、`time_range`（或 `null`） |
+| `PATCH /api/app/events/:id`<br>`PATCH /api/app/events/batch` | **通用元数据**：`status`、`tier`、`importance`、`source_trust`、`source`、`source_ref`（可传 `null`）、`decay_days`（正数或 `null`）<br>**事件副表**：`content`、`time_text`（或 `null`）、`time_range`（或 `null`） |
 | `PATCH /api/app/rules/:id`<br>`PATCH /api/app/rules/batch` | **通用元数据**：同上<br>**规则副表**：`content`、`condition`（或 `null`） |
 | `PATCH /api/app/entities/:id`<br>`PATCH /api/app/entities/batch` | **通用元数据**：同上<br>**实体/属性副表**（按原 `node_type` 隔离）：`node_type='entity'` 允许 `entity_type`、`name`；`node_type='attribute'` 允许 `attr_key`、`attr_value`（可传合法 JSON `null`） |
 | `PATCH /api/app/knowledge/:id`<br>`PATCH /api/app/knowledge/batch` | **通用元数据**：同上<br>**知识副表**：`title`、`description`、`tags`（非 `null` 字符串数组）<br>**单条换文件**：`PATCH /api/app/knowledge/:id` 支持使用 `multipart/form-data`（可选 `metadata` JSON + 可选 `file`），可**只传 `file`** 替换文档正文并自动生成新 Git commit、刷新 `document_revision` 与 `content_hash` |
@@ -580,6 +583,7 @@
 ## 七、附录：单表列表查询接口（`/api/domain`）
 
 > 仅供前端列表分页浏览或调试读取；**写/改/删操作请一律使用上文 `/api/app/*` 接口**。
+> domain 单表写接口仍保留，但 memories 不接受外部向量，也不按副表正文自动生成；副表直写不保证已有向量同步。历史数据不自动回填；模型变更须另行处理历史向量。
 
 - `GET /api/domain/memories?kind=&status=active&tier=&page=1&limit=20`（也支持 `?ids=uuid1&ids=uuid2`）
 - `GET /api/domain/memories/:id`

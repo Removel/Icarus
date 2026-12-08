@@ -71,7 +71,7 @@
 | `decay_days` | 不填写 | 不传入（后端拒绝外部传 `decay_days`） | 由后端内部策略按类型/层级确定，保证为有限正数或 `NULL` |
 | `event.time_text` | 可提供自然语言时间表达 | 透传 | 校验无 NUL 后保存，不自动推断绝对时间 |
 | `event.time_range` | 不暴露 PG 范围文本给 AI | 可选；harness 可靠确定时按现有格式传入 | 校验 `tstzrange` 非空合法范围；省略或 `null` 时存 `NULL` |
-| `embedding` | 不让 AI 生成数值数组 | 普通记忆可选提供既有向量，省略或 `null` 为 `NULL`；知识入口不接受 | 校验有限数值非空数组或 `NULL`；本轮不自动生成；`knowledge` 固定 `NULL` |
+| `embedding` | 不让 AI 生成数值数组 | 不传入，包含 `null` 在内的外部向量均拒绝 | 完整业务持久化前根据语义文本生成；知识使用标题、描述、标签，不读附件全文 |
 | 文件 | 知识工具选择环境提供的 `file_ref` | 读取合法文件句柄并构造 `multipart` 上传 | 不接收 `file_ref`，不读取调用方传入的服务器路径 |
 | `id`/`kind`/`status`/使用统计/时间戳 | 不填写 | 不传入（后端拒绝） | 后端生成 UUIDv7 并初始化 |
 | `document_revision`/`content_hash` | 不填写 | 不传入（后端拒绝） | 由 `docstore` 保存结果计算并回填 |
@@ -82,7 +82,7 @@
 - **`source_ref` 语义**：仅用于记录本次写入的对话来源，不是幂等键，也不作为关系端点；后端仅应用于本次新建行，不回改任何已有 `memory` 的 `source_ref`。
 - **`source_trust` 策略**：具体分值由 harness 按来源策略（如用户直述 / 外部观测 / 模型推断）确定，本轮不建立证据核验系统；后端不根据开放的 `source` 文本推导默认值。
 - **`entity`/`attribute` 的 `tier` 策略**：实体与属性没有统一的默认层级，调用侧必须按配置策略显式提供；不得以高重要性自动等同 `long`，也不得默认全部填 `long`。调用侧未配置时应明确报错，而非由后端静默补值。
-- **不泄漏旧 DTO 限制**：新入口不在外部暴露 `decay_days` 与固定类型 `tier` 参数；同时既有单类型创建接口（`/api/app/{events,rules,entities,knowledge}`）保持原契约不变。
+- **不泄漏旧 DTO 限制**：新入口不在外部暴露 `decay_days` 与固定类型 `tier` 参数；同时单类型创建接口（`/api/app/{events,rules,entities,knowledge}`）也统一禁止外部向量并由后端生成，其余类型策略保持不变。
 
 ### 3.2 重要性等级映射
 
@@ -174,7 +174,7 @@
 - **顶层上下文**：`channel_id`（必填，非零 UUID）、`source_ref`（必填，非空白、无 NUL）。
 - **分组数组**：`events`、`rules`、`entities`、`links` 均保留扁平数组结构；各分组**不能显式传入 JSON `null`**（省略或 `[]` 表示无该类操作，显式 `null` 返回 `100001`）。
 - **数量限制**：新增记忆合计（`len(events) + len(rules) + len(entities)`）在 `1..100` 之间，或者在无新增记忆时 `len(links)` 在 `1..100` 之间；`len(links)` 无论何时均不超过 `100`。
-- **条目字段**：保留 AI 的分组与 `ref`；由 harness 将 `importance_level`/`source_kind` 转为 `importance`/`source`，并为每条新记忆补全 `source_trust`、为每条 `entity`/`attribute` 补全 `tier`。新记忆均可选传 `embedding`；`event` 可选传 `time_range`。
+- **条目字段**：保留 AI 的分组与 `ref`；由 harness 将 `importance_level`/`source_kind` 转为 `importance`/`source`，并为每条新记忆补全 `source_trust`、为每条 `entity`/`attribute` 补全 `tier`。新记忆的 `embedding` 由后端生成，禁止传入；`event` 可选传 `time_range`。
 - **严格解码与字段拒绝**：使用平铺字段与 `DisallowUnknownFields()`，拒绝尾随 JSON 内容。外部传入 `decay_days`、条目级 `source_ref`、`event`/`rule` 的 `tier`、AI 侧字段（`importance_level`/`source_kind`）或内部字段（`id`/`kind`/`status`/`use_count`/`last_used_at`/`created_at`/`updated_at`）均直接拒绝。
 - **`ref` 规则**：非空白、无 NUL，在单次请求的 `events`/`rules`/`entities` 间全局唯一（建议使用可读短标签，推荐长度 ≤ 64 个字符）。
 
@@ -321,7 +321,7 @@
 **拒绝字段与默认策略**：
 
 - `items[i]` 禁止传入 `tier`、`decay_days`、`embedding`、`document_revision`、`content_hash`、`file_ref` 或内部状态字段；
-- 每条知识的初始 `tier="long"`、`embedding=NULL`、`status="active"`，`decay_days` 由后端策略确定。
+- 每条知识的初始 `tier="long"`、后端生成的 `embedding`、`status="active"`，`decay_days` 由后端策略确定。
 
 **传输与落盘约束**：
 
@@ -495,3 +495,5 @@ PG 与文件系统/Git 之间不存在跨存储原子事务：本设计复用既
   - `POST /api/app/records/knowledge`：单文件与多文件（`1..20`）批量上传成功、`metadata` 与各 `<file_field>` part 任意乱序、`file_field` 缺失/多余/重复匹配报错、同文件名自动顺延不互相覆盖、显式 `document_path` 批内及库内冲突、文件间与文件-已有记忆的 `links` 及归属同事务、禁止 `attribute` 与无效 `ref`、DB 失败整批文件与 Git 补偿及 `unknown` 时保留文件/Git；
   - 既有单类型接口（含 `POST /api/app/knowledge`）与测试保持 100% 兼容。
 - **验证顺序**：实施清单与验收记录见 [实施计划](./plan.md)；已完成离线全量 `go test -count=1 -race ./...`、`go vet ./...`、编译与 `git diff --check`（数据库采用 `DryRun` 替身，真实 PostgreSQL 锁竞争与迁移唯一索引待联调验证）；未经用户要求不创建分支、不提交、不推送。
+
+Embedding 作为业务依赖由 `platform/embedding` 提供 HTTP 能力，业务共用辅助在 `app/util/embedding.go`。两个 records 流程各自调用，生成失败在文件/Git/PG 写入之前返回；配置和限制见 [后端 Embedding](../2026-12-08-backend-embedding/plan.md)。

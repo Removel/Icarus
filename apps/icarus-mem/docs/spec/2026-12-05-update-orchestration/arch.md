@@ -60,7 +60,8 @@
 所有 JSON 请求体严格解码（`DisallowUnknownFields` + 拒绝尾随内容），禁止传入 `id`/`memory_id`/`kind`/`created_at`/`updated_at`/`use_count`/`last_used_at`/`document_revision`/`content_hash`/`document_path`（其中 `use_count`/`last_used_at` 由 `usage` 专用维护，`document_*` 由 `docstore` 换文件时自动重算；同时 `entity` 禁止原地修改 `node_type`，防止破坏既有 `attribute` 边契约）。
 
 - **4 类记忆通用可改元数据**（全部可选，但单条/批量单项至少传一个可更新字段，包括副表字段）：
-  - `status`（仅允许 `active`/`archived`，传 `deleted` 返回 `100001`）、`tier`（`short`/`mid`/`long`）、`importance`（`0..1`）、`source_trust`（`0..1`）、`source`（非空白）、`source_ref`（字符串或 `null`）、`decay_days`（有限正数或 `null`）、`embedding`（有限数值非空数组或 `null`）。
+  - `status`（仅允许 `active`/`archived`，传 `deleted` 返回 `100001`）、`tier`（`short`/`mid`/`long`）、`importance`（`0..1`）、`source_trust`（`0..1`）、`source`（非空白）、`source_ref`（字符串或 `null`）、`decay_days`（有限正数或 `null`）。
+- **向量维护**：外部 `embedding`（包括 `null`）明确拒绝。业务在既有事务内锁主表、读取完整副表并合并补丁，生成文本变化时在业务 UPDATE 前批量重算；与内容同事务保存。只改元数据、值未变或只换知识附件不调用模型。业务共用文本与转换位于 `app/util/embedding.go`，HTTP 协议在 `platform/embedding`。
 - **各副表可改字段**：
   - `event`：`content`、`time_text`（字符串或 `null`）、`time_range`（合法 `tstzrange` 或 `null`）；
   - `rule`：`content`、`condition`（字符串或 `null`）；
@@ -87,7 +88,7 @@
   - `200001`：`memory` 不存在（或 `link` 恢复 `active` 时 `memory` 端点不存在）；
   - `200002`：状态冲突（`usage` 命中非 `active` 记忆；`link` 恢复 `active` 时端点存在但非 `active`）；
   - `200003`：`memory.kind` 与所调类型接口不匹配；
-  - `900002`：DB 不可用，或 `knowledge` 换文件时 `docStore` 未配置；
+  - `900002`：DB 不可用、需要重算时 embedding 未配置/上游失败，或 `knowledge` 换文件时 `docStore` 未配置；
   - `900004` / `900006`：数据库异常 / `docstore` 替换提交或回滚补偿失败。
 
 ---
@@ -132,7 +133,7 @@
   1. 无锁 `docstore.Stage` 暂存上传文件（读流限流、计算 `sha256`）。
   2. 先调 `docstore.BeginReplaceSession(ctx)` 获取仓库写锁（遵循 `docstore -> PG` 全局锁序）。
   3. 开启 PG 事务：`memory.GetBatchForUpdate` 锁住主表（缺失报 `200001`，非 `knowledge` 报 `200003`）→ `knowledge.Get` 读取当前 `document_path`。
-  4. 调用 `session.Commit(ctx, currentPath, staged)` 在写锁内：校验 `.git` 安全布局、校验目标文件无未提交本地修改、备份原文件内容与模式、覆盖写入新文件并执行 `git add` + `git commit --only` 获取新 `DocumentRevision`；失败回滚 PG 并返回 `900006`（若含 `ErrCompensationIncomplete` 保留 `outcome="unknown"`）。
+  4. 在 Git 提交前完成必要的元数据文本向量重算（知识使用 title、description、tags，不使用附件正文）；生成失败回滚 PG，不提交文档。之后调用 `session.Commit(ctx, currentPath, staged)` 在写锁内：校验 `.git` 安全布局、校验目标文件无未提交本地修改、备份原文件内容与模式、覆盖写入新文件并执行 `git add` + `git commit --only` 获取新 `DocumentRevision`；失败回滚 PG 并返回 `900006`（若含 `ErrCompensationIncomplete` 保留 `outcome="unknown"`）。
   5. 将新的 `document_revision`、`content_hash` 与本次传入的其他元/副表更新写入 PG，执行 `tx.Commit()`：若提交前失败则回滚 PG 并调用 `session.Rollback` 无损恢复原文件内容与 `HEAD`；若 PG `Commit` 结果 `unknown` 则**保留 Git 提交**并返回 `outcome="unknown"` + `IDs`。
 
 ---
@@ -160,3 +161,5 @@
   - `domain/memory.FindDecayCandidatesForUpdate`（指定 ID 升序 `FOR UPDATE` 与扫描模式 `FOR UPDATE SKIP LOCKED`）；
   - `docstore.BeginReplaceSession`（替换已有追踪文件并生成新 revision、拒绝脏文件与软链 `.git`、`Rollback` 精确恢复原文件内容与 `HEAD`）；
   - `app/update` 全部 14 条路由：单条与批量部分更新、零值/`null` 显式清空、类型不匹配 `200003`、软删恢复 `active`（含 `channel` 重名 `100005`、`link` 重边 `100005`/端点非活跃 `200002`）、`link` 禁止改端点/类别、`entity` 禁止改 `node_type`、`knowledge` 换文件成功/PG 失败还原旧文件/`unknown` 保留 Git 提交、`usage` 计数与晋升、`maintain` 降级（`long -> mid`）与归档（`archived`）及 `dry_run`。
+
+向量服务请求有配置超时并受请求 deadline 限制；更新重算期间持有原 PG 锁，不引入事务外旧值覆盖。配置和实施记录见 [后端 Embedding](../2026-12-08-backend-embedding/plan.md)。

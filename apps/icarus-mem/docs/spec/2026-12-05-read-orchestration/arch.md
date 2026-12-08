@@ -2,7 +2,7 @@
 
 ## 1. 状态、目标与范围
 
-本文是 `apps/icarus-mem/internal/app/read` 的待确认架构设计，尚未实现。现行代码（`domain/*`、`app/create`、`app/update`、`app/delete`、`platform/docstore`、`ERROR_CODES.md`）是事实基线。
+本文描述当前 `apps/icarus-mem/internal/app/read` 的读取与检索实现，以代码和测试为准。Search/Recall 的非空 query 由后端通过 `app/util` 调用配置的 embedding 服务生成查询向量。
 
 **目标**：面向 Agent 浅召回（开场注入与对话中潜意识检索）、Agent 深搜索工具（统一关键词/向量检索、演化链追溯、关系邻居跳转）以及人用户/调用侧按 ID 聚合读取与知识正文获取，提供纯只读、可组合、按生命周期公式复合重排的检索编排接口（共 **6** 条路由）。
 
@@ -16,8 +16,8 @@
   5. `POST /api/app/memories/search/evolution`：沿 `evolution` 边向前/向后追溯记忆演化链；
   6. `POST /api/app/memories/search/links`：按 `memory_id` 或 `channel_id` 沿 `link` 做 `1..N` 跳关系邻居检索。
 - **现阶段纯 PostgreSQL 权威查询（暂不接入 FalkorDB）**：
-  - 由于 `create` / `update` / `delete` 当前均只写入 PostgreSQL（与 `docstore`），`read` 的成员归属、边过滤、演化链与关系跳转均直接查询 PostgreSQL `link` 与 `memory` 表，确保与写入 100% 实时一致；后续引入 FalkorDB 时统一接入双写并在 `read` 切换为图缓存优先 + PG 回退。
-- **严格只读，零副作用**：
+  - 写入当前已在 PG 提交后同步 FalkorDB，但 `read` 的成员归属、边过滤、演化链与关系跳转仍直接查询 PostgreSQL `link` 与 `memory` 表；embedding 服务仅生成查询向量，不参与存储读取。
+- **不修改持久化数据与使用统计**：
   - 所有 `read` / `search` / `recall` 接口**绝不修改 `use_count`、`last_used_at` 或 `tier`**；“被动召回”与“真正使用”严格隔离，真正使用时由调用侧另行调用 `POST /api/app/memories/usage`。
 - **空匹配结果契约**：只要锚点资源（`channel_id`、`anchor_id`、`memory_id`）本身存在且可见，未命中任何记忆、邻接边或演化边时均按成功返回空数组 `[]`（不报 `200001`/`100004`）。
 - **分片与可见性边界**：调用 `knowledge.GetBatch` 等单批上限为 100 的领域方法时按 `<= 100` 分片；`search/evolution` BFS 仅沿可见节点向外扩展（`include_archived=false` 时不穿过 `archived` 节点；任何模式均不穿过 `deleted` 节点）。
@@ -25,7 +25,7 @@
   - 沿用生命周期设计公式：
     `Score = [ clip(P_type · I · S, 0.05, 1.0) · δ · min(1 + 0.1·ln(1+n), 1.5) ] · (w_vec · cos(q,m) + w_text · text_match(q,m))`
   - 默认融合权重 `w_vec = 0.7`、`w_text = 0.3`（允许调用方显式传值覆盖，需满足有限非负且不全为 `0`，如专有名词较多时传 `0.5 / 0.5`）；
-  - 当请求未提供 `query_embedding` 或目标记录 `embedding IS NULL` 时，自动退化为纯文本相关性 × 生命周期权重排序；当既无 `query` 也无 `query_embedding`（如 `bootstrap` 开场加载）时，直接按生命周期权重排序。
+  - 目标历史记录无向量或维度不匹配时，按既有规则使用纯文本相关性 × 生命周期权重排序；浅召回无 query 时不调用模型，直接按生命周期权重排序。非空 query 生成失败明确返回错误，不静默降级。
 
 ---
 
@@ -34,7 +34,7 @@
 | 决策点 | 采用方案 | 淘汰方案与权衡理由 |
 | --- | --- | --- |
 | **搜索入口粒度** | **合并为统一 `POST /api/app/memories/search`**（通过 `kinds` 过滤） | 淘汰拆为 `search/type` 与 `search/global` 2 个接口：底层打分重排引擎完全相同，合并后减少冗余 DTO/Handler，支持单类/多类/全局检索，Agent 工具层只需填不同 `kinds` 即可映射不同工具名。 |
-| **图关系遍历数据源** | **现阶段直接查 PostgreSQL `link` 表** | 淘汰立即强制依赖 FalkorDB：当前写入尚未同步 FalkorDB，图库为空；待后续全链路补齐 FalkorDB 同步后再接入只读图加速。 |
+| **图关系遍历数据源** | **现阶段直接查 PostgreSQL `link` 表** | 淘汰立即强制依赖 FalkorDB：读取维持 PG 权威路径，不因为写端已补齐图同步而在本次改动中切换数据源。 |
 | **多表聚合与排序实现** | **在 `app/read` 编排层通过聚合查询 + Go 侧复合打分与轻量检索原语协作** | 淘汰在 `domain/*` 内部引入跨表 `JOIN`：遵守 `AGENTS.md` 与现行各领域层“单表纯净、零跨表导入”红线；由 `app/read` 协调筛选候选集并按需补齐 4 张副表详情。 |
 | **文档正文读取方式** | **`docstore` 新增只读 `ReadFile(ctx, relPath)`（受路径校验与共享锁保护）** | 淘汰直接从 HTTP 层拼接 `Wiki.Dir` 读盘：避免路径穿越与读取到替换写入中的半成品文件。 |
 
@@ -60,8 +60,8 @@
 - **请求体**：
   - `channel_id`（必填，非零 UUID；要求对应 `channel` 存在且 `status = 'active'`，否则返回 `100004`）；
   - `mode`（必填：`"bootstrap"` 或 `"turn"`）；
-  - `query`（`bootstrap` 可选，`turn` 时若未传 `query_embedding` 则建议提供；允许空仅按权重排序）；
-  - `query_embedding`（可选有限浮点数组）；
+  - `query`（可选；非空时后端生成查询向量，允许空仅按权重排序）；
+  - `query_embedding` 禁止传入，包括 `null`；
   - `top_k`（可选整数 `1..50`，默认 `bootstrap=20`、`turn=10`）；
   - `expand_hops`（可选整数 `0..1`，默认 `turn=1`、`bootstrap=0`：允许在 `turn` 模式下沿活跃 `link` 扩展 1 跳相关活跃记忆参与重排）；
   - `vec_weight` / `text_weight`（可选有限非负浮点数，默认 `0.7` / `0.3`）。
@@ -72,8 +72,8 @@
 
 ### 3.4 统一搜索：`POST /api/app/memories/search`
 - **请求体**：
-  - `query`（可选字符串，无 NUL；与 `query_embedding` 至少提供一个）；
-  - `query_embedding`（可选有限浮点数组，无 `NaN`/`Inf`）；
+  - `query`（必填非空白字符串，无 NUL；后端生成查询向量）；
+  - `query_embedding` 禁止传入，包括 `null`；
   - `kinds`（可选非空字符串数组，元素限定 `event`/`rule`/`entity`/`knowledge`，不允许重复；省略或未传表示跨全库 4 类搜索）；
   - `channel_id`（可选非零 UUID；传入时校验 `channel` 存在且活跃，仅搜索归属于该 `channel` 的记忆）；
   - `tiers`（可选数组，元素限定 `short`/`mid`/`long`，不允许重复）；
@@ -112,8 +112,8 @@
    - `Boost = min(1.0 + 0.1 * math.Log1p(float64(use_count)), 1.5)`；
    - `lifecycle_score = Base * Decay * Boost`。
 2. **向量相似度（`vector_score`）**：
-   - 若调用方传入了 `query_embedding` 且目标记忆存在维度匹配的 `embedding`，使用余弦相似度并截断归一至 `[0, 1]`（`max(0, cos(q, m))`；若维度不匹配，若单条明确非法或全部不匹配，单记录记 `0` 或按需保护，向量维度一致时由 `pgvector` `<=>` 加速初筛 + 精排）；
-   - 若请求未传 `query_embedding`，`vector_score = 0`，且融合项仅使用 `text_score`（不因未传向量而被 `0.7 * 0` 稀释为 0.3 倍）。
+   - 若后端已从 query 生成查询向量，且目标记忆存在维度匹配的 `embedding`，使用余弦相似度并截断归一至 `[0, 1]`（`max(0, cos(q, m))`；若维度不匹配，若单条明确非法或全部不匹配，单记录记 `0` 或按需保护，向量维度一致时由 `pgvector` `<=>` 加速初筛 + 精排）；
+   - 若浅召回没有 query（因此未生成查询向量），`vector_score = 0`，且融合项仅使用 `text_score`（不因未传向量而被 `0.7 * 0` 稀释为 0.3 倍）。
 3. **文本匹配分（`text_score`）**：
    - 对 `query` 进行标准化分词（兼容中英文：按空白/标点切分 + 中文连续字符 bigram/子串命中加权），覆盖各记忆类型核心文本字段（`event.content`/`time_text`、`rule.content`/`condition`、`entity.name`/`entity_type`/`attr_key`/`attr_value`、`knowledge.title`/`description`/`tags`），归一化到 `[0, 1]`；
    - 初筛阶段在 PostgreSQL 利用 `ILIKE` / 词元条件（以及 `pgvector` `<=>` 排序合并候选集，单次候选上限如 `500`）拉取候选后，在 Go 侧统一完成精确打分与重排（确保离线 `DryRun` 单测也能完整测试全部打分与排序算法）。
@@ -135,5 +135,7 @@
 
 ## 6. 错误码与不做事项
 
-- **错误码**：沿用 `100001`（参数错误/weights 全 0/空 query 且无向量/tags 与 kinds 冲突）、`100002`（缺必填参数）、`100003`（JSON 格式/未知字段）、`100004`（`channel` 不存在或非活跃）、`200001`（`memory` 不存在或不可见）、`200003`（`knowledge/:id/content` 目标非 `knowledge`）、`900002`（DB 或 `docStore` 未配置）、`900004` / `900006`（PG / `docstore` 读取异常）。
-- **不做事项**：不接入 FalkorDB；不在 `read` 中自动更新 `use_count`/`last_used_at`；不在后端调用 LLM Rerank 或 Embedding 模型；不返回被 `deleted` 的记录；不暴露服务器本地绝对路径。
+- **错误码**：沿用 `100001`（参数错误/weights 全 0/Search 的空 query 或外部向量输入/tags 与 kinds 冲突）、`100002`（缺必填参数）、`100003`（JSON 格式/未知字段）、`100004`（`channel` 不存在或非活跃）、`200001`（`memory` 不存在或不可见）、`200003`（`knowledge/:id/content` 目标非 `knowledge`）、`900002`（DB、`docStore` 或所需 embedding 服务不可用）、`900003`（模型请求超时或取消）、`900004` / `900006`（PG / `docstore` 读取异常）。
+- **不做事项**：不接入 FalkorDB；不在 `read` 中自动更新 `use_count`/`last_used_at`；不调用 LLM Rerank；查询 Embedding 由 `platform/embedding` 的通用 HTTP 客户端提供，文本及向量转换辅助位于 `app/util/embedding.go`；不返回被 `deleted` 的记录；不暴露服务器本地绝对路径。
+
+来源无关配置、历史向量与模型切换限制见 [后端 Embedding](../2026-12-08-backend-embedding/plan.md)。

@@ -112,7 +112,7 @@ cmd/icarus-mem/main.go               (装配 Gin Logger + RecoveryMiddleware + E
   - `source`（string，必填，非空白，无 NUL）
   - `source_ref`（`*string`，可选，无 NUL）
   - `decay_days`（`json.RawMessage`，必填，有限正数或显式 `null`）
-  - `embedding`（`json.RawMessage`，可选，有限数值非空数组或 `null`）
+  - `embedding` 不接受外部输入（包括 `null`）；由后端基于 title、description、tags 生成，不读取附件全文。
 - **类型策略**：`Kind = "knowledge"`、`Tier = "long"`、`Status = "active"` 由后端固定，不接受调用方传入。
 
 ### 4.2 文件放置规则
@@ -133,6 +133,8 @@ cmd/icarus-mem/main.go               (装配 Gin Logger + RecoveryMiddleware + E
 [2. 解析 multipart (decode)] ─缺file/metadata/未知JSON字段/超总大小─▶ 100002/100003 (decode, not_applied)
       │
 [3. 校验 metadata 与路径 (validate)] ─字段或路径非法─▶ 100001 (validate, not_applied)
+      │
+[3.1 按知识元数据生成 embedding] ─上游失败/超时─▶ 900002/900003 (embedding, not_applied)
       │
 [4. 无锁流式写入 .icarus-mem/staging 临时文件 + 边写边算 sha256 + 检查字节数上限]
       │   └─读流/写盘失败─▶ 删临时文件，900006 (stage_document, not_applied)
@@ -166,18 +168,20 @@ cmd/icarus-mem/main.go               (装配 Gin Logger + RecoveryMiddleware + E
 - **单元测试（纯离线，不依赖真实 PostgreSQL 或 MinIO）**：
   - `config_test.go`：验证 `ICARUS_MEM_WIKI_DIR`、`ICARUS_DATA_DIR` 回退、`MaxFileBytes` 默认值与合法性校验。
   - `docstore` 测试：使用 `t.TempDir()` 与本机 `git` 可执行程序，验证仓库懒初始化、`.gitignore` 与初始 `index.md`、`raw/` 自动去重命名、显式路径冲突拒绝、路径穿越/保留目录拦截、`sha256:` 指纹正确性、Commit 产生合法十六进制 `document_revision`、补偿回滚干净性（含首次提交回滚边界）以及并发写入锁序列化。
-  - `app/create/dto` 测试：验证必填字段、`decay_days`/`embedding` 显式 `null`、固定 `Tier="long"`、路径规范化与 NUL 拦截。
+  - `app/create/dto` 测试：验证必填字段、`decay_days` 显式 `null` 与外部 `embedding` 拒绝、固定 `Tier="long"`、路径规范化与 NUL 拦截。
   - `app/create/service` 测试：沿用 `event_test.go` 的 GORM `DryRun` 事务替身 + `docstore` 测试替身/临时目录，验证成功双写、预检不落盘、`write_memory`/`write_knowledge` 失败时触发文件与 Git 回滚、以及 `commit` 返回 `unknown` 时保留文件与 Git 提交。
   - `app/create/handler` 与 `cmd/icarus-mem/main_test.go`：验证 `POST /api/app/knowledge` 的 `multipart/form-data` 解析、缺参/未知字段/无效文件返回对应业务码和 `CreateError` 详情、路由仅注册单条 `/api/app/knowledge`。
 - **数据迁移与兼容性**：
   - 不修改现有 `memory` 与 `knowledge` 数据库表结构及 `internal/domain/knowledge` API。
-  - 既有 `/api/app/events`、`/api/app/rules`、`/api/app/entities` 接口行为不变。
+  - `/api/app/events`、`/api/app/rules`、`/api/app/entities` 同样在业务创建前生成向量，不再接受外部 embedding。
 
 ---
 
 ## 6. 非目标
 
 - 本轮不实现 `POST /api/app/knowledge/batch` 批量创建接口。
-- 不内置 LLM 调用、PDF/Office 文本提取或自动生成 `summaries/`、`concepts/`、`entities/`。
+- 不内置生成式 LLM 调用、PDF/Office 文本提取或自动生成 `summaries/`、`concepts/`、`entities/`。
 - 本轮不实现文件读取/下载、知识页面更新、文件从 `raw/` 移动整理到领域目录以及级联删除接口（将在后续阶段单独设计）。
 - 不引入 MinIO 或其他外部对象存储组件。
+
+Embedding HTTP 调用由 `platform/embedding` 实现，文本规则与转换放在 `app/util/embedding.go`；配置和实施记录见 [后端 Embedding](../2026-12-08-backend-embedding/plan.md)。

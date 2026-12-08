@@ -31,10 +31,24 @@ go run ./cmd/icarus-mem -config config.yaml
 | falkordb.dial_timeout / read_timeout / write_timeout | ICARUS_MEM_FALKORDB_DIAL_TIMEOUT / READ_TIMEOUT / WRITE_TIMEOUT | 均为 5s |
 | falkordb.operation_timeout | ICARUS_MEM_FALKORDB_OPERATION_TIMEOUT | 5s |
 | wiki.dir | ICARUS_MEM_WIKI_DIR | 空；可回退 ICARUS_DATA_DIR/wiki |
+| embedding.url | ICARUS_MEM_EMBEDDING_URL | 空；配置完整 OpenAI-compatible embeddings 接口地址 |
+| embedding.model | ICARUS_MEM_EMBEDDING_MODEL | 空；与 url 同时配置 |
+| embedding.timeout | ICARUS_MEM_EMBEDDING_TIMEOUT | 30s |
 
 表中斜杠缩写的环境变量均保留完整前缀，例如 `ICARUS_MEM_FALKORDB_PASSWORD`。
 
 重试由底层 go-redis 执行，业务层不叠加重试。`max_retries=3` 通常为首次执行加最多三次重试；`0` 使用驱动默认值，`-1` 禁用。整体图阶段预算和请求 deadline 会限制实际尝试次数，不保证次数全部用完。不是所有服务端错误都可重试。
+
+## Embedding
+
+`embedding.url` 是来源无关的完整接口地址，客户端按 OpenAI-compatible embeddings 协议发送 `model`、字符串数组 `input` 和 `encoding_format="float"`；不自动拼接路径或识别供应商。示例指向 Ollama 的 `/v1/embeddings`，`nomic-embed-text` 仅是示例，需要部署方预先准备，不会自动下载或在启动时调用模型。
+
+- `platform/embedding` 负责 HTTP 调用，`app/util/embedding.go` 提供业务共用文本规则与向量转换，创建/更新/检索 service 决定调用时机。
+- `/api/app` 四类记忆及两个 records 入口在创建持久化前生成向量；更新按完整对象合并补丁，仅生成文本变化时重算。知识使用标题、描述及标签，不处理附件全文，只替换附件不重算。
+- Search 要求非空 `query`，后端生成查询向量；无 query 的浅召回不调用模型。所有相关请求拒绝外部 `embedding` / `query_embedding`，包括 `null`，响应中的向量不受影响。
+- 上游失败返回服务不可用，超时或取消沿用操作超时错误；创建不落库，更新回滚，检索不静默降级。只改元数据、channel/link 和删除等操作不依赖模型。内容更新会在既有 PG 事务内持锁等待有超时限制的生成调用。
+- 默认 url/model 均空，服务仍可启动；需要生成向量的业务返回 `900002`。`/api/domain` 仍是单表原语，不自动生成或重算，业务写入使用 `/api/app`。
+- 不回填历史数据，不记录向量模型版本。写入与查询应保持同一模型；换模型后历史向量须单独处理，维度相同不保证可以混用。
 
 ## 写入结果与限制
 
