@@ -15,14 +15,14 @@ import (
 const maxBatchSize = 100
 
 // CreateNode 创建单个图节点；节点类型须实现 GraphNoder。
-func CreateNode[T any](ctx context.Context, c *Client, item T) (T, error) {
+func CreateNode[T any](ctx context.Context, c Writer, item T) (T, error) {
 	return CreateNodeWithLabel(ctx, c, "", item)
 }
 
 // CreateNodeWithLabel 使用指定或实现的标签创建单个图节点。
-func CreateNodeWithLabel[T any](ctx context.Context, c *Client, label string, item T) (T, error) {
+func CreateNodeWithLabel[T any](ctx context.Context, c Writer, label string, item T) (T, error) {
 	var zero T
-	if err := ensureClient(c); err != nil {
+	if err := ensureWriter(c); err != nil {
 		return zero, err
 	}
 	resolved, err := resolveNodeLabel[T](label)
@@ -42,14 +42,14 @@ func CreateNodeWithLabel[T any](ctx context.Context, c *Client, label string, it
 }
 
 // MergeNode 按主属性幂等写入节点。
-func MergeNode[T any](ctx context.Context, c *Client, item T) (T, error) {
+func MergeNode[T any](ctx context.Context, c Writer, item T) (T, error) {
 	return MergeNodeWithLabel(ctx, c, "", item)
 }
 
 // MergeNodeWithLabel 使用指定或实现的标签按主属性幂等写入节点。
-func MergeNodeWithLabel[T any](ctx context.Context, c *Client, label string, item T) (T, error) {
+func MergeNodeWithLabel[T any](ctx context.Context, c Writer, label string, item T) (T, error) {
 	var zero T
-	if err := ensureClient(c); err != nil {
+	if err := ensureWriter(c); err != nil {
 		return zero, err
 	}
 	resolved, err := resolveNodeLabel[T](label)
@@ -69,13 +69,13 @@ func MergeNodeWithLabel[T any](ctx context.Context, c *Client, label string, ite
 }
 
 // MergeNodes 按主属性批量幂等写入节点（单批 1..100 条）。
-func MergeNodes[T any](ctx context.Context, c *Client, items []T) ([]T, error) {
+func MergeNodes[T any](ctx context.Context, c Writer, items []T) ([]T, error) {
 	return MergeNodesWithLabel(ctx, c, "", items)
 }
 
 // MergeNodesWithLabel 使用指定或实现的标签批量幂等写入节点（单批 1..100 条）。
-func MergeNodesWithLabel[T any](ctx context.Context, c *Client, label string, items []T) ([]T, error) {
-	if err := ensureClient(c); err != nil {
+func MergeNodesWithLabel[T any](ctx context.Context, c Writer, label string, items []T) ([]T, error) {
+	if err := ensureWriter(c); err != nil {
 		return nil, err
 	}
 	if len(items) == 0 {
@@ -204,13 +204,13 @@ func FindNodesWithLabel[T any](ctx context.Context, c *Client, label string, fil
 }
 
 // UpdateNode 局部更新默认以 "id" 为主键的节点属性；保留零值，传 nil 表示删除对应属性，未命中返回 ErrGraphNotFound。
-func UpdateNode(ctx context.Context, c *Client, label string, id any, fields map[string]any) error {
+func UpdateNode(ctx context.Context, c Writer, label string, id any, fields map[string]any) error {
 	return UpdateNodeRef(ctx, c, NodeRef{Label: label, ID: id}, fields)
 }
 
 // UpdateNodeRef 使用显式 NodeRef（支持自定义主键属性名）局部更新节点属性。
-func UpdateNodeRef(ctx context.Context, c *Client, ref NodeRef, fields map[string]any) error {
-	if err := ensureClient(c); err != nil {
+func UpdateNodeRef(ctx context.Context, c Writer, ref NodeRef, fields map[string]any) error {
+	if err := ensureWriter(c); err != nil {
 		return err
 	}
 	label, idProp, normID, err := normalizeNodeRef(ref)
@@ -233,13 +233,13 @@ func UpdateNodeRef(ctx context.Context, c *Client, ref NodeRef, fields map[strin
 }
 
 // DeleteNode 删除默认以 "id" 为主键的节点，detach 为 true 时同时删除其关联边；未命中返回 ErrGraphNotFound。
-func DeleteNode(ctx context.Context, c *Client, label string, id any, detach bool) error {
+func DeleteNode(ctx context.Context, c Writer, label string, id any, detach bool) error {
 	return DeleteNodeRef(ctx, c, NodeRef{Label: label, ID: id}, detach)
 }
 
 // DeleteNodeRef 使用显式 NodeRef（支持自定义主键属性名）删除节点。
-func DeleteNodeRef(ctx context.Context, c *Client, ref NodeRef, detach bool) error {
-	if err := ensureClient(c); err != nil {
+func DeleteNodeRef(ctx context.Context, c Writer, ref NodeRef, detach bool) error {
+	if err := ensureWriter(c); err != nil {
 		return err
 	}
 	label, idProp, normID, err := normalizeNodeRef(ref)

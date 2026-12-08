@@ -42,9 +42,9 @@ func normalizeNodeRef(ref NodeRef) (label, idProp string, idVal any, err error) 
 }
 
 // CreateEdge 在两个已存在节点之间创建关系；任一端点不存在时返回 ErrGraphNotFound。
-func CreateEdge[T any](ctx context.Context, c *Client, from, to NodeRef, relType string, item T) (T, error) {
+func CreateEdge[T any](ctx context.Context, c Writer, from, to NodeRef, relType string, item T) (T, error) {
 	var zero T
-	if err := ensureClient(c); err != nil {
+	if err := ensureWriter(c); err != nil {
 		return zero, err
 	}
 	if err := ValidateIdentifier(relType); err != nil {
@@ -79,9 +79,9 @@ func CreateEdge[T any](ctx context.Context, c *Client, from, to NodeRef, relType
 }
 
 // MergeEdge 按 matchKey（为空则按端点与关系类型）幂等建立或更新关系；端点不存在返回 ErrGraphNotFound。
-func MergeEdge[T any](ctx context.Context, c *Client, from, to NodeRef, relType string, matchKey string, item T) (T, error) {
+func MergeEdge[T any](ctx context.Context, c Writer, from, to NodeRef, relType string, matchKey string, item T) (T, error) {
 	var zero T
-	if err := ensureClient(c); err != nil {
+	if err := ensureWriter(c); err != nil {
 		return zero, err
 	}
 	if err := ValidateIdentifier(relType); err != nil {
@@ -134,8 +134,8 @@ func MergeEdge[T any](ctx context.Context, c *Client, from, to NodeRef, relType 
 }
 
 // MergeEdges 批量幂等建立同构端点标签的关系（单批 1..100 条）；任一端点缺失时整体不写并返回 ErrGraphNotFound。
-func MergeEdges[T any](ctx context.Context, c *Client, relType string, matchKey string, items []EdgeInput[T]) error {
-	if err := ensureClient(c); err != nil {
+func MergeEdges[T any](ctx context.Context, c Writer, relType string, matchKey string, items []EdgeInput[T]) error {
+	if err := ensureWriter(c); err != nil {
 		return err
 	}
 	if err := ValidateIdentifier(relType); err != nil {
@@ -232,8 +232,8 @@ func GetEdge[T any](ctx context.Context, c *Client, relType string, idProp strin
 }
 
 // UpdateEdge 局部更新关系属性；保留零值，传 nil 删除属性，未命中返回 ErrGraphNotFound。
-func UpdateEdge(ctx context.Context, c *Client, relType string, idProp string, edgeID any, fields map[string]any) error {
-	if err := ensureClient(c); err != nil {
+func UpdateEdge(ctx context.Context, c Writer, relType string, idProp string, edgeID any, fields map[string]any) error {
+	if err := ensureWriter(c); err != nil {
 		return err
 	}
 	if err := ValidateIdentifier(relType); err != nil {
@@ -259,8 +259,8 @@ func UpdateEdge(ctx context.Context, c *Client, relType string, idProp string, e
 }
 
 // DeleteEdge 支持按边主属性删除或按两端节点及关系类型删除，未命中返回 ErrGraphNotFound。
-func DeleteEdge(ctx context.Context, c *Client, from, to NodeRef, relType string, idProp string, edgeID any) error {
-	if err := ensureClient(c); err != nil {
+func DeleteEdge(ctx context.Context, c Writer, from, to NodeRef, relType string, idProp string, edgeID any) error {
+	if err := ensureWriter(c); err != nil {
 		return err
 	}
 	if err := ValidateIdentifier(relType); err != nil {

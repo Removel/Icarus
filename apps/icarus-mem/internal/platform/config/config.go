@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 )
@@ -51,12 +52,19 @@ type Database struct {
 	DSN string `mapstructure:"dsn"`
 }
 
-// FalkorDB 保存现有图数据库容器的连接配置；目前不建立客户端连接。
+// FalkorDB 配置图连接及底层客户端重试；业务层不重复重试。
 type FalkorDB struct {
-	Address  string `mapstructure:"address"`
-	Username string `mapstructure:"username"`
-	Password string `mapstructure:"password"`
-	Graph    string `mapstructure:"graph"`
+	Address          string        `mapstructure:"address"`
+	Username         string        `mapstructure:"username"`
+	Password         string        `mapstructure:"password"`
+	Graph            string        `mapstructure:"graph"`
+	MaxRetries       int           `mapstructure:"max_retries"`
+	MinRetryBackoff  time.Duration `mapstructure:"min_retry_backoff"`
+	MaxRetryBackoff  time.Duration `mapstructure:"max_retry_backoff"`
+	DialTimeout      time.Duration `mapstructure:"dial_timeout"`
+	ReadTimeout      time.Duration `mapstructure:"read_timeout"`
+	WriteTimeout     time.Duration `mapstructure:"write_timeout"`
+	OperationTimeout time.Duration `mapstructure:"operation_timeout"`
 }
 
 // Addr returns the host:port address the HTTP server listens on.
@@ -91,6 +99,13 @@ func Load(path string) (Config, error) {
 	v.SetDefault("falkordb.username", "")
 	v.SetDefault("falkordb.password", "")
 	v.SetDefault("falkordb.graph", "icarus_mem")
+	v.SetDefault("falkordb.max_retries", 3)
+	v.SetDefault("falkordb.min_retry_backoff", 10*time.Millisecond)
+	v.SetDefault("falkordb.max_retry_backoff", time.Second)
+	v.SetDefault("falkordb.dial_timeout", 5*time.Second)
+	v.SetDefault("falkordb.read_timeout", 5*time.Second)
+	v.SetDefault("falkordb.write_timeout", 5*time.Second)
+	v.SetDefault("falkordb.operation_timeout", 5*time.Second)
 	v.SetDefault("wiki.dir", "")
 	v.SetDefault("wiki.max_file_bytes", 50<<20)
 	v.SetDefault("wiki.git_author_name", "icarus-mem")
@@ -119,6 +134,10 @@ func Load(path string) (Config, error) {
 }
 
 func (c Config) validate() error {
+	f := c.FalkorDB
+	if f.MaxRetries < -1 || f.MinRetryBackoff <= 0 || f.MaxRetryBackoff < f.MinRetryBackoff || f.DialTimeout <= 0 || f.ReadTimeout <= 0 || f.WriteTimeout <= 0 || f.OperationTimeout <= 0 {
+		return errors.New("config: FalkorDB 重试次数或超时配置无效")
+	}
 	if strings.TrimSpace(c.Server.Host) == "" {
 		return errors.New("config: server.host must not be empty")
 	}

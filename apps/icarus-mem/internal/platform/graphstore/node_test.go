@@ -18,6 +18,25 @@ func compactStatsResult(stat string) []any {
 	}
 }
 
+func TestMergePropertyMapPreservesExplicitNull(t *testing.T) {
+	exec := &fakeExecutor{doFn: func(_ context.Context, args ...any) (any, error) {
+		query := args[2].(string)
+		if !strings.Contains(query, "SET n +=") || !strings.Contains(query, "content: null") {
+			t.Fatalf("应复用增量 MERGE 并传递清空属性: %s", query)
+		}
+		return compactScalarRowsResult([]string{"props"}, [][]any{{compactMapCell(map[string]any{"id": "m1", "kind": "event"})}}), nil
+	}}
+	client := newClientWithExecutor("test", exec)
+	props := map[string]any{"id": "m1", "kind": "event", "content": nil}
+	got, err := MergeNodeWithLabel(context.Background(), client, "Memory", props)
+	if err != nil || got["id"] != "m1" {
+		t.Fatalf("属性集合写入失败: %v %v", got, err)
+	}
+	if _, err := MergeNodeWithLabel(context.Background(), client, "Memory", map[string]any{"id": ""}); err == nil {
+		t.Fatal("空 ID 不得写入")
+	}
+}
+
 func TestCreateAndMergeNode(t *testing.T) {
 	id := uuid.MustParse("01900000-0000-7000-8000-000000000031")
 	exec := &fakeExecutor{

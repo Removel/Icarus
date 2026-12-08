@@ -204,6 +204,18 @@ func unwrapStructValue[T any](item T) (reflect.Value, error) {
 }
 
 func encodeNodeProps[T any](item T, requireID bool) (string, any, map[string]any, error) {
+	if values, ok := any(item).(map[string]any); ok {
+		props, err := NormalizeParams(values)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		id := props["id"]
+		if requireID && isEmptyIDValue(id) {
+			return "", nil, nil, fmt.Errorf("%w: 缺少有效主属性", gorm.ErrInvalidData)
+		}
+		return "id", id, props, nil
+	}
+
 	rv, err := unwrapStructValue(item)
 	if err != nil {
 		return "", nil, nil, err
@@ -282,6 +294,10 @@ func decodeEdge[T any](edge *falkordb.Edge) (T, error) {
 
 func decodePropsMap[T any](props map[string]any) (T, error) {
 	var zero T
+	if _, ok := any(zero).(map[string]any); ok {
+		return any(props).(T), nil
+	}
+
 	targetType := reflect.TypeOf(zero)
 	if targetType == nil {
 		return zero, fmt.Errorf("%w: 目标泛型类型无效", gorm.ErrInvalidData)

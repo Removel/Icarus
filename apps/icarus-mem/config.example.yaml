@@ -16,7 +16,7 @@ database:
   dsn: ""
 
 # FalkorDB：复用现有容器，宿主机映射端口为 16379。
-# 当前仅保存配置，尚未初始化 FalkorDB 客户端。
+# 配置 PG 后同时连接 FalkorDB；只在底层客户端重试，不重放 PG 业务写入。
 falkordb:
   # 若应用在同一 Docker 网络内运行，使用 falkordb:6379。
   address: "127.0.0.1:16379"
@@ -25,6 +25,15 @@ falkordb:
   password: ""
   # 使用独立的图名，不复用 rela-mem 的图。
   graph: "icarus_mem"
+  # 重试次数不含首次；0 使用驱动默认值，-1 禁用重试。
+  max_retries: 3
+  min_retry_backoff: 10ms
+  max_retry_backoff: 1s
+  dial_timeout: 5s
+  read_timeout: 5s
+  write_timeout: 5s
+  # 每次 PG 写成功后的整个图写阶段预算，受请求剩余 deadline 限制。
+  operation_timeout: 5s
 
 # 知识文档存储：ICARUS_MEM_WIKI_DIR 优先于 dir；均为空时回退到 ICARUS_DATA_DIR/wiki。
 wiki:

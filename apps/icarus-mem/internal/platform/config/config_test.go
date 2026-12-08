@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadDefaults(t *testing.T) {
@@ -225,5 +226,21 @@ func TestLoadRejectsInvalidPort(t *testing.T) {
 
 	if _, err := Load(path); err == nil {
 		t.Fatal("Load() error = nil, want invalid port error")
+	}
+}
+
+func TestFalkorDBRetryConfiguration(t *testing.T) {
+	t.Setenv("ICARUS_MEM_FALKORDB_MAX_RETRIES", "-1")
+	t.Setenv("ICARUS_MEM_FALKORDB_READ_TIMEOUT", "2s")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FalkorDB.MaxRetries != -1 || cfg.FalkorDB.ReadTimeout != 2*time.Second || cfg.FalkorDB.OperationTimeout <= 0 {
+		t.Fatalf("重试/时长配置未生效: %+v", cfg.FalkorDB)
+	}
+	t.Setenv("ICARUS_MEM_FALKORDB_OPERATION_TIMEOUT", "-1s")
+	if _, err := Load(""); err == nil {
+		t.Fatal("必须拒绝无限/负预算")
 	}
 }

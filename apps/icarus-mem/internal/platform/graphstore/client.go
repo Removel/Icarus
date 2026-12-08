@@ -17,6 +17,21 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/config"
 )
 
+// Writer 是现有写原语所需的命令接口，Client 和测试执行器均可实现。
+type Writer interface {
+	Exec(context.Context, string, map[string]any) (*falkordb.QueryResult, error)
+}
+
+func ensureWriter(w Writer) error {
+	if w == nil {
+		return apperr.New(apperr.CodeServiceUnavailable, "未配置图存储服务", gorm.ErrInvalidDB)
+	}
+	if c, ok := w.(*Client); ok {
+		return ensureClient(c)
+	}
+	return nil
+}
+
 type executor interface {
 	Ping(ctx context.Context) error
 	Do(ctx context.Context, args ...any) (any, error)
@@ -93,6 +108,12 @@ func Open(ctx context.Context, cfg config.FalkorDB, opts ...Option) (*Client, er
 		Username:              cfg.Username,
 		Password:              cfg.Password,
 		ContextTimeoutEnabled: true,
+		MaxRetries:            cfg.MaxRetries,
+		MinRetryBackoff:       cfg.MinRetryBackoff,
+		MaxRetryBackoff:       cfg.MaxRetryBackoff,
+		DialTimeout:           cfg.DialTimeout,
+		ReadTimeout:           cfg.ReadTimeout,
+		WriteTimeout:          cfg.WriteTimeout,
 	})
 	// 先借用 falkordb.FalkorDB 构建独立的 Graph 元数据缓存实例，不把后台连接留给无 ctx 的默认路径。
 	graph := (&falkordb.FalkorDB{}).SelectGraph(cfg.Graph)

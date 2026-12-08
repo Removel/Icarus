@@ -14,6 +14,7 @@ import (
 
 	"github.com/FalkorDB/falkordb-go/v2"
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/config"
@@ -289,12 +290,12 @@ func TestNormalizeValuePreventsDriverPanic(t *testing.T) {
 
 	type nested struct{ X int }
 	for name, bad := range map[string]any{
-		"NaN":        math.NaN(),
-		"Inf":        math.Inf(1),
-		"NUL":        "abc\x00def",
-		"Uint64Max":  uint64(math.MaxUint64),
-		"Struct":     nested{X: 1},
-		"NilUUID":    uuid.Nil,
+		"NaN":       math.NaN(),
+		"Inf":       math.Inf(1),
+		"NUL":       "abc\x00def",
+		"Uint64Max": uint64(math.MaxUint64),
+		"Struct":    nested{X: 1},
+		"NilUUID":   uuid.Nil,
 	} {
 		_ = name
 		if _, err := NormalizeValue(bad); err == nil {
@@ -306,7 +307,7 @@ func TestNormalizeValuePreventsDriverPanic(t *testing.T) {
 	}
 }
 
-func TestRealExecutorEnforcesContextDeadlineAndServerTimeout(t *testing.T) {
+func TestRealExecutorConfigurationAndContextDeadline(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -379,13 +380,28 @@ func TestRealExecutorEnforcesContextDeadlineAndServerTimeout(t *testing.T) {
 	}()
 
 	client, err := Open(context.Background(), config.FalkorDB{
-		Address: ln.Addr().String(),
-		Graph:   "test_graph",
+		Address:         ln.Addr().String(),
+		Graph:           "test_graph",
+		MaxRetries:      2,
+		MinRetryBackoff: 5 * time.Millisecond,
+		MaxRetryBackoff: 20 * time.Millisecond,
+		DialTimeout:     500 * time.Millisecond,
+		ReadTimeout:     time.Second,
+		WriteTimeout:    time.Second,
 	})
 	if err != nil {
 		t.Fatalf("Open 连接本地测试 RESP 服务失败: %v", err)
 	}
 	defer func() { _ = client.Close() }()
+
+	// 只检查本项目的配置透传，不重新测试驱动自身的重试算法。
+	options := client.exec.(*redisExecutor).client.(*redis.Client).Options()
+	if options.MaxRetries != 2 || options.MinRetryBackoff != 5*time.Millisecond || options.MaxRetryBackoff != 20*time.Millisecond {
+		t.Fatalf("客户端重试配置未透传: retries=%d backoff=%v..%v", options.MaxRetries, options.MinRetryBackoff, options.MaxRetryBackoff)
+	}
+	if options.DialTimeout != 500*time.Millisecond || options.ReadTimeout != time.Second || options.WriteTimeout != time.Second || !options.ContextTimeoutEnabled {
+		t.Fatalf("客户端连接或读写超时配置未透传")
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Millisecond)
 	defer cancel()
