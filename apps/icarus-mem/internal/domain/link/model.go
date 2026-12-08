@@ -23,3 +23,8 @@ type Link struct {
 }
 
 func (Link) TableName() string { return "link" }
+
+// GraphProperties 返回本对象的图属性；不读取其他表或执行图操作。
+func (l Link) GraphProperties() map[string]any {
+	return map[string]any{"id": l.ID, "from_kind": l.FromKind, "from_ref": l.FromRef, "to_kind": l.ToKind, "to_ref": l.ToRef, "category": l.Category, "description": l.Description, "status": l.Status, "source": l.Source, "source_ref": l.SourceRef, "created_at": l.CreatedAt, "updated_at": l.UpdatedAt}
+}

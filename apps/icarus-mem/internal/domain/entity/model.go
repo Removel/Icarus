@@ -17,3 +17,12 @@ type Entity struct {
 }
 
 func (Entity) TableName() string { return "entity" }
+
+// GraphProperties 返回本对象的图属性；不读取其他表或执行图操作。
+func (e Entity) GraphProperties() map[string]any {
+	props := map[string]any{"node_type": e.NodeType, "entity_type": e.EntityType, "name": e.Name, "attr_key": e.AttrKey, "attr_value": nil}
+	if len(e.AttrValue) > 0 {
+		props["attr_value"] = string(e.AttrValue)
+	}
+	return props
+}

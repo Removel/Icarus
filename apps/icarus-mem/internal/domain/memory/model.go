@@ -31,3 +31,12 @@ type Memory struct {
 func (Memory) TableName() string {
 	return "memory"
 }
+
+// GraphProperties 返回本对象的图属性；不读取其他表或执行图操作。
+func (m Memory) GraphProperties() map[string]any {
+	props := map[string]any{"id": m.ID, "kind": m.Kind, "status": m.Status, "tier": m.Tier, "importance": m.Importance, "source_trust": m.SourceTrust, "source": m.Source, "source_ref": m.SourceRef, "decay_days": m.DecayDays, "last_used_at": m.LastUsedAt, "use_count": m.UseCount, "created_at": m.CreatedAt, "updated_at": m.UpdatedAt, "embedding": nil}
+	if m.Embedding != nil {
+		props["embedding"] = m.Embedding.Slice()
+	}
+	return props
+}

@@ -11,3 +11,8 @@ type Event struct {
 }
 
 func (Event) TableName() string { return "event" }
+
+// GraphProperties 返回本对象的图属性；不读取其他表或执行图操作。
+func (e Event) GraphProperties() map[string]any {
+	return map[string]any{"content": e.Content, "time_text": e.TimeText, "time_range": e.TimeRange}
+}

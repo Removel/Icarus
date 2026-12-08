@@ -39,6 +39,10 @@ func (s *MemoryService) CreateBatch(ctx context.Context, tx *gorm.DB, items []Me
 	return s.repo.CreateBatch(ctx, tx, items)
 }
 
+func (s *MemoryService) GetBatchAnyStatus(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Memory, error) {
+	return s.repo.GetBatchAnyStatus(ctx, tx, ids)
+}
+
 func (s *MemoryService) Get(ctx context.Context, tx *gorm.DB, id uuid.UUID) (*Memory, error) {
 	return s.repo.Get(ctx, tx, id)
 }

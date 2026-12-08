@@ -34,6 +34,10 @@ func (s *ChannelService) CreateBatch(ctx context.Context, tx *gorm.DB, items []C
 	return s.repo.CreateBatch(ctx, tx, items)
 }
 
+func (s *ChannelService) GetBatchAnyStatus(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Channel, error) {
+	return s.repo.GetBatchAnyStatus(ctx, tx, ids)
+}
+
 func (s *ChannelService) Get(ctx context.Context, tx *gorm.DB, id uuid.UUID) (*Channel, error) {
 	return s.repo.Get(ctx, tx, id)
 }

@@ -141,3 +141,23 @@ func TestChannelRepositoryGetBatchForUpdate(t *testing.T) {
 		t.Fatalf("GetBatchForUpdate 必须去重排序加 FOR UPDATE 且不过滤 status: sql=%s vars=%v", sql, vars)
 	}
 }
+
+func TestGetBatchAnyStatus(t *testing.T) {
+	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=test"), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var query string
+	db.Callback().Query().After("gorm:query").Register("test:graph_read", func(tx *gorm.DB) { query = tx.Statement.SQL.String() })
+	svc := NewChannelService(NewChannelRepository(db))
+	if _, err := svc.GetBatchAnyStatus(context.Background(), nil, []uuid.UUID{uuid.Must(uuid.NewV7())}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(query, "id IN") || strings.Contains(query, "status") || strings.Contains(query, "FOR UPDATE") {
+		t.Fatalf("图读回不得过滤状态或加锁: %s", query)
+	}
+	query = ""
+	if rows, err := svc.GetBatchAnyStatus(context.Background(), nil, nil); err != nil || len(rows) != 0 || query != "" {
+		t.Fatalf("空集合不得扫描: %v %v %s", rows, err, query)
+	}
+}

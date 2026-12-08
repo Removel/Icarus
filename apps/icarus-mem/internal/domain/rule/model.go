@@ -10,3 +10,8 @@ type Rule struct {
 }
 
 func (Rule) TableName() string { return "rule" }
+
+// GraphProperties 返回本对象的图属性；不读取其他表或执行图操作。
+func (r Rule) GraphProperties() map[string]any {
+	return map[string]any{"content": r.Content, "condition": r.Condition}
+}

@@ -34,6 +34,10 @@ func (s *LinkService) CreateBatch(ctx context.Context, tx *gorm.DB, items []Link
 	return s.repo.CreateBatch(ctx, tx, items)
 }
 
+func (s *LinkService) GetBatchAnyStatus(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Link, error) {
+	return s.repo.GetBatchAnyStatus(ctx, tx, ids)
+}
+
 func (s *LinkService) Get(ctx context.Context, tx *gorm.DB, id uuid.UUID) (*Link, error) {
 	return s.repo.Get(ctx, tx, id)
 }

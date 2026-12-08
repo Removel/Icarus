@@ -17,3 +17,8 @@ type Channel struct {
 }
 
 func (Channel) TableName() string { return "channel" }
+
+// GraphProperties 返回本对象的图属性；不读取其他表或执行图操作。
+func (c Channel) GraphProperties() map[string]any {
+	return map[string]any{"id": c.ID, "name": c.Name, "description": c.Description, "status": c.Status, "created_at": c.CreatedAt, "updated_at": c.UpdatedAt}
+}

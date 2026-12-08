@@ -17,3 +17,8 @@ type Knowledge struct {
 }
 
 func (Knowledge) TableName() string { return "knowledge" }
+
+// GraphProperties 返回本对象的图属性；不读取其他表或执行图操作。
+func (k Knowledge) GraphProperties() map[string]any {
+	return map[string]any{"title": k.Title, "description": k.Description, "tags": []string(k.Tags), "document_path": k.DocumentPath, "document_revision": k.DocumentRevision, "content_hash": k.ContentHash}
+}

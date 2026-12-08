@@ -68,6 +68,28 @@ func (r *ChannelRepository) CreateBatch(ctx context.Context, tx *gorm.DB, items 
 	return query.CreateInBatches(&items, 100).Error
 }
 
+// GetBatchAnyStatus 供写后图投影读取全部状态，不加行锁。
+func (r *ChannelRepository) GetBatchAnyStatus(ctx context.Context, tx *gorm.DB, ids []uuid.UUID) ([]Channel, error) {
+	items := make([]Channel, 0)
+	if len(ids) == 0 {
+		return items, nil
+	}
+	if len(ids) > 100 {
+		return nil, gorm.ErrInvalidData
+	}
+	for _, id := range ids {
+		if id == uuid.Nil {
+			return nil, gorm.ErrInvalidData
+		}
+	}
+	query, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	err = query.Where("id IN ?", ids).Order("id ASC").Find(&items).Error
+	return items, err
+}
+
 // Get 只读本表；不可见或缺失记录返回 ErrRecordNotFound。
 func (r *ChannelRepository) Get(ctx context.Context, tx *gorm.DB, id uuid.UUID) (*Channel, error) {
 	if id == uuid.Nil {
