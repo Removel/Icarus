@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -14,17 +15,20 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/link"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/rule"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 )
 
 type GraphReadService struct {
-	db        *gorm.DB
-	memory    *memory.MemoryService
-	channel   *channel.ChannelService
-	event     *event.EventService
-	rule      *rule.RuleService
-	entity    *entity.EntityService
-	knowledge *knowledge.KnowledgeService
-	link      *link.LinkService
+	graph        graphstore.Reader
+	graphTimeout time.Duration
+	db           *gorm.DB
+	memory       *memory.MemoryService
+	channel      *channel.ChannelService
+	event        *event.EventService
+	rule         *rule.RuleService
+	entity       *entity.EntityService
+	knowledge    *knowledge.KnowledgeService
+	link         *link.LinkService
 }
 
 func NewGraphReadService(
@@ -36,15 +40,21 @@ func NewGraphReadService(
 	entitySvc *entity.EntityService,
 	knowledgeSvc *knowledge.KnowledgeService,
 	linkSvc *link.LinkService,
+	graph graphstore.Reader,
+	graphTimeout time.Duration,
 ) *GraphReadService {
+	if graphTimeout <= 0 {
+		graphTimeout = 5 * time.Second
+	}
 	return &GraphReadService{
+		graph: graph, graphTimeout: graphTimeout,
 		db: db, memory: memorySvc, channel: channelSvc, event: eventSvc,
 		rule: ruleSvc, entity: entitySvc, knowledge: knowledgeSvc, link: linkSvc,
 	}
 }
 
 func (s *GraphReadService) available() error {
-	if s == nil || s.db == nil || s.memory == nil || s.channel == nil || s.event == nil ||
+	if s == nil || s.graph == nil || s.db == nil || s.memory == nil || s.channel == nil || s.event == nil ||
 		s.rule == nil || s.entity == nil || s.knowledge == nil || s.link == nil {
 		return unavailableRead("link", "未配置关系检索所需的数据库或领域服务")
 	}
@@ -77,6 +87,11 @@ func (s *GraphReadService) SearchEvolution(ctx context.Context, req dto.Evolutio
 		linkDir = "in"
 	}
 
+	snapshot, err := s.loadGraph(ctx, "memory", req.MemoryID, []string{"evolution"}, linkDir, req.MaxDepth, statuses, true)
+	if err != nil {
+		return nil, err
+	}
+
 	const maxNodes = 100
 	visited := map[uuid.UUID]bool{req.MemoryID: true}
 	depthByID := map[uuid.UUID]int{req.MemoryID: 0}
@@ -87,32 +102,13 @@ func (s *GraphReadService) SearchEvolution(ctx context.Context, req dto.Evolutio
 	truncated := false
 
 	for step := 1; step <= req.MaxDepth && len(frontier) > 0 && !truncated; step++ {
-		incident, err := s.link.FindActiveIncident(ctx, nil, "memory", frontier, []string{"evolution"}, linkDir)
-		if err != nil {
-			return nil, err
-		}
+		incident := snapshot.incident("memory", frontier, []string{"evolution"}, linkDir)
 		frontierSet := make(map[uuid.UUID]bool, len(frontier))
 		for _, id := range frontier {
 			frontierSet[id] = true
 		}
 
-		var candidatePeerIDs []uuid.UUID
-		for _, l := range incident {
-			if l.FromKind != "memory" || l.ToKind != "memory" {
-				continue
-			}
-			if frontierSet[l.FromRef] && !visited[l.ToRef] {
-				candidatePeerIDs = append(candidatePeerIDs, l.ToRef)
-			}
-			if frontierSet[l.ToRef] && !visited[l.FromRef] {
-				candidatePeerIDs = append(candidatePeerIDs, l.FromRef)
-			}
-		}
-
-		peerMap, err := fetchMemoriesByStatuses(ctx, s.memory, candidatePeerIDs, statuses)
-		if err != nil {
-			return nil, err
-		}
+		peerMap := snapshot.memories
 
 		var nextFrontier []uuid.UUID
 		for _, l := range incident {
@@ -220,6 +216,11 @@ func (s *GraphReadService) SearchLinks(ctx context.Context, req dto.LinkSearchRe
 		}
 	}
 
+	snapshot, err := s.loadGraph(ctx, req.AnchorKind, req.AnchorID, req.Categories, req.Direction, req.Depth, []string{"active"}, false)
+	if err != nil {
+		return nil, err
+	}
+
 	type nodeKey struct {
 		kind string
 		id   uuid.UUID
@@ -246,57 +247,17 @@ func (s *GraphReadService) SearchLinks(ctx context.Context, req dto.LinkSearchRe
 	for step := 1; step <= req.Depth && (len(frontierMem) > 0 || len(frontierCh) > 0) && !truncated; step++ {
 		var stepLinks []link.Link
 		if len(frontierMem) > 0 {
-			ls, err := s.link.FindActiveIncident(ctx, nil, "memory", frontierMem, req.Categories, req.Direction)
-			if err != nil {
-				return nil, err
-			}
-			stepLinks = append(stepLinks, ls...)
+			stepLinks = append(stepLinks, snapshot.incident("memory", frontierMem, req.Categories, req.Direction)...)
 		}
 		if len(frontierCh) > 0 {
-			ls, err := s.link.FindActiveIncident(ctx, nil, "channel", frontierCh, req.Categories, req.Direction)
-			if err != nil {
-				return nil, err
-			}
-			stepLinks = append(stepLinks, ls...)
+			stepLinks = append(stepLinks, snapshot.incident("channel", frontierCh, req.Categories, req.Direction)...)
 		}
 		if len(stepLinks) == 0 {
 			break
 		}
 
-		var peerMemIDs, peerChIDs []uuid.UUID
-		for _, l := range stepLinks {
-			fk := nodeKey{l.FromKind, l.FromRef}
-			tk := nodeKey{l.ToKind, l.ToRef}
-			if !visited[fk] {
-				if l.FromKind == "memory" {
-					peerMemIDs = append(peerMemIDs, l.FromRef)
-				} else {
-					peerChIDs = append(peerChIDs, l.FromRef)
-				}
-			}
-			if !visited[tk] {
-				if l.ToKind == "memory" {
-					peerMemIDs = append(peerMemIDs, l.ToRef)
-				} else {
-					peerChIDs = append(peerChIDs, l.ToRef)
-				}
-			}
-		}
-
-		peerMemMap, err := fetchMemoriesByStatuses(ctx, s.memory, peerMemIDs, []string{"active"})
-		if err != nil {
-			return nil, err
-		}
-		peerChMap := make(map[uuid.UUID]channel.Channel)
-		for _, chunk := range chunkUUIDs(uniqueUUIDSlice(peerChIDs), 100) {
-			rows, err := s.channel.GetBatch(ctx, nil, chunk)
-			if err != nil {
-				return nil, err
-			}
-			for _, ch := range rows {
-				peerChMap[ch.ID] = ch
-			}
-		}
+		peerMemMap := snapshot.memories
+		peerChMap := snapshot.channels
 
 		var nextMem, nextCh []uuid.UUID
 		for _, l := range stepLinks {

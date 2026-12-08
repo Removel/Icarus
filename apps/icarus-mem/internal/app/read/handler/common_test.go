@@ -2,7 +2,12 @@ package handler
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/FalkorDB/falkordb-go/v2"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
@@ -48,8 +53,18 @@ func newReadHandlerTestRouter(t *testing.T, db *gorm.DB, docStore docstore.Docum
 
 	NewReadHandler(service.NewReadService(db, memSvc, evSvc, ruSvc, enSvc, knSvc, lnSvc, docStore)).RegisterRoutes(app)
 	NewSearchHandler(service.NewSearchService(db, memSvc, chSvc, evSvc, ruSvc, enSvc, knSvc, lnSvc, testEmbedder{})).RegisterRoutes(app)
-	NewGraphReadHandler(service.NewGraphReadService(db, memSvc, chSvc, evSvc, ruSvc, enSvc, knSvc, lnSvc)).RegisterRoutes(app)
+	NewGraphReadHandler(service.NewGraphReadService(db, memSvc, chSvc, evSvc, ruSvc, enSvc, knSvc, lnSvc, handlerGraphReader{}, time.Second)).RegisterRoutes(app)
 	return r
+}
+
+type handlerGraphReader struct{}
+
+func (handlerGraphReader) Read(_ context.Context, q string, p map[string]any) (*falkordb.QueryResult, error) {
+	rows := []any{}
+	if strings.Contains(q, "RETURN s.id AS id") {
+		rows = append(rows, []any{[]any{int64(falkordb.VALUE_STRING), fmt.Sprint(p["id"])}})
+	}
+	return falkordb.QueryResultNew(&falkordb.Graph{}, []any{[]any{[]any{int64(falkordb.COLUMN_SCALAR), "id"}}, rows, []any{}})
 }
 
 type testEmbedder struct{}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/FalkorDB/falkordb-go/v2"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	embeddingclient "github.com/Removel/Icarus/apps/icarus-mem/internal/platform/embedding"
@@ -105,7 +104,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	var graphDependency graphWriter
+	var graphDependency graphClient
 	if graph != nil {
 		defer graph.Close()
 		graphDependency = graph
@@ -126,8 +125,9 @@ func run() error {
 	return nil
 }
 
-type graphWriter interface {
-	Exec(context.Context, string, map[string]any) (*falkordb.QueryResult, error)
+type graphClient interface {
+	graphstore.Writer
+	graphstore.Reader
 }
 
 func openGraph(ctx context.Context, connection *gorm.DB, cfg config.FalkorDB) (*graphstore.Client, error) {
@@ -150,7 +150,7 @@ func openGraph(ctx context.Context, connection *gorm.DB, cfg config.FalkorDB) (*
 }
 
 // registerRoutes 在组合入口装配依赖，两个前缀只在此处设置，不保留旧根路径别名。
-func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.DocumentStore, graph graphWriter, graphTimeout time.Duration, embedder util.Embedder) {
+func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.DocumentStore, graph graphClient, graphTimeout time.Duration, embedder util.Embedder) {
 	var (
 		memoryService          *memory.MemoryService
 		entityService          *entity.EntityService
@@ -198,7 +198,7 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 		linkUpdateService = updateservice.NewLinkUpdateService(connection, memoryService, channelService, linkService, graph, graphTimeout)
 		lifecycleUpdateService = updateservice.NewLifecycleService(connection, memoryService, updateservice.DefaultLifecyclePolicy(), graph, graphTimeout)
 		searchService = readservice.NewSearchService(connection, memoryService, channelService, eventService, ruleService, entityService, knowledgeService, linkService, embedder)
-		graphReadService = readservice.NewGraphReadService(connection, memoryService, channelService, eventService, ruleService, entityService, knowledgeService, linkService)
+		graphReadService = readservice.NewGraphReadService(connection, memoryService, channelService, eventService, ruleService, entityService, knowledgeService, linkService, graph, graphTimeout)
 	}
 	knowledgeCreateService := createservice.NewKnowledgeCreateService(connection, memoryService, knowledgeService, docStore, graph, graphTimeout, embedder)
 	recordKnowledgeService := createservice.NewRecordKnowledgeService(connection, memoryService, channelService, knowledgeService, linkService, docStore, graph, graphTimeout, embedder)

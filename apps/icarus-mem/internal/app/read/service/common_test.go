@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
@@ -83,6 +84,7 @@ func newTestGraphReadService(db *gorm.DB) *GraphReadService {
 		entity.NewEntityService(entity.NewEntityRepository(db)),
 		knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(db)),
 		link.NewLinkService(link.NewLinkRepository(db)),
+		nil, 5*time.Second,
 	)
 }
 

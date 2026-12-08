@@ -281,6 +281,15 @@ func (g *mainGraphWriter) Exec(_ context.Context, _ string, p map[string]any) (*
 	})
 }
 
+func (g *mainGraphWriter) Read(_ context.Context, q string, p map[string]any) (*falkordb.QueryResult, error) {
+	g.calls++
+	rows := []any{}
+	if strings.Contains(q, "RETURN s.id AS id") {
+		rows = append(rows, []any{[]any{int64(falkordb.VALUE_STRING), p["id"].(uuid.UUID).String()}})
+	}
+	return falkordb.QueryResultNew(&falkordb.Graph{}, []any{[]any{[]any{int64(falkordb.COLUMN_SCALAR), "id"}}, rows, []any{}})
+}
+
 func TestSearchModeRoutesWithoutEmbedding(t *testing.T) {
 	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=unused"), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
 	if err != nil {
@@ -298,6 +307,28 @@ func TestSearchModeRoutesWithoutEmbedding(t *testing.T) {
 		if !strings.Contains(w.Body.String(), tc.code) {
 			t.Fatalf("模式 %s 响应错误: %s", tc.mode, w.Body.String())
 		}
+	}
+}
+
+func TestGraphReadRouteWiring(t *testing.T) {
+	db, err := gorm.Open(postgres.Open("host=127.0.0.1 port=1 dbname=unused"), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.Must(uuid.NewV7())
+	_ = db.Callback().Query().After("gorm:query").Register("test:graph_read_root", func(d *gorm.DB) {
+		if rows, ok := d.Statement.Dest.(*[]memory.Memory); ok {
+			*rows = []memory.Memory{{ID: id, Kind: "event", Status: "active"}}
+		}
+	})
+	g := &mainGraphWriter{}
+	r := gin.New()
+	r.Use(response.ErrorMiddleware())
+	registerRoutes(r, db, nil, g, time.Second, nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", "/api/app/memories/search/links", strings.NewReader(`{"anchor_id":"`+id.String()+`"}`)))
+	if !strings.Contains(w.Body.String(), `"code":0`) || g.calls != 2 {
+		t.Fatalf("读取未接入图: %s calls=%d", w.Body.String(), g.calls)
 	}
 }
 
