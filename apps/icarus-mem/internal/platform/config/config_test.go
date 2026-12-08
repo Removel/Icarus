@@ -9,6 +9,39 @@ import (
 	"time"
 )
 
+func TestLoadEmbeddingConfig(t *testing.T) {
+	path := writeWikiConfig(t, "embedding:\n  url: http://localhost:11434/v1/embeddings\n  model: test-model\n  timeout: 10s\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Embedding.URL != "http://localhost:11434/v1/embeddings" || cfg.Embedding.Model != "test-model" || cfg.Embedding.Timeout != 10*time.Second {
+		t.Fatalf("embedding 文件配置未生效: %+v", cfg.Embedding)
+	}
+	t.Setenv("ICARUS_MEM_EMBEDDING_URL", "https://example.test/embeddings")
+	t.Setenv("ICARUS_MEM_EMBEDDING_MODEL", "env-model")
+	t.Setenv("ICARUS_MEM_EMBEDDING_TIMEOUT", "5s")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Embedding.URL != "https://example.test/embeddings" || cfg.Embedding.Model != "env-model" || cfg.Embedding.Timeout != 5*time.Second {
+		t.Fatalf("embedding 环境配置未生效: %+v", cfg.Embedding)
+	}
+}
+
+func TestLoadRejectsInvalidEmbedding(t *testing.T) {
+	for _, content := range []string{
+		"embedding:\n  url: http://localhost/embed\n",
+		"embedding:\n  url: localhost\n  model: test\n",
+		"embedding:\n  timeout: 0s\n",
+	} {
+		if _, err := Load(writeWikiConfig(t, content)); err == nil {
+			t.Fatalf("应拒绝配置 %q", content)
+		}
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	for _, key := range []string{
 		"ICARUS_MEM_SERVER_HOST",

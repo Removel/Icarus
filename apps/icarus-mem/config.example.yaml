@@ -4,6 +4,14 @@ server:
   host: 127.0.0.1
   port: 8081
 
+# 通用 OpenAI-compatible embedding 接口；完整 URL 不自动拼接路径。
+# 当前示例使用 Ollama，模型需预先安装；切换同协议服务只需修改配置。
+# url/model 均留空表示未配置：可启动，但需要生成向量的业务会返回服务不可用。
+embedding:
+  url: "http://127.0.0.1:11434/v1/embeddings"
+  model: "nomic-embed-text"
+  timeout: 30s
+
 log:
   level: info
 
