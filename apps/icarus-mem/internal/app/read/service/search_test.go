@@ -19,6 +19,38 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 )
 
+func TestSearchGeneratesQueryEmbedding(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		db := newReadTestDB(t)
+		svc := newTestSearchService(db)
+		calls := 0
+		svc.embedder = embedFunc(func(_ context.Context, texts []string) ([][]float32, error) {
+			calls++
+			if len(texts) != 1 || texts[0] != "查询正文" {
+				t.Fatalf("错误查询文本: %v", texts)
+			}
+			if fail {
+				return nil, apperr.New(apperr.CodeServiceUnavailable, "生成失败", nil)
+			}
+			return [][]float32{{1, 2, 3}}, nil
+		})
+		vectorQuery := false
+		_ = db.Callback().Query().After("gorm:query").Register("test:generated_query", func(d *gorm.DB) {
+			if strings.Contains(d.Statement.SQL.String(), "embedding <=>") {
+				for _, value := range d.Statement.Vars {
+					if vec, ok := value.(pgvector.Vector); ok && len(vec.Slice()) == 3 && vec.Slice()[1] == 2 {
+						vectorQuery = true
+					}
+				}
+			}
+		})
+		_, err := svc.Search(context.Background(), dto.SearchRequest{Query: "查询正文", TopK: 10, Kinds: []string{"event"}, VecWeight: 0.7, TextWeight: 0.3}, time.Now())
+		if calls != 1 || (fail && err == nil) || (!fail && (err != nil || !vectorQuery)) {
+			t.Fatalf("查询未使用后端向量或未传播失败: calls=%d vector=%v err=%v", calls, vectorQuery, err)
+		}
+	}
+}
+
 func TestShallowRecallBootstrapAndTurnIsolation(t *testing.T) {
 	chID := uuid.MustParse("019b6fc0-0000-7000-8000-000000000031")
 	mShort := uuid.MustParse("019b6fc0-0000-7000-8000-000000000011")
@@ -107,8 +139,6 @@ func TestUnifiedSearchCombinesVectorAndTextWithFallback(t *testing.T) {
 	mEv := uuid.MustParse("019b6fc0-0000-7000-8000-000000000011")
 	mKn := uuid.MustParse("019b6fc0-0000-7000-8000-000000000012")
 	v := pgvector.NewVector([]float32{1, 0, 0})
-	qVec := pgvector.NewVector([]float32{1, 0, 0})
-
 	db := newReadTestDB(t)
 	_ = db.Callback().Query().After("gorm:query").Register("test:usq", func(d *gorm.DB) {
 		switch dest := d.Statement.Dest.(type) {
@@ -135,12 +165,11 @@ func TestUnifiedSearchCombinesVectorAndTextWithFallback(t *testing.T) {
 	})
 
 	resp, err := newTestSearchService(db).Search(context.Background(), dto.SearchRequest{
-		Query:          "PgVector",
-		QueryEmbedding: &qVec,
-		Kinds:          []string{"event", "knowledge"},
-		TopK:           10,
-		VecWeight:      0.7,
-		TextWeight:     0.3,
+		Query:      "PgVector",
+		Kinds:      []string{"event", "knowledge"},
+		TopK:       10,
+		VecWeight:  0.7,
+		TextWeight: 0.3,
 	}, now)
 	if err != nil || resp.TotalCandidates != 2 || len(resp.Items) != 2 {
 		t.Fatalf("统一检索必须同时保留向量命中与无向量文本命中: resp=%+v err=%v", resp, err)
@@ -191,7 +220,7 @@ func TestSearchPaginationBackfillAndTagsWithVector(t *testing.T) {
 		t.Fatalf("文本候选翻页补齐失败: resp=%+v calls=%d err=%v", respPage, evCalls, err)
 	}
 
-	// 2. 带 tags 且带 query_embedding 时，即使标签知识与 query 无词面重合，也能靠向量在 tagged 集合中召回
+	// 2. 带 tags 且有后端查询向量时，即使标签知识与 query 无词面重合，也能靠向量在 tagged 集合中召回
 	mTaggedVec := uuid.MustParse("019b6fc0-0000-7000-8000-000000000055")
 	dbTags := newReadTestDB(t)
 	_ = dbTags.Callback().Query().After("gorm:query").Register("test:stags", func(d *gorm.DB) {
@@ -209,14 +238,13 @@ func TestSearchPaginationBackfillAndTagsWithVector(t *testing.T) {
 		}
 	})
 	respTags, err := newTestSearchService(dbTags).Search(context.Background(), dto.SearchRequest{
-		Query:          "unrelated_keyword",
-		QueryEmbedding: &qVec,
-		Tags:           []string{"postgres"},
-		TopK:           10,
-		VecWeight:      0.7,
-		TextWeight:     0.3,
+		Query:      "unrelated_keyword",
+		Tags:       []string{"postgres"},
+		TopK:       10,
+		VecWeight:  0.7,
+		TextWeight: 0.3,
 	}, now)
 	if err != nil || len(respTags.Items) != 1 || respTags.Items[0].Memory.ID != mTaggedVec {
-		t.Fatalf("tags + query_embedding 必须支持在标签集内做向量召回: resp=%+v err=%v", respTags, err)
+		t.Fatalf("tags + query 必须支持在标签集内做向量召回: resp=%+v err=%v", respTags, err)
 	}
 }

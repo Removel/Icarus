@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/read/dto"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/read/scorer"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/channel"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/entity"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/event"
@@ -20,6 +23,7 @@ import (
 )
 
 type SearchService struct {
+	embedder  util.Embedder
 	db        *gorm.DB
 	memory    *memory.MemoryService
 	channel   *channel.ChannelService
@@ -39,8 +43,9 @@ func NewSearchService(
 	entitySvc *entity.EntityService,
 	knowledgeSvc *knowledge.KnowledgeService,
 	linkSvc *link.LinkService,
+	embedder util.Embedder,
 ) *SearchService {
-	return &SearchService{
+	return &SearchService{embedder: embedder,
 		db: db, memory: memorySvc, channel: channelSvc, event: eventSvc,
 		rule: ruleSvc, entity: entitySvc, knowledge: knowledgeSvc, link: linkSvc,
 	}
@@ -84,6 +89,16 @@ func (s *SearchService) ShallowRecall(ctx context.Context, req dto.ShallowRecall
 	if err := s.available(); err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(req.Query) != "" {
+		vectors, err := util.GenerateEmbeddings(ctx, s.embedder, []string{req.Query})
+		if err != nil {
+			return nil, apperr.WithDetails(err, &dto.ReadError{Stage: "embedding", Outcome: "not_applied", Cause: err})
+		}
+		req.QueryEmbedding = &vectors[0]
+	} else {
+		req.QueryEmbedding = nil
+	}
+
 	if err := s.verifyActiveChannel(ctx, req.ChannelID); err != nil {
 		return nil, err
 	}
@@ -191,6 +206,14 @@ func (s *SearchService) Search(ctx context.Context, req dto.SearchRequest, now t
 	if err := s.available(); err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(req.Query) == "" {
+		return nil, dto.InvalidArgError("memory", nil, "query", "必须提供非空白 query", "提供检索文本", gorm.ErrInvalidData)
+	}
+	vectors, err := util.GenerateEmbeddings(ctx, s.embedder, []string{req.Query})
+	if err != nil {
+		return nil, apperr.WithDetails(err, &dto.ReadError{Stage: "embedding", Outcome: "not_applied", Cause: err})
+	}
+	req.QueryEmbedding = &vectors[0]
 
 	var channelSet map[uuid.UUID]bool
 	var channelMemberList []uuid.UUID

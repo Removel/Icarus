@@ -57,14 +57,14 @@ func TestKnowledgeCreateRequestModels(t *testing.T) {
 
 func TestKnowledgeCreateRequestMetadata(t *testing.T) {
 	var request KnowledgeCreateRequest
-	if err := json.Unmarshal([]byte(`{"title":"知识标题","description":"知识摘要","importance":0.5,"source_trust":0.75,"source":"upload","source_ref":"document-1","decay_days":30,"embedding":[0,0.25,-1]}`), &request); err != nil {
+	if err := json.Unmarshal([]byte(`{"title":"知识标题","description":"知识摘要","importance":0.5,"source_trust":0.75,"source":"upload","source_ref":"document-1","decay_days":30}`), &request); err != nil {
 		t.Fatal(err)
 	}
 	metadata, _, _, err := request.Models()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if metadata.Importance != 0.5 || metadata.SourceTrust != 0.75 || metadata.Source != "upload" || metadata.SourceRef == nil || *metadata.SourceRef != "document-1" || metadata.DecayDays == nil || *metadata.DecayDays != 30 || metadata.Embedding == nil || !reflect.DeepEqual(metadata.Embedding.Slice(), []float32{0, 0.25, -1}) {
+	if metadata.Importance != 0.5 || metadata.SourceTrust != 0.75 || metadata.Source != "upload" || metadata.SourceRef == nil || *metadata.SourceRef != "document-1" || metadata.DecayDays == nil || *metadata.DecayDays != 30 || metadata.Embedding != nil {
 		t.Fatalf("通用元数据未正确转换: %+v", metadata)
 	}
 }
@@ -86,7 +86,7 @@ func TestKnowledgeCreateRequestValidation(t *testing.T) {
 		{"source", ""}, {"source", `" "`}, {"source", `"a\u0000b"`},
 		{"source_ref", `"a\u0000b"`},
 		{"decay_days", ""}, {"decay_days", `0`}, {"decay_days", `-1`}, {"decay_days", `"30"`}, {"decay_days", `1e100`},
-		{"embedding", `[]`}, {"embedding", `[null]`}, {"embedding", `["1"]`}, {"embedding", `[1e100]`}, {"embedding", `{}`},
+		{"embedding", `null`}, {"embedding", `[0.1,0.2]`}, {"embedding", `[]`}, {"embedding", `[null]`}, {"embedding", `["1"]`}, {"embedding", `[1e100]`}, {"embedding", `{}`},
 	} {
 		t.Run(tc.field+"/"+tc.value, func(t *testing.T) {
 			var fields map[string]json.RawMessage

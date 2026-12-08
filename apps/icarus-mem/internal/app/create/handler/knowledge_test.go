@@ -160,10 +160,10 @@ func TestKnowledgeCreateHandlerUnavailable(t *testing.T) {
 	store := &docstore.LocalGitStore{}
 	for _, svc := range []*service.KnowledgeCreateService{
 		nil,
-		service.NewKnowledgeCreateService(nil, mem, know, store, new(testGraphWriter), 5000000000),
-		service.NewKnowledgeCreateService(db, nil, know, store, new(testGraphWriter), 5000000000),
-		service.NewKnowledgeCreateService(db, mem, nil, store, new(testGraphWriter), 5000000000),
-		service.NewKnowledgeCreateService(db, mem, know, nil, new(testGraphWriter), 5000000000),
+		service.NewKnowledgeCreateService(nil, mem, know, store, new(testGraphWriter), 5000000000, testEmbedder{}),
+		service.NewKnowledgeCreateService(db, nil, know, store, new(testGraphWriter), 5000000000, testEmbedder{}),
+		service.NewKnowledgeCreateService(db, mem, nil, store, new(testGraphWriter), 5000000000, testEmbedder{}),
+		service.NewKnowledgeCreateService(db, mem, know, nil, new(testGraphWriter), 5000000000, testEmbedder{}),
 	} {
 		for _, fileFirst := range []bool{false, true} {
 			tmp := filepath.Join(t.TempDir(), "unavailable-tmp")
@@ -197,7 +197,7 @@ func TestKnowledgeCreateHandlerRejectsUnboundedStore(t *testing.T) {
 	for _, limit := range []int64{0, -1} {
 		t.Run(fmt.Sprint(limit), func(t *testing.T) {
 			t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "unused"))
-			svc := service.NewKnowledgeCreateService(&gorm.DB{}, memory.NewMemoryService(memory.NewMemoryRepository(nil)), knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(nil)), knowledgeLimitStore{limit: limit}, new(testGraphWriter), 5000000000)
+			svc := service.NewKnowledgeCreateService(&gorm.DB{}, memory.NewMemoryService(memory.NewMemoryRepository(nil)), knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(nil)), knowledgeLimitStore{limit: limit}, new(testGraphWriter), 5000000000, testEmbedder{})
 			request := knowledgeUpload(t, knowledgePart{name: "file", filename: "a.md", content: "abc"})
 			body := &knowledgeObservedBody{ReadCloser: request.Body}
 			request.Body = body
@@ -233,7 +233,7 @@ func knowledgeHandlerService(t *testing.T, limit int64) (*service.KnowledgeCreat
 	if err != nil {
 		t.Fatal(err)
 	}
-	return service.NewKnowledgeCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(nil)), store, new(testGraphWriter), 5000000000), root
+	return service.NewKnowledgeCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(nil)), store, new(testGraphWriter), 5000000000, testEmbedder{}), root
 }
 
 func TestKnowledgeCreateHandlerWritesBothPartOrders(t *testing.T) {

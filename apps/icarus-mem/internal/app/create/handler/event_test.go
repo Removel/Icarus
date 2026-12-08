@@ -13,7 +13,7 @@ import (
 func TestEventCreateHandler(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	NewEventCreateHandler(service.NewEventCreateService(nil, nil, nil, new(testGraphWriter), 5000000000)).RegisterRoutes(router.Group("/api/app"))
+	NewEventCreateHandler(service.NewEventCreateService(nil, nil, nil, new(testGraphWriter), 5000000000, testEmbedder{})).RegisterRoutes(router.Group("/api/app"))
 	const body = `{"content":"完整事件","importance":0,"source_trust":1,"source":"conversation","decay_days":null}`
 	for _, tc := range []struct {
 		path, body   string

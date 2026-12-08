@@ -9,6 +9,14 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 )
 
+func TestSearchRejectsExternalEmbedding(t *testing.T) {
+	for _, value := range []string{`null`, `[0.1,0.2]`} {
+		if _, err := DecodeSearchRequest(strings.NewReader(`{"query":"PG","query_embedding":` + value + `}`)); err == nil {
+			t.Fatalf("不应接受外部查询向量: %s", value)
+		}
+	}
+}
+
 func TestShallowRecallAndSearchDTO(t *testing.T) {
 	chID := uuid.MustParse("019b6fc0-0000-7000-8000-000000000031")
 
@@ -25,7 +33,7 @@ func TestShallowRecallAndSearchDTO(t *testing.T) {
 		t.Fatal("非法 mode 必须报错")
 	}
 
-	// Search 必须传 query 或 query_embedding 之一
+	// Search 必须传非空 query
 	_, err = DecodeSearchRequest(strings.NewReader(`{}`))
 	code, _, _, _ := apperr.Resolve(err, apperr.CodeMemoryNotFound)
 	if code != apperr.CodeInvalidArgument {
@@ -46,9 +54,9 @@ func TestShallowRecallAndSearchDTO(t *testing.T) {
 		t.Fatalf("权重全 0 期望 100001, got %d", code)
 	}
 
-	// 合法向量 + 关键词 + 权重覆盖
-	valid, err := DecodeSearchRequest(strings.NewReader(`{"query":"PG","query_embedding":[0.1,0.2],"kinds":["event","knowledge"],"tiers":["short"],"tags":["db"],"vec_weight":0.5,"text_weight":0.5,"top_k":15}`))
-	if err != nil || valid.QueryEmbedding == nil || len(valid.Kinds) != 2 || valid.TopK != 15 || valid.VecWeight != 0.5 {
+	// 合法关键词、筛选及权重覆盖
+	valid, err := DecodeSearchRequest(strings.NewReader(`{"query":"PG","kinds":["event","knowledge"],"tiers":["short"],"tags":["db"],"vec_weight":0.5,"text_weight":0.5,"top_k":15}`))
+	if err != nil || valid.QueryEmbedding != nil || len(valid.Kinds) != 2 || valid.TopK != 15 || valid.VecWeight != 0.5 {
 		t.Fatalf("合法 Search 解码失败: valid=%+v err=%v", valid, err)
 	}
 }

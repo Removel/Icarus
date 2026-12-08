@@ -97,23 +97,21 @@ func DecodeShallowRecallRequest(reader io.Reader) (ShallowRecallRequest, error) 
 	if err != nil {
 		return ShallowRecallRequest{}, err
 	}
-	vec, err := decodeOptionalEmbedding("memory", "query_embedding", raw.QueryEmbedding)
-	if err != nil {
-		return ShallowRecallRequest{}, err
+	if len(raw.QueryEmbedding) > 0 {
+		return ShallowRecallRequest{}, InvalidArgError("memory", nil, "query_embedding", "查询向量由后端生成，不允许传入", "移除 query_embedding 字段", gorm.ErrInvalidData)
 	}
 	vw, tw, err := resolveWeights("memory", raw.VecWeight, raw.TextWeight)
 	if err != nil {
 		return ShallowRecallRequest{}, err
 	}
 	return ShallowRecallRequest{
-		ChannelID:      chID,
-		Mode:           raw.Mode,
-		Query:          query,
-		QueryEmbedding: vec,
-		TopK:           topK,
-		ExpandHops:     expandHops,
-		VecWeight:      vw,
-		TextWeight:     tw,
+		ChannelID:  chID,
+		Mode:       raw.Mode,
+		Query:      query,
+		TopK:       topK,
+		ExpandHops: expandHops,
+		VecWeight:  vw,
+		TextWeight: tw,
 	}, nil
 }
 
@@ -137,12 +135,11 @@ func DecodeSearchRequest(reader io.Reader) (SearchRequest, error) {
 	if err != nil {
 		return SearchRequest{}, err
 	}
-	vec, err := decodeOptionalEmbedding("memory", "query_embedding", raw.QueryEmbedding)
-	if err != nil {
-		return SearchRequest{}, err
+	if len(raw.QueryEmbedding) > 0 {
+		return SearchRequest{}, InvalidArgError("memory", nil, "query_embedding", "查询向量由后端生成，不允许传入", "移除 query_embedding 字段", gorm.ErrInvalidData)
 	}
-	if query == "" && vec == nil {
-		return SearchRequest{}, InvalidArgError("memory", nil, "query", "query 与 query_embedding 至少提供一个", "提供非空白检索词或有效向量", gorm.ErrInvalidData)
+	if query == "" {
+		return SearchRequest{}, InvalidArgError("memory", nil, "query", "必须提供非空白 query", "提供检索文本", gorm.ErrInvalidData)
 	}
 
 	kinds, err := decodeEnumSlice("memory", "kinds", raw.Kinds, map[string]bool{"event": true, "rule": true, "entity": true, "knowledge": true})
@@ -196,7 +193,6 @@ func DecodeSearchRequest(reader io.Reader) (SearchRequest, error) {
 	}
 	return SearchRequest{
 		Query:           query,
-		QueryEmbedding:  vec,
 		Kinds:           kinds,
 		ChannelID:       chID,
 		Tiers:           tiers,

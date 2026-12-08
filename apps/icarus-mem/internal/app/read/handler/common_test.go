@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -46,7 +47,17 @@ func newReadHandlerTestRouter(t *testing.T, db *gorm.DB, docStore docstore.Docum
 	lnSvc := link.NewLinkService(link.NewLinkRepository(db))
 
 	NewReadHandler(service.NewReadService(db, memSvc, evSvc, ruSvc, enSvc, knSvc, lnSvc, docStore)).RegisterRoutes(app)
-	NewSearchHandler(service.NewSearchService(db, memSvc, chSvc, evSvc, ruSvc, enSvc, knSvc, lnSvc)).RegisterRoutes(app)
+	NewSearchHandler(service.NewSearchService(db, memSvc, chSvc, evSvc, ruSvc, enSvc, knSvc, lnSvc, testEmbedder{})).RegisterRoutes(app)
 	NewGraphReadHandler(service.NewGraphReadService(db, memSvc, chSvc, evSvc, ruSvc, enSvc, knSvc, lnSvc)).RegisterRoutes(app)
 	return r
+}
+
+type testEmbedder struct{}
+
+func (testEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	result := make([][]float32, len(texts))
+	for i := range texts {
+		result[i] = []float32{1, 0, 0}
+	}
+	return result, nil
 }

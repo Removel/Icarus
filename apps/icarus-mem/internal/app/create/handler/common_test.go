@@ -43,3 +43,13 @@ func (*testGraphWriter) Exec(context.Context, string, map[string]any) (*falkordb
 		[]any{"Nodes deleted: 1", "Relationships deleted: 1"},
 	})
 }
+
+type testEmbedder struct{}
+
+func (testEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	result := make([][]float32, len(texts))
+	for i := range texts {
+		result[i] = []float32{1, 2, 3}
+	}
+	return result, nil
+}

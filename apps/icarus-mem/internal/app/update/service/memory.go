@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +20,7 @@ import (
 )
 
 type MemoryUpdateService struct {
+	embedder     util.Embedder
 	graph        graphstore.Writer
 	graphTimeout time.Duration
 	db           *gorm.DB
@@ -34,9 +36,9 @@ func NewMemoryUpdateService(
 	eventSvc *event.EventService,
 	ruleSvc *rule.RuleService,
 	entitySvc *entity.EntityService,
-	graph graphstore.Writer, graphTimeout time.Duration,
+	graph graphstore.Writer, graphTimeout time.Duration, embedder util.Embedder,
 ) *MemoryUpdateService {
-	return &MemoryUpdateService{graph: graph, graphTimeout: graphTimeout,
+	return &MemoryUpdateService{embedder: embedder, graph: graph, graphTimeout: graphTimeout,
 		db: db, memory: memorySvc, event: eventSvc, rule: ruleSvc, entity: entitySvc,
 	}
 }
@@ -93,7 +95,7 @@ func (s *MemoryUpdateService) UpdateEvents(ctx context.Context, plans []dto.Even
 	for i, p := range plans {
 		ids[i] = p.ID
 		if len(p.MemoryFields) > 0 {
-			memUpdates[p.ID] = p.MemoryFields
+			memUpdates[p.ID] = maps.Clone(p.MemoryFields)
 		}
 		if len(p.DetailFields) > 0 {
 			detailUpdates[p.ID] = p.DetailFields
@@ -104,6 +106,28 @@ func (s *MemoryUpdateService) UpdateEvents(ctx context.Context, plans []dto.Even
 	err := runUpdateTx(ctx, s.db, "event", func() []uuid.UUID { return ids }, func(tx *gorm.DB) error {
 		if err := s.lockAndCheckKind(ctx, tx, "event", ids); err != nil {
 			return err
+		}
+		if len(detailUpdates) > 0 {
+			existing, err := s.event.GetBatch(ctx, tx, ids)
+			if err != nil {
+				return err
+			}
+			var changedIDs []uuid.UUID
+			var texts []string
+			for _, item := range existing {
+				fields, ok := detailUpdates[item.MemoryID]
+				if !ok {
+					continue
+				}
+				text := updatedEventText(item, fields)
+				if text != util.EventText(item) {
+					changedIDs = append(changedIDs, item.MemoryID)
+					texts = append(texts, text)
+				}
+			}
+			if err := setEmbeddingUpdates(ctx, s.embedder, changedIDs, texts, memUpdates); err != nil {
+				return err
+			}
 		}
 		if len(memUpdates) > 0 {
 			if err := s.memory.UpdateBatch(ctx, tx, memUpdates); err != nil {
@@ -171,7 +195,7 @@ func (s *MemoryUpdateService) UpdateRules(ctx context.Context, plans []dto.RuleU
 	for i, p := range plans {
 		ids[i] = p.ID
 		if len(p.MemoryFields) > 0 {
-			memUpdates[p.ID] = p.MemoryFields
+			memUpdates[p.ID] = maps.Clone(p.MemoryFields)
 		}
 		if len(p.DetailFields) > 0 {
 			detailUpdates[p.ID] = p.DetailFields
@@ -182,6 +206,28 @@ func (s *MemoryUpdateService) UpdateRules(ctx context.Context, plans []dto.RuleU
 	err := runUpdateTx(ctx, s.db, "rule", func() []uuid.UUID { return ids }, func(tx *gorm.DB) error {
 		if err := s.lockAndCheckKind(ctx, tx, "rule", ids); err != nil {
 			return err
+		}
+		if len(detailUpdates) > 0 {
+			existing, err := s.rule.GetBatch(ctx, tx, ids)
+			if err != nil {
+				return err
+			}
+			var changedIDs []uuid.UUID
+			var texts []string
+			for _, item := range existing {
+				fields, ok := detailUpdates[item.MemoryID]
+				if !ok {
+					continue
+				}
+				text := updatedRuleText(item, fields)
+				if text != util.RuleText(item) {
+					changedIDs = append(changedIDs, item.MemoryID)
+					texts = append(texts, text)
+				}
+			}
+			if err := setEmbeddingUpdates(ctx, s.embedder, changedIDs, texts, memUpdates); err != nil {
+				return err
+			}
 		}
 		if len(memUpdates) > 0 {
 			if err := s.memory.UpdateBatch(ctx, tx, memUpdates); err != nil {
@@ -249,7 +295,7 @@ func (s *MemoryUpdateService) UpdateEntities(ctx context.Context, plans []dto.En
 	for i, p := range plans {
 		ids[i] = p.ID
 		if len(p.MemoryFields) > 0 {
-			memUpdates[p.ID] = p.MemoryFields
+			memUpdates[p.ID] = maps.Clone(p.MemoryFields)
 		}
 		if len(p.DetailFields) > 0 {
 			detailUpdates[p.ID] = p.DetailFields
@@ -287,6 +333,23 @@ func (s *MemoryUpdateService) UpdateEntities(ctx context.Context, plans []dto.En
 		if len(nodeIssues) > 0 {
 			det := &dto.UpdateError{Stage: "validate", Outcome: "rolled_back", Issues: nodeIssues, Cause: gorm.ErrInvalidData}
 			return apperr.WithDetails(apperr.New(apperr.CodeInvalidArgument, "参数错误", gorm.ErrInvalidData), det)
+		}
+
+		var changedIDs []uuid.UUID
+		var texts []string
+		for _, item := range existingDetails {
+			fields, ok := detailUpdates[item.MemoryID]
+			if !ok {
+				continue
+			}
+			text := updatedEntityText(item, fields)
+			if text != util.EntityText(item) {
+				changedIDs = append(changedIDs, item.MemoryID)
+				texts = append(texts, text)
+			}
+		}
+		if err := setEmbeddingUpdates(ctx, s.embedder, changedIDs, texts, memUpdates); err != nil {
+			return err
 		}
 
 		if len(memUpdates) > 0 {

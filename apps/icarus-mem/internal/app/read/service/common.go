@@ -4,7 +4,7 @@ package service
 import (
 	"context"
 	"fmt"
-	"strings"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -123,14 +123,9 @@ func hydrateDetails(
 			return nil, err
 		}
 		for _, item := range rows {
-			var parts []string
-			parts = append(parts, item.Content)
-			if item.TimeText != nil {
-				parts = append(parts, *item.TimeText)
-			}
 			out[item.MemoryID] = hydratedDetail{
 				Detail:  event.NewEventResponse(item),
-				TextDoc: strings.Join(parts, " "),
+				TextDoc: util.EventText(item),
 			}
 		}
 	}
@@ -141,14 +136,9 @@ func hydrateDetails(
 			return nil, err
 		}
 		for _, item := range rows {
-			var parts []string
-			parts = append(parts, item.Content)
-			if item.Condition != nil {
-				parts = append(parts, *item.Condition)
-			}
 			out[item.MemoryID] = hydratedDetail{
 				Detail:  rule.NewRuleResponse(item),
-				TextDoc: strings.Join(parts, " "),
+				TextDoc: util.RuleText(item),
 			}
 		}
 	}
@@ -159,22 +149,9 @@ func hydrateDetails(
 			return nil, err
 		}
 		for _, item := range rows {
-			var parts []string
-			if item.EntityType != nil {
-				parts = append(parts, *item.EntityType)
-			}
-			if item.Name != nil {
-				parts = append(parts, *item.Name)
-			}
-			if item.AttrKey != nil {
-				parts = append(parts, *item.AttrKey)
-			}
-			if len(item.AttrValue) > 0 {
-				parts = append(parts, string(item.AttrValue))
-			}
 			out[item.MemoryID] = hydratedDetail{
 				Detail:  entity.NewEntityResponse(item),
-				TextDoc: strings.Join(parts, " "),
+				TextDoc: util.EntityText(item),
 			}
 		}
 	}
@@ -185,11 +162,9 @@ func hydrateDetails(
 			return nil, err
 		}
 		for _, item := range rows {
-			parts := []string{item.Title, item.Description}
-			parts = append(parts, item.Tags...)
 			out[item.MemoryID] = hydratedDetail{
 				Detail:  knowledge.NewKnowledgeResponse(item),
-				TextDoc: strings.Join(parts, " "),
+				TextDoc: util.KnowledgeText(item),
 			}
 		}
 	}

@@ -48,19 +48,38 @@ func TestKnowledgeUpdateMetadataAndFileReplace(t *testing.T) {
 
 	// 1. 纯元数据批量更新：即使 docStore == nil 也能成功
 	dbMeta, txMeta := newUpdateTestDB(t)
+	metaTitle := "旧标题"
+	savedEmbedding := false
 	_ = dbMeta.Callback().Query().After("gorm:query").Register("test:kmq", func(d *gorm.DB) {
 		switch dest := d.Statement.Dest.(type) {
 		case *[]memory.Memory:
 			*dest = []memory.Memory{{ID: m1, Kind: "knowledge", Status: "active"}}
 		case *[]knowledge.Knowledge:
-			*dest = []knowledge.Knowledge{{MemoryID: m1, Title: "新标题", DocumentPath: docRel}}
+			*dest = []knowledge.Knowledge{{MemoryID: m1, Title: metaTitle, Description: "保留摘要", DocumentPath: docRel}}
 		}
 	})
-	_ = dbMeta.Callback().Update().After("gorm:update").Register("test:kmu", func(d *gorm.DB) { d.RowsAffected = 1 })
-	respBatch, err := newTestKnowledgeUpdateService(dbMeta, nil).UpdateBatch(context.Background(), []dto.KnowledgeUpdatePlan{
+	_ = dbMeta.Callback().Update().After("gorm:update").Register("test:kmu", func(d *gorm.DB) {
+		d.RowsAffected = 1
+		if fields, ok := d.Statement.Dest.(map[string]any); ok {
+			if _, ok := fields["embedding"]; ok {
+				savedEmbedding = true
+			}
+			if title, ok := fields["title"].(string); ok {
+				metaTitle = title
+			}
+		}
+	})
+	svcMeta := newTestKnowledgeUpdateService(dbMeta, nil)
+	svcMeta.embedder = embedFunc(func(_ context.Context, texts []string) ([][]float32, error) {
+		if len(texts) != 1 || texts[0] != "新标题 保留摘要" {
+			t.Fatalf("知识更新未保留原摘要: %v", texts)
+		}
+		return [][]float32{{1, 2}}, nil
+	})
+	respBatch, err := svcMeta.UpdateBatch(context.Background(), []dto.KnowledgeUpdatePlan{
 		{ID: m1, MemoryFields: map[string]any{}, DetailFields: map[string]any{"title": "新标题"}},
 	})
-	if err != nil || txMeta.commits != 1 || len(respBatch) != 1 || respBatch[0].Knowledge.Title != "新标题" {
+	if err != nil || !savedEmbedding || txMeta.commits != 1 || len(respBatch) != 1 || respBatch[0].Knowledge.Title != "新标题" {
 		t.Fatalf("纯元数据批量更新失败: resp=%+v err=%v tx=%+v", respBatch, err, txMeta)
 	}
 

@@ -18,6 +18,7 @@ import (
 )
 
 type RuleCreateService struct {
+	embedder     util.Embedder
 	graph        graphstore.Writer
 	graphTimeout time.Duration
 	db           *gorm.DB
@@ -26,9 +27,9 @@ type RuleCreateService struct {
 }
 
 func NewRuleCreateService(db *gorm.DB, memoryService *memory.MemoryService, ruleService *rule.RuleService,
-	graph graphstore.Writer, graphTimeout time.Duration,
+	graph graphstore.Writer, graphTimeout time.Duration, embedder util.Embedder,
 ) *RuleCreateService {
-	return &RuleCreateService{graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, rule: ruleService}
+	return &RuleCreateService{embedder: embedder, graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, rule: ruleService}
 }
 
 func (s *RuleCreateService) CreateRule(ctx context.Context, request dto.RuleCreateRequest) (*dto.RuleCreateResponse, error) {
@@ -77,7 +78,18 @@ func (s *RuleCreateService) write(ctx context.Context, metadata []memory.Memory,
 	if s == nil || s.graph == nil || s.rule == nil {
 		return nil, utils.UnavailableCreate("rule")
 	}
-	err := utils.WriteCreate(ctx, s.db, s.memory, "rule", metadata, batch, func(tx *gorm.DB, i int, id uuid.UUID) error {
+	texts := make([]string, len(details))
+	for i, detail := range details {
+		texts[i] = util.RuleText(detail)
+	}
+	vectors, err := util.GenerateEmbeddings(ctx, s.embedder, texts)
+	if err != nil {
+		return nil, utils.WithCreateDetails(&dto.CreateError{Stage: "embedding", Outcome: "not_applied", Cause: err})
+	}
+	for i := range metadata {
+		metadata[i].Embedding = &vectors[i]
+	}
+	err = utils.WriteCreate(ctx, s.db, s.memory, "rule", metadata, batch, func(tx *gorm.DB, i int, id uuid.UUID) error {
 		details[i].MemoryID = id
 		return s.rule.Create(ctx, tx, &details[i])
 	})

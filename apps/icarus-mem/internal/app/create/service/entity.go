@@ -18,6 +18,7 @@ import (
 )
 
 type EntityCreateService struct {
+	embedder     util.Embedder
 	graph        graphstore.Writer
 	graphTimeout time.Duration
 	db           *gorm.DB
@@ -26,9 +27,9 @@ type EntityCreateService struct {
 }
 
 func NewEntityCreateService(db *gorm.DB, memoryService *memory.MemoryService, entityService *entity.EntityService,
-	graph graphstore.Writer, graphTimeout time.Duration,
+	graph graphstore.Writer, graphTimeout time.Duration, embedder util.Embedder,
 ) *EntityCreateService {
-	return &EntityCreateService{graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, entity: entityService}
+	return &EntityCreateService{embedder: embedder, graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, entity: entityService}
 }
 
 func (s *EntityCreateService) CreateEntity(ctx context.Context, request dto.EntityCreateRequest) (*dto.EntityCreateResponse, error) {
@@ -77,7 +78,18 @@ func (s *EntityCreateService) write(ctx context.Context, metadata []memory.Memor
 	if s == nil || s.graph == nil || s.entity == nil {
 		return nil, utils.UnavailableCreate("entity")
 	}
-	err := utils.WriteCreate(ctx, s.db, s.memory, "entity", metadata, batch, func(tx *gorm.DB, i int, id uuid.UUID) error {
+	texts := make([]string, len(details))
+	for i, detail := range details {
+		texts[i] = util.EntityText(detail)
+	}
+	vectors, err := util.GenerateEmbeddings(ctx, s.embedder, texts)
+	if err != nil {
+		return nil, utils.WithCreateDetails(&dto.CreateError{Stage: "embedding", Outcome: "not_applied", Cause: err})
+	}
+	for i := range metadata {
+		metadata[i].Embedding = &vectors[i]
+	}
+	err = utils.WriteCreate(ctx, s.db, s.memory, "entity", metadata, batch, func(tx *gorm.DB, i int, id uuid.UUID) error {
 		details[i].MemoryID = id
 		return s.entity.Create(ctx, tx, &details[i])
 	})

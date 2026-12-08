@@ -28,7 +28,7 @@ func entityTestRequest(attribute bool) dto.EntityCreateRequest {
 func TestEntityCreateServiceWrites(t *testing.T) {
 	for _, batch := range []bool{false, true} {
 		db, tx := createTestDB(t)
-		svc := NewEntityCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), entity.NewEntityService(entity.NewEntityRepository(nil)), new(testGraphWriter), 5000000000)
+		svc := NewEntityCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), entity.NewEntityService(entity.NewEntityRepository(nil)), new(testGraphWriter), 5000000000, testEmbedder{})
 		writes := 0
 		if err := db.Callback().Create().After("gorm:create").Register("test:entity_tx", func(db *gorm.DB) {
 			if db.Statement.ConnPool != tx {
@@ -68,7 +68,7 @@ func TestEntityCreateServiceWrites(t *testing.T) {
 
 func TestEntityCreateServiceFailure(t *testing.T) {
 	db, tx := createTestDB(t)
-	svc := NewEntityCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), entity.NewEntityService(entity.NewEntityRepository(nil)), new(testGraphWriter), 5000000000)
+	svc := NewEntityCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), entity.NewEntityService(entity.NewEntityRepository(nil)), new(testGraphWriter), 5000000000, testEmbedder{})
 	bad := entityTestRequest(true)
 	bad.AttrValue = nil
 	if _, err := svc.CreateEntityBatch(context.Background(), []dto.EntityCreateRequest{entityTestRequest(false), bad}); err == nil || tx.begins != 0 {

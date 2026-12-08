@@ -21,7 +21,7 @@ func ruleTestRequest() dto.RuleCreateRequest {
 func TestRuleCreateServiceWrites(t *testing.T) {
 	for _, batch := range []bool{false, true} {
 		db, tx := createTestDB(t)
-		svc := NewRuleCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), rule.NewRuleService(rule.NewRuleRepository(nil)), new(testGraphWriter), 5000000000)
+		svc := NewRuleCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), rule.NewRuleService(rule.NewRuleRepository(nil)), new(testGraphWriter), 5000000000, testEmbedder{})
 		writes := 0
 		if err := db.Callback().Create().After("gorm:create").Register("test:rule_tx", func(db *gorm.DB) {
 			if db.Statement.ConnPool != tx {
@@ -58,7 +58,7 @@ func TestRuleCreateServiceWrites(t *testing.T) {
 
 func TestRuleCreateServiceFailure(t *testing.T) {
 	db, tx := createTestDB(t)
-	svc := NewRuleCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), rule.NewRuleService(rule.NewRuleRepository(nil)), new(testGraphWriter), 5000000000)
+	svc := NewRuleCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), rule.NewRuleService(rule.NewRuleRepository(nil)), new(testGraphWriter), 5000000000, testEmbedder{})
 	bad := ruleTestRequest()
 	bad.Content = " "
 	if _, err := svc.CreateRuleBatch(context.Background(), []dto.RuleCreateRequest{ruleTestRequest(), bad}); err == nil || tx.begins != 0 {

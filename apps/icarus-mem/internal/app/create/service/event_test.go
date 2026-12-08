@@ -20,7 +20,7 @@ func eventTestService(t *testing.T) (*EventCreateService, *gorm.DB, *createTestT
 	t.Helper()
 	db, tx := createTestDB(t)
 	// nil 基础连接使丢失调用方事务的问题直接暴露。
-	return NewEventCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), event.NewEventService(event.NewEventRepository(nil)), new(testGraphWriter), 5000000000), db, tx
+	return NewEventCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), event.NewEventService(event.NewEventRepository(nil)), new(testGraphWriter), 5000000000, testEmbedder{}), db, tx
 }
 
 func eventTestRequest() dto.EventCreateRequest {
@@ -55,6 +55,9 @@ func TestEventCreateServiceWrites(t *testing.T) {
 			results = []dto.EventCreateResponse{*result}
 		}
 		for _, result := range results {
+			if result.Memory.Embedding == nil || result.Memory.Embedding.Slice()[0] != 1 {
+				t.Fatalf("创建未保存后端向量: %+v", result.Memory)
+			}
 			if result.Memory.ID.Version() != 7 || result.Event.MemoryID != result.Memory.ID || result.Memory.Tier != "short" {
 				t.Fatalf("主副表身份或类型策略错误: %+v", result)
 			}
@@ -65,6 +68,18 @@ func TestEventCreateServiceWrites(t *testing.T) {
 		if writes != len(results)*2 || tx.begins != 1 || tx.commits != 1 || tx.rollbacks != 0 {
 			t.Fatalf("双写或事务生命周期错误: writes=%d, tx=%+v", writes, tx)
 		}
+	}
+}
+
+func TestCreateEmbeddingFailureNotApplied(t *testing.T) {
+	svc, _, tx := eventTestService(t)
+	svc.embedder = embedFunc(func(context.Context, []string) ([][]float32, error) {
+		return nil, apperr.New(apperr.CodeServiceUnavailable, "生成失败", nil)
+	})
+	_, err := svc.CreateEventBatch(context.Background(), []dto.EventCreateRequest{eventTestRequest(), eventTestRequest()})
+	var failure *dto.CreateError
+	if err == nil || tx.begins != 0 || !errors.As(err, &failure) || failure.Stage != "embedding" || failure.Outcome != "not_applied" {
+		t.Fatalf("生成失败不得落库: %v tx=%+v", err, tx)
 	}
 }
 
@@ -144,7 +159,7 @@ func TestEventCreateServiceGraphResultAfterCommit(t *testing.T) {
 		if failGraph {
 			g.err = errors.New("private graph address")
 		}
-		svc := NewEventCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(db)), event.NewEventService(event.NewEventRepository(db)), g, 5*time.Second)
+		svc := NewEventCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(db)), event.NewEventService(event.NewEventRepository(db)), g, 5*time.Second, testEmbedder{})
 		_, err := svc.CreateEvent(context.Background(), eventTestRequest())
 		if g.calls != 1 || tx.rollbacks != 0 {
 			t.Fatalf("业务不得重试或回滚已提交 PG: calls=%d tx=%+v", g.calls, tx)
@@ -165,7 +180,7 @@ func TestEventCreateServiceCommitUnknownSkipsGraph(t *testing.T) {
 	db, tx := createTestDB(t)
 	tx.commitError = errors.New("lost commit reply")
 	g := &testGraphWriter{}
-	svc := NewEventCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(db)), event.NewEventService(event.NewEventRepository(db)), g, time.Second)
+	svc := NewEventCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(db)), event.NewEventService(event.NewEventRepository(db)), g, time.Second, testEmbedder{})
 	if _, err := svc.CreateEvent(context.Background(), eventTestRequest()); err == nil || g.calls != 0 {
 		t.Fatalf("Commit unknown 不得写图: %v calls=%d", err, g.calls)
 	}

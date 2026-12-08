@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ type UploadedKnowledgeFile struct {
 }
 
 type KnowledgeUpdateService struct {
+	embedder     util.Embedder
 	graph        graphstore.Writer
 	graphTimeout time.Duration
 	db           *gorm.DB
@@ -40,9 +42,9 @@ func NewKnowledgeUpdateService(
 	memorySvc *memory.MemoryService,
 	knowledgeSvc *knowledge.KnowledgeService,
 	docStore docstore.DocumentStore,
-	graph graphstore.Writer, graphTimeout time.Duration,
+	graph graphstore.Writer, graphTimeout time.Duration, embedder util.Embedder,
 ) *KnowledgeUpdateService {
-	return &KnowledgeUpdateService{graph: graph, graphTimeout: graphTimeout,
+	return &KnowledgeUpdateService{embedder: embedder, graph: graph, graphTimeout: graphTimeout,
 		db: db, memory: memorySvc, knowledge: knowledgeSvc, docStore: docStore,
 	}
 }
@@ -75,7 +77,7 @@ func (s *KnowledgeUpdateService) UpdateBatch(ctx context.Context, plans []dto.Kn
 	for i, p := range plans {
 		ids[i] = p.ID
 		if len(p.MemoryFields) > 0 {
-			memUpdates[p.ID] = p.MemoryFields
+			memUpdates[p.ID] = maps.Clone(p.MemoryFields)
 		}
 		if len(p.DetailFields) > 0 {
 			detailUpdates[p.ID] = p.DetailFields
@@ -110,6 +112,16 @@ func (s *KnowledgeUpdateService) UpdateBatch(ctx context.Context, plans []dto.Kn
 		if len(mismatch) > 0 {
 			det := &dto.UpdateError{Stage: "validate", Outcome: "rolled_back", Issues: mismatch, Cause: gorm.ErrInvalidData}
 			return apperr.WithDetails(apperr.New(apperr.CodeMemoryKindMismatch, "记忆类型不匹配", gorm.ErrInvalidData), det)
+		}
+
+		if len(detailUpdates) > 0 {
+			rows, err := s.knowledge.GetBatch(ctx, tx, ids)
+			if err != nil {
+				return err
+			}
+			if err := s.prepareEmbeddingUpdates(ctx, rows, detailUpdates, memUpdates); err != nil {
+				return err
+			}
 		}
 
 		if len(memUpdates) > 0 {
@@ -309,13 +321,18 @@ func (s *KnowledgeUpdateService) UpdateOne(ctx context.Context, plan dto.Knowled
 		return nil, rollbackWithDoc("validate", "knowledge 副表记录缺失", wrapSubtableUpdateErr(gorm.ErrRecordNotFound))
 	}
 
+	memUpdates := map[uuid.UUID]map[string]any{plan.ID: maps.Clone(plan.MemoryFields)}
+	if err := s.prepareEmbeddingUpdates(ctx, kRows, map[uuid.UUID]map[string]any{plan.ID: plan.DetailFields}, memUpdates); err != nil {
+		return nil, rollbackWithDoc("embedding", "知识向量生成失败", err)
+	}
+	memoryFields := memUpdates[plan.ID]
 	savedDoc, err := session.Commit(ctx, kRows[0].DocumentPath, staged)
 	if err != nil {
 		return nil, rollbackWithDoc("write_document", "知识文档替换提交失败", apperr.New(apperr.CodeDocumentStoreError, "知识文档存储异常", err))
 	}
 
-	if len(plan.MemoryFields) > 0 {
-		if err := s.memory.Update(ctx, tx, plan.ID, plan.MemoryFields); err != nil {
+	if len(memoryFields) > 0 {
+		if err := s.memory.Update(ctx, tx, plan.ID, memoryFields); err != nil {
 			return nil, rollbackWithDoc("update_memory", "更新 memory 元数据失败", err)
 		}
 	}
@@ -377,4 +394,21 @@ func (s *KnowledgeUpdateService) RunDomainWrite(ctx context.Context, ids func() 
 	return util.RunDomainWrite(ctx, s.db, s.graphTimeout, "knowledge", ids, write, func(graphCtx context.Context, targets []uuid.UUID) error {
 		return util.WriteMemoryNodes(graphCtx, s.db, s.graph, targets)
 	}, false)
+}
+
+func (s *KnowledgeUpdateService) prepareEmbeddingUpdates(ctx context.Context, rows []knowledge.Knowledge, details, updates map[uuid.UUID]map[string]any) error {
+	var changedIDs []uuid.UUID
+	var texts []string
+	for _, item := range rows {
+		fields, ok := details[item.MemoryID]
+		if !ok || len(fields) == 0 {
+			continue
+		}
+		text := updatedKnowledgeText(item, fields)
+		if text != util.KnowledgeText(item) {
+			changedIDs = append(changedIDs, item.MemoryID)
+			texts = append(texts, text)
+		}
+	}
+	return setEmbeddingUpdates(ctx, s.embedder, changedIDs, texts, updates)
 }

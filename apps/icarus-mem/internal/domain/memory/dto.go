@@ -26,7 +26,7 @@ type MemoryResponse struct {
 	UseCount    int32            `json:"use_count"`
 	CreatedAt   time.Time        `json:"created_at"`
 	UpdatedAt   time.Time        `json:"updated_at"`
-	Embedding   *pgvector.Vector `json:"embedding"`
+	Embedding   *pgvector.Vector `json:"embedding"` // 仅识别并拒绝旧客户端输入。
 }
 
 type MemoryListResponse struct {
@@ -61,7 +61,7 @@ type MemoryCreateRequest struct {
 	Source      string          `json:"source" binding:"required"`
 	SourceRef   *string         `json:"source_ref"`
 	DecayDays   json.RawMessage `json:"decay_days" binding:"required"`
-	Embedding   json.RawMessage `json:"embedding"`
+	Embedding   json.RawMessage `json:"embedding"` // 仅识别并拒绝旧客户端输入。
 }
 
 // Validate 补充 binding 标签不能表达的空白和可空值校验。
@@ -72,7 +72,10 @@ func (r MemoryCreateRequest) Validate() error {
 	if err := ValidateDecayDays(r.DecayDays); err != nil {
 		return err
 	}
-	return ValidateEmbedding(r.Embedding)
+	if len(r.Embedding) > 0 {
+		return errors.New("embedding 由后端生成，不允许传入")
+	}
+	return nil
 }
 
 // Model 将单表新建请求转为元数据；不自动创建副表或生成 embedding。
@@ -90,16 +93,6 @@ func (r MemoryCreateRequest) Model() (*Memory, error) {
 	if err := json.Unmarshal(r.DecayDays, &item.DecayDays); err != nil {
 		return nil, err
 	}
-	if len(r.Embedding) > 0 {
-		var values []float32
-		if err := json.Unmarshal(r.Embedding, &values); err != nil {
-			return nil, err
-		}
-		if values != nil {
-			vector := pgvector.NewVector(values)
-			item.Embedding = &vector
-		}
-	}
 	return item, nil
 }
 
@@ -114,7 +107,7 @@ type MemoryUpdateRequest struct {
 	Source      *string         `json:"source"`
 	SourceRef   json.RawMessage `json:"source_ref"`
 	DecayDays   json.RawMessage `json:"decay_days"`
-	Embedding   json.RawMessage `json:"embedding"`
+	Embedding   json.RawMessage `json:"embedding"` // 仅识别并拒绝旧客户端输入。
 }
 
 // Validate 拒绝空更新，并校验允许显式清空的字段。
@@ -135,7 +128,10 @@ func (r MemoryUpdateRequest) Validate() error {
 	if err := ValidateDecayDays(r.DecayDays); err != nil {
 		return err
 	}
-	return ValidateEmbedding(r.Embedding)
+	if len(r.Embedding) > 0 {
+		return errors.New("embedding 由后端生成，不允许传入")
+	}
+	return nil
 }
 
 // Fields 转换为 repo 的部分更新参数，保留零值和显式 NULL，不包含未传字段。
@@ -166,17 +162,6 @@ func (r MemoryUpdateRequest) Fields() (map[string]any, error) {
 				return nil, err
 			}
 			fields[column] = value
-		}
-	}
-	if len(r.Embedding) > 0 {
-		var vector []float32
-		if err := json.Unmarshal(r.Embedding, &vector); err != nil {
-			return nil, err
-		}
-		if vector == nil {
-			fields["embedding"] = nil
-		} else {
-			fields["embedding"] = pgvector.NewVector(vector)
 		}
 	}
 	return fields, nil
@@ -227,24 +212,6 @@ func ValidateDecayDays(raw json.RawMessage) error {
 	var value float32
 	if err := json.Unmarshal(raw, &value); err != nil || value <= 0 {
 		return errors.New("decay_days 必须是有限正数或 null")
-	}
-	return nil
-}
-
-// ValidateEmbedding 校验可空数值数组，不推断模型或向量维度。
-func ValidateEmbedding(raw json.RawMessage) error {
-	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return nil
-	}
-	var elements []json.RawMessage
-	if err := json.Unmarshal(raw, &elements); err != nil || len(elements) == 0 {
-		return errors.New("embedding 必须是非空数值数组或 null")
-	}
-	for _, element := range elements {
-		var value *float32
-		if err := json.Unmarshal(element, &value); err != nil || value == nil {
-			return errors.New("embedding 的元素必须是有限数值")
-		}
 	}
 	return nil
 }

@@ -52,13 +52,13 @@ func newHandlerTestRouter(t *testing.T, db *gorm.DB, docStore docstore.DocumentS
 		event.NewEventService(event.NewEventRepository(db)),
 		rule.NewRuleService(rule.NewRuleRepository(db)),
 		entity.NewEntityService(entity.NewEntityRepository(db)),
-		new(testGraphWriter), 5000000000)
+		new(testGraphWriter), 5000000000, testEmbedder{})
 	kUpd := service.NewKnowledgeUpdateService(
 		db,
 		memSvc,
 		knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(db)),
 		docStore,
-		new(testGraphWriter), 5000000000)
+		new(testGraphWriter), 5000000000, testEmbedder{})
 	chUpd := service.NewChannelUpdateService(db, channel.NewChannelService(channel.NewChannelRepository(db)), new(testGraphWriter), 5000000000)
 	lUpd := service.NewLinkUpdateService(
 		db,
@@ -99,4 +99,14 @@ func (*testGraphWriter) Exec(context.Context, string, map[string]any) (*falkordb
 		}}},
 		[]any{"Nodes deleted: 1", "Relationships deleted: 1"},
 	})
+}
+
+type testEmbedder struct{}
+
+func (testEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	result := make([][]float32, len(texts))
+	for i := range texts {
+		result[i] = []float32{1, 2, 3}
+	}
+	return result, nil
 }

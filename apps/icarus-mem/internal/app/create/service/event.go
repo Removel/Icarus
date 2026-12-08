@@ -19,6 +19,7 @@ import (
 )
 
 type EventCreateService struct {
+	embedder     util.Embedder
 	graph        graphstore.Writer
 	graphTimeout time.Duration
 	db           *gorm.DB
@@ -27,9 +28,9 @@ type EventCreateService struct {
 }
 
 func NewEventCreateService(db *gorm.DB, memoryService *memory.MemoryService, eventService *event.EventService,
-	graph graphstore.Writer, graphTimeout time.Duration,
+	graph graphstore.Writer, graphTimeout time.Duration, embedder util.Embedder,
 ) *EventCreateService {
-	return &EventCreateService{graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, event: eventService}
+	return &EventCreateService{embedder: embedder, graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, event: eventService}
 }
 
 func (s *EventCreateService) CreateEvent(ctx context.Context, request dto.EventCreateRequest) (*dto.EventCreateResponse, error) {
@@ -78,7 +79,18 @@ func (s *EventCreateService) write(ctx context.Context, metadata []memory.Memory
 	if s == nil || s.graph == nil || s.event == nil {
 		return nil, utils.UnavailableCreate("event")
 	}
-	err := utils.WriteCreate(ctx, s.db, s.memory, "event", metadata, batch, func(tx *gorm.DB, i int, id uuid.UUID) error {
+	texts := make([]string, len(details))
+	for i, detail := range details {
+		texts[i] = util.EventText(detail)
+	}
+	vectors, err := util.GenerateEmbeddings(ctx, s.embedder, texts)
+	if err != nil {
+		return nil, utils.WithCreateDetails(&dto.CreateError{Stage: "embedding", Outcome: "not_applied", Cause: err})
+	}
+	for i := range metadata {
+		metadata[i].Embedding = &vectors[i]
+	}
+	err = utils.WriteCreate(ctx, s.db, s.memory, "event", metadata, batch, func(tx *gorm.DB, i int, id uuid.UUID) error {
 		details[i].MemoryID = id
 		return s.event.Create(ctx, tx, &details[i])
 	})

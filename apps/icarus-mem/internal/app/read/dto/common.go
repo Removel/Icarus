@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/pgvector/pgvector-go"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
@@ -147,22 +146,6 @@ func decodeUUIDSlice(objectType, fieldPath string, raw json.RawMessage) ([]uuid.
 		ids = append(ids, parsed)
 	}
 	return ids, nil
-}
-
-func decodeOptionalEmbedding(objectType, path string, raw json.RawMessage) (*pgvector.Vector, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, nil
-	}
-	if err := memory.ValidateEmbedding(trimmed); err != nil {
-		return nil, InvalidArgError(objectType, nil, path, err.Error(), "提供有限数值组成的非空浮点数组", gorm.ErrInvalidData)
-	}
-	var vals []float32
-	if err := json.Unmarshal(trimmed, &vals); err != nil || len(vals) == 0 {
-		return nil, InvalidArgError(objectType, nil, path, path+" 必须是非空有限数值数组", "提供有限数值组成的非空浮点数组", gorm.ErrInvalidData)
-	}
-	vec := pgvector.NewVector(vals)
-	return &vec, nil
 }
 
 func decodeOptionalQuery(objectType string, raw *string) (string, error) {

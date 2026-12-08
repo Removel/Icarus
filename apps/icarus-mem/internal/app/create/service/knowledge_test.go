@@ -29,7 +29,7 @@ func knowledgeTestService(t *testing.T) (*KnowledgeCreateService, *gorm.DB, *cre
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewKnowledgeCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(nil)), store, new(testGraphWriter), 5000000000), db, tx, root
+	return NewKnowledgeCreateService(db, memory.NewMemoryService(memory.NewMemoryRepository(nil)), knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(nil)), store, new(testGraphWriter), 5000000000, testEmbedder{}), db, tx, root
 }
 
 func knowledgeTestRequest() dto.KnowledgeCreateRequest {

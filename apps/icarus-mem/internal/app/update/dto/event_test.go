@@ -9,10 +9,19 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 )
 
+func TestEventUpdateRejectsExternalEmbedding(t *testing.T) {
+	id := uuid.MustParse("019b6fc0-0000-7000-8000-000000000011")
+	for _, value := range []string{`null`, `[1,2]`} {
+		if _, err := DecodeEventUpdate(id, strings.NewReader(`{"embedding":`+value+`}`)); err == nil {
+			t.Fatal("不应接受外部向量")
+		}
+	}
+}
+
 func TestEventUpdateDecode(t *testing.T) {
 	id1 := uuid.MustParse("019b6fc0-0000-7000-8000-000000000011")
 
-	plan, err := DecodeEventUpdate(id1, strings.NewReader(`{"status":"active","tier":"mid","importance":0,"decay_days":null,"embedding":null,"content":"新事件","time_text":null,"time_range":null}`))
+	plan, err := DecodeEventUpdate(id1, strings.NewReader(`{"status":"active","tier":"mid","importance":0,"decay_days":null,"content":"新事件","time_text":null,"time_range":null}`))
 	if err != nil {
 		t.Fatalf("合法 event 更新解码失败: %v", err)
 	}

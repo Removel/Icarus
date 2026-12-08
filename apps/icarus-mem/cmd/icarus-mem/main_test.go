@@ -53,7 +53,7 @@ func TestKnowledgeRouteUnavailable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			router := gin.New()
 			router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-			registerRoutes(router, tc.connection, nil, nil, 5000000000)
+			registerRoutes(router, tc.connection, nil, nil, 5000000000, testEmbedder{})
 			request := httptest.NewRequest("POST", "/api/app/knowledge", bytes.NewReader(body.Bytes()))
 			request.Header.Set("Content-Type", form.FormDataContentType())
 			writer := httptest.NewRecorder()
@@ -90,7 +90,7 @@ func TestRecordsRoutesUnavailable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			router := gin.New()
 			router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-			registerRoutes(router, tc.connection, nil, nil, 5000000000)
+			registerRoutes(router, tc.connection, nil, nil, 5000000000, testEmbedder{})
 			writer := httptest.NewRecorder()
 			router.ServeHTTP(writer, httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body)))
 			var result struct {
@@ -110,7 +110,7 @@ func TestRecoveryAndErrorMiddleware(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-	registerRoutes(router, nil, nil, nil, 5000000000)
+	registerRoutes(router, nil, nil, nil, 5000000000, testEmbedder{})
 	router.GET("/panic", func(*gin.Context) { panic("private panic detail") })
 	writer := httptest.NewRecorder()
 	router.ServeHTTP(writer, httptest.NewRequest("GET", "/panic", nil))
@@ -126,7 +126,7 @@ func TestRouteGroups(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-	registerRoutes(router, nil, nil, nil, 5000000000)
+	registerRoutes(router, nil, nil, nil, 5000000000, testEmbedder{})
 	for _, tc := range []struct {
 		method, path, body string
 		status             int
@@ -202,7 +202,7 @@ func TestDeleteRoutesUnavailable(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-	registerRoutes(router, nil, nil, nil, 5000000000)
+	registerRoutes(router, nil, nil, nil, 5000000000, testEmbedder{})
 	for _, tc := range []struct {
 		name, path, body string
 	}{
@@ -230,7 +230,7 @@ func TestUpdateRoutesUnavailable(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
-	registerRoutes(router, nil, nil, nil, 5000000000)
+	registerRoutes(router, nil, nil, nil, 5000000000, testEmbedder{})
 	for _, tc := range []struct {
 		name, method, path, body string
 	}{
@@ -306,7 +306,7 @@ func TestDomainWriteGraphRouteWiring(t *testing.T) {
 	g := &mainGraphWriter{}
 	r := gin.New()
 	r.Use(response.ErrorMiddleware())
-	registerRoutes(r, db, nil, g, time.Second)
+	registerRoutes(r, db, nil, g, time.Second, testEmbedder{})
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("POST", "/api/domain/events", strings.NewReader(`{"memory_id":"`+id.String()+`","content":"路由图写"}`)))
 	if !strings.Contains(w.Body.String(), `"code":0`) || g.calls != 1 || g.props["content"] != "路由图写" {
@@ -319,4 +319,14 @@ func TestNoDatabaseDoesNotOpenGraph(t *testing.T) {
 	if err != nil || client != nil {
 		t.Fatalf("无 PG 时不应连接图: %v %v", client, err)
 	}
+}
+
+type testEmbedder struct{}
+
+func (testEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	result := make([][]float32, len(texts))
+	for i := range texts {
+		result[i] = []float32{1, 2, 3}
+	}
+	return result, nil
 }

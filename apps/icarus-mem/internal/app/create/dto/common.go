@@ -67,8 +67,8 @@ func validateCreateMetadata(r memory.MemoryCreateRequest) []CreateIssue {
 	} else if err := memory.ValidateDecayDays(r.DecayDays); err != nil {
 		add("decay_days", err.Error(), "显式提供有限正数，或 null 表示不衰减")
 	}
-	if err := memory.ValidateEmbedding(r.Embedding); err != nil {
-		add("embedding", err.Error(), "提供有限数值组成的非空数组，或省略／传 null")
+	if len(r.Embedding) > 0 {
+		add("embedding", "embedding 由后端生成，不允许传入", "移除 embedding 字段")
 	}
 	for _, field := range []struct {
 		path  string

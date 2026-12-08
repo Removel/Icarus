@@ -10,6 +10,22 @@ import (
 	"gorm.io/gorm"
 )
 
+type testEmbedder struct{}
+
+func (testEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	result := make([][]float32, len(texts))
+	for i := range texts {
+		result[i] = []float32{1, 2, 3}
+	}
+	return result, nil
+}
+
+type embedFunc func(context.Context, []string) ([][]float32, error)
+
+func (f embedFunc) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return f(ctx, texts)
+}
+
 type testGraphWriter struct {
 	err   error
 	calls int

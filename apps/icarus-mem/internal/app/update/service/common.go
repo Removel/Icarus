@@ -10,7 +10,13 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/update/dto"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/entity"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/event"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/knowledge"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/rule"
+	"gorm.io/datatypes"
 )
 
 func unavailableUpdate(objectType, reason string) error {
@@ -129,6 +135,69 @@ func runUpdateTx(
 		return apperr.WithDetails(err, det)
 	}
 	closed = true
+	return nil
+}
+
+// 合并时只替换已声明的语义字段，保留未修改字段的指针和 JSON 表示。
+func patchedString(current *string, fields map[string]any, key string) *string {
+	value, ok := fields[key]
+	if !ok {
+		return current
+	}
+	if value == nil {
+		return nil
+	}
+	text := value.(string)
+	return &text
+}
+
+func updatedEventText(item event.Event, fields map[string]any) string {
+	if content, ok := fields["content"]; ok {
+		item.Content = content.(string)
+	}
+	item.TimeText = patchedString(item.TimeText, fields, "time_text")
+	return util.EventText(item)
+}
+func updatedRuleText(item rule.Rule, fields map[string]any) string {
+	if content, ok := fields["content"]; ok {
+		item.Content = content.(string)
+	}
+	item.Condition = patchedString(item.Condition, fields, "condition")
+	return util.RuleText(item)
+}
+func updatedEntityText(item entity.Entity, fields map[string]any) string {
+	item.EntityType = patchedString(item.EntityType, fields, "entity_type")
+	item.Name = patchedString(item.Name, fields, "name")
+	item.AttrKey = patchedString(item.AttrKey, fields, "attr_key")
+	if value, ok := fields["attr_value"]; ok {
+		item.AttrValue = value.(datatypes.JSON)
+	}
+	return util.EntityText(item)
+}
+func updatedKnowledgeText(item knowledge.Knowledge, fields map[string]any) string {
+	if title, ok := fields["title"]; ok {
+		item.Title = title.(string)
+	}
+	if description, ok := fields["description"]; ok {
+		item.Description = description.(string)
+	}
+	if tags, ok := fields["tags"]; ok {
+		item.Tags = tags.([]string)
+	}
+	return util.KnowledgeText(item)
+}
+
+func setEmbeddingUpdates(ctx context.Context, embedder util.Embedder, ids []uuid.UUID, texts []string, updates map[uuid.UUID]map[string]any) error {
+	vectors, err := util.GenerateEmbeddings(ctx, embedder, texts)
+	if err != nil {
+		return apperr.WithDetails(err, &dto.UpdateError{Stage: "embedding", Outcome: "rolled_back", Cause: err})
+	}
+	for i, id := range ids {
+		if updates[id] == nil {
+			updates[id] = make(map[string]any)
+		}
+		updates[id]["embedding"] = vectors[i]
+	}
 	return nil
 }
 

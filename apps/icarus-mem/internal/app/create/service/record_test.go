@@ -32,7 +32,7 @@ func newRecordTestService(db *gorm.DB) *RecordCreateService {
 		rule.NewRuleService(rule.NewRuleRepository(nil)),
 		entity.NewEntityService(entity.NewEntityRepository(nil)),
 		link.NewLinkService(link.NewLinkRepository(nil)),
-		new(testGraphWriter), 5000000000)
+		new(testGraphWriter), 5000000000, testEmbedder{})
 }
 
 func TestRecordCreateServiceMixedSuccessAndPureLinks(t *testing.T) {

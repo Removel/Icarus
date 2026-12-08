@@ -20,6 +20,22 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/docstore"
 )
 
+type testEmbedder struct{}
+
+func (testEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	result := make([][]float32, len(texts))
+	for i := range texts {
+		result[i] = []float32{1, 2, 3}
+	}
+	return result, nil
+}
+
+type embedFunc func(context.Context, []string) ([][]float32, error)
+
+func (f embedFunc) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return f(ctx, texts)
+}
+
 type updateTestPool struct {
 	gorm.ConnPool
 	tx *updateTestTx
@@ -60,7 +76,7 @@ func newTestMemoryUpdateService(db *gorm.DB) *MemoryUpdateService {
 		event.NewEventService(event.NewEventRepository(db)),
 		rule.NewRuleService(rule.NewRuleRepository(db)),
 		entity.NewEntityService(entity.NewEntityRepository(db)),
-		new(testGraphWriter), 5000000000)
+		new(testGraphWriter), 5000000000, testEmbedder{})
 }
 
 func newTestKnowledgeUpdateService(db *gorm.DB, docStore docstore.DocumentStore) *KnowledgeUpdateService {
@@ -69,7 +85,7 @@ func newTestKnowledgeUpdateService(db *gorm.DB, docStore docstore.DocumentStore)
 		memory.NewMemoryService(memory.NewMemoryRepository(db)),
 		knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(db)),
 		docStore,
-		new(testGraphWriter), 5000000000)
+		new(testGraphWriter), 5000000000, testEmbedder{})
 }
 
 func newTestChannelUpdateService(db *gorm.DB) *ChannelUpdateService {

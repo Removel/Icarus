@@ -7,7 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"github.com/FalkorDB/falkordb-go/v2"
+	"github.com/Removel/Icarus/apps/icarus-mem/internal/app/util"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
+	embeddingclient "github.com/Removel/Icarus/apps/icarus-mem/internal/platform/embedding"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
 	"os"
 	"strings"
@@ -108,7 +110,15 @@ func run() error {
 		defer graph.Close()
 		graphDependency = graph
 	}
-	registerRoutes(router, connection, docStore, graphDependency, cfg.FalkorDB.OperationTimeout)
+	var embedder util.Embedder
+	if cfg.Embedding.URL != "" {
+		client, err := embeddingclient.NewClient(cfg.Embedding, nil)
+		if err != nil {
+			return err
+		}
+		embedder = client
+	}
+	registerRoutes(router, connection, docStore, graphDependency, cfg.FalkorDB.OperationTimeout, embedder)
 
 	if err := router.Run(cfg.Addr()); err != nil {
 		return fmt.Errorf("启动 HTTP 服务: %w", err)
@@ -140,7 +150,7 @@ func openGraph(ctx context.Context, connection *gorm.DB, cfg config.FalkorDB) (*
 }
 
 // registerRoutes 在组合入口装配依赖，两个前缀只在此处设置，不保留旧根路径别名。
-func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.DocumentStore, graph graphWriter, graphTimeout time.Duration) {
+func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.DocumentStore, graph graphWriter, graphTimeout time.Duration, embedder util.Embedder) {
 	var (
 		memoryService          *memory.MemoryService
 		entityService          *entity.EntityService
@@ -175,25 +185,25 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 		knowledgeService = knowledge.NewKnowledgeService(knowledge.NewKnowledgeRepository(connection))
 		linkService = link.NewLinkService(link.NewLinkRepository(connection))
 		channelService = channel.NewChannelService(channel.NewChannelRepository(connection))
-		eventCreateService = createservice.NewEventCreateService(connection, memoryService, eventService, graph, graphTimeout)
-		ruleCreateService = createservice.NewRuleCreateService(connection, memoryService, ruleService, graph, graphTimeout)
-		entityCreateService = createservice.NewEntityCreateService(connection, memoryService, entityService, graph, graphTimeout)
+		eventCreateService = createservice.NewEventCreateService(connection, memoryService, eventService, graph, graphTimeout, embedder)
+		ruleCreateService = createservice.NewRuleCreateService(connection, memoryService, ruleService, graph, graphTimeout, embedder)
+		entityCreateService = createservice.NewEntityCreateService(connection, memoryService, entityService, graph, graphTimeout, embedder)
 		channelCreateService = createservice.NewChannelCreateService(connection, channelService, graph, graphTimeout)
 		linkCreateService = createservice.NewLinkCreateService(connection, memoryService, channelService, linkService, graph, graphTimeout)
-		recordCreateService = createservice.NewRecordCreateService(connection, memoryService, channelService, eventService, ruleService, entityService, linkService, graph, graphTimeout)
+		recordCreateService = createservice.NewRecordCreateService(connection, memoryService, channelService, eventService, ruleService, entityService, linkService, graph, graphTimeout, embedder)
 		channelDeleteService = deleteservice.NewChannelDeleteService(connection, channelService, linkService, graph, graphTimeout)
 		linkDeleteService = deleteservice.NewLinkDeleteService(connection, linkService, graph, graphTimeout)
-		memoryUpdateService = updateservice.NewMemoryUpdateService(connection, memoryService, eventService, ruleService, entityService, graph, graphTimeout)
+		memoryUpdateService = updateservice.NewMemoryUpdateService(connection, memoryService, eventService, ruleService, entityService, graph, graphTimeout, embedder)
 		channelUpdateService = updateservice.NewChannelUpdateService(connection, channelService, graph, graphTimeout)
 		linkUpdateService = updateservice.NewLinkUpdateService(connection, memoryService, channelService, linkService, graph, graphTimeout)
 		lifecycleUpdateService = updateservice.NewLifecycleService(connection, memoryService, updateservice.DefaultLifecyclePolicy(), graph, graphTimeout)
-		searchService = readservice.NewSearchService(connection, memoryService, channelService, eventService, ruleService, entityService, knowledgeService, linkService)
+		searchService = readservice.NewSearchService(connection, memoryService, channelService, eventService, ruleService, entityService, knowledgeService, linkService, embedder)
 		graphReadService = readservice.NewGraphReadService(connection, memoryService, channelService, eventService, ruleService, entityService, knowledgeService, linkService)
 	}
-	knowledgeCreateService := createservice.NewKnowledgeCreateService(connection, memoryService, knowledgeService, docStore, graph, graphTimeout)
-	recordKnowledgeService := createservice.NewRecordKnowledgeService(connection, memoryService, channelService, knowledgeService, linkService, docStore, graph, graphTimeout)
+	knowledgeCreateService := createservice.NewKnowledgeCreateService(connection, memoryService, knowledgeService, docStore, graph, graphTimeout, embedder)
+	recordKnowledgeService := createservice.NewRecordKnowledgeService(connection, memoryService, channelService, knowledgeService, linkService, docStore, graph, graphTimeout, embedder)
 	memoryDeleteService = deleteservice.NewMemoryDeleteService(connection, memoryService, eventService, ruleService, entityService, knowledgeService, linkService, docStore, graph, graphTimeout)
-	knowledgeUpdateService = updateservice.NewKnowledgeUpdateService(connection, memoryService, knowledgeService, docStore, graph, graphTimeout)
+	knowledgeUpdateService = updateservice.NewKnowledgeUpdateService(connection, memoryService, knowledgeService, docStore, graph, graphTimeout, embedder)
 	readService = readservice.NewReadService(connection, memoryService, eventService, ruleService, entityService, knowledgeService, linkService, docStore)
 	domainRoutes := router.Group("/api/domain")
 	memory.NewMemoryHandler(memoryService, recordCreateService.RunDomainMemoryCreate, memoryUpdateService.RunDomainMemoryWrite, memoryDeleteService.RunDomainMemoryWrite).RegisterRoutes(domainRoutes)

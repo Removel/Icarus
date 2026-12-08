@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/pgvector/pgvector-go"
 	"gorm.io/gorm"
 
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
@@ -132,17 +131,7 @@ func (m MemoryUpdateFields) extract(objectType string, index *int, issues *[]Upd
 		}
 	}
 	if len(m.Embedding) > 0 {
-		if err := memory.ValidateEmbedding(m.Embedding); err != nil {
-			add("embedding", err.Error(), "传入有限数值的非空数组或 null")
-		} else {
-			var vec []float32
-			_ = json.Unmarshal(m.Embedding, &vec)
-			if vec == nil {
-				fields["embedding"] = nil
-			} else {
-				fields["embedding"] = pgvector.NewVector(vec)
-			}
-		}
+		add("embedding", "embedding 由后端生成，不允许传入", "移除 embedding 字段")
 	}
 	return fields
 }

@@ -22,6 +22,7 @@ import (
 
 // Package service 编排完整记忆创建；通用辅助逻辑位于 utils。
 type KnowledgeCreateService struct {
+	embedder     util.Embedder
 	graph        graphstore.Writer
 	graphTimeout time.Duration
 	db           *gorm.DB
@@ -31,9 +32,9 @@ type KnowledgeCreateService struct {
 }
 
 func NewKnowledgeCreateService(db *gorm.DB, memoryService *memory.MemoryService, knowledgeService *knowledge.KnowledgeService, docStore docstore.DocumentStore,
-	graph graphstore.Writer, graphTimeout time.Duration,
+	graph graphstore.Writer, graphTimeout time.Duration, embedder util.Embedder,
 ) *KnowledgeCreateService {
-	return &KnowledgeCreateService{graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, knowledge: knowledgeService, docStore: docStore}
+	return &KnowledgeCreateService{embedder: embedder, graph: graph, graphTimeout: graphTimeout, db: db, memory: memoryService, knowledge: knowledgeService, docStore: docStore}
 }
 
 func (s *KnowledgeCreateService) Available() error {
@@ -65,6 +66,11 @@ func (s *KnowledgeCreateService) CreateKnowledge(ctx context.Context, request dt
 			Issues: []dto.CreateIssue{{ObjectType: "knowledge", Path: "file", Reason: "必须提供上传文件与非空文件名", Suggestion: "选择知识文档后重新提交"}},
 		})
 	}
+	vectors, err := util.GenerateEmbeddings(ctx, s.embedder, []string{util.KnowledgeText(*detail)})
+	if err != nil {
+		return nil, utils.WithCreateDetails(&dto.CreateError{Stage: "embedding", Outcome: "not_applied", Cause: err})
+	}
+	metadata.Embedding = &vectors[0]
 	staged, err := s.docStore.Stage(ctx, filename, file)
 	if err != nil {
 		stage := "stage_document"

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/pgvector/pgvector-go"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
@@ -17,6 +18,102 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/rule"
 )
+
+func TestUpdateEmbeddingFromMergedDetail(t *testing.T) {
+	id := uuid.Must(uuid.NewV7())
+	for _, mode := range []string{"正文变化", "生成失败", "仅元数据", "文本未变化"} {
+		t.Run(mode, func(t *testing.T) {
+			db, tx := newUpdateTestDB(t)
+			oldTime := "今天"
+			var saved *pgvector.Vector
+			writes := 0
+			_ = db.Callback().Query().After("gorm:query").Register("test:embedding_read", func(d *gorm.DB) {
+				switch dest := d.Statement.Dest.(type) {
+				case *[]memory.Memory:
+					*dest = []memory.Memory{{ID: id, Kind: "event", Status: "active", Embedding: saved}}
+				case *[]event.Event:
+					*dest = []event.Event{{MemoryID: id, Content: "保留正文", TimeText: &oldTime}}
+				}
+			})
+			_ = db.Callback().Update().After("gorm:update").Register("test:embedding_write", func(d *gorm.DB) {
+				writes++
+				d.RowsAffected = 1
+				if fields, ok := d.Statement.Dest.(map[string]any); ok {
+					if value, ok := fields["embedding"].(pgvector.Vector); ok {
+						saved = &value
+					}
+				}
+			})
+			svc := newTestMemoryUpdateService(db)
+			svc.embedder = embedFunc(func(_ context.Context, texts []string) ([][]float32, error) {
+				if len(texts) != 1 || texts[0] != "保留正文 昨天" {
+					t.Fatalf("必须合并完整正文: %v", texts)
+				}
+				if mode == "生成失败" {
+					return nil, apperr.New(apperr.CodeServiceUnavailable, "生成失败", nil)
+				}
+				return [][]float32{{4, 5}}, nil
+			})
+			fields := map[string]any{"time_text": "昨天"}
+			if mode == "仅元数据" {
+				fields = nil
+				svc.embedder = nil
+			}
+			if mode == "文本未变化" {
+				fields = map[string]any{"time_text": "今天"}
+				svc.embedder = nil
+			}
+			plan := dto.EventUpdatePlan{ID: id, MemoryFields: map[string]any{"importance": float32(0.8)}, DetailFields: fields}
+			_, err := svc.UpdateEvents(context.Background(), []dto.EventUpdatePlan{plan})
+			if _, ok := plan.MemoryFields["embedding"]; ok {
+				t.Fatal("不得修改调用方补丁")
+			}
+			if mode == "生成失败" {
+				if err == nil || writes != 0 || tx.commits != 0 || tx.rollbacks != 1 {
+					t.Fatalf("失败必须回滚且不写入: %v writes=%d tx=%+v", err, writes, tx)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "正文变化" && (saved == nil || saved.Slice()[0] != 4) {
+				t.Fatal("未保存新向量")
+			}
+		})
+	}
+}
+
+func TestEntityUpdatePreservesUnchangedEmbeddingText(t *testing.T) {
+	for _, attribute := range []bool{false, true} {
+		db, tx := newUpdateTestDB(t)
+		id := uuid.Must(uuid.NewV7())
+		kind, name, key := "person", "原名", "weight"
+		item := entity.Entity{MemoryID: id, NodeType: "entity", EntityType: &kind, Name: &name}
+		fields := map[string]any{"name": "原名"}
+		if attribute {
+			item = entity.Entity{MemoryID: id, NodeType: "attribute", AttrKey: &key, AttrValue: datatypes.JSON(`{"value": 1}`)}
+			fields = map[string]any{"attr_key": "weight"}
+		}
+		_ = db.Callback().Query().After("gorm:query").Register("test:entity_unchanged", func(d *gorm.DB) {
+			switch dest := d.Statement.Dest.(type) {
+			case *[]memory.Memory:
+				*dest = []memory.Memory{{ID: id, Kind: "entity", Status: "active"}}
+			case *[]entity.Entity:
+				*dest = []entity.Entity{item}
+			case *entity.Entity:
+				*dest = item
+			}
+		})
+		_ = db.Callback().Update().After("gorm:update").Register("test:entity_unchanged_write", func(d *gorm.DB) { d.RowsAffected = 1 })
+		svc := newTestMemoryUpdateService(db)
+		svc.embedder = nil
+		_, err := svc.UpdateEntities(context.Background(), []dto.EntityUpdatePlan{{ID: id, DetailFields: fields}})
+		if err != nil || tx.commits != 1 {
+			t.Fatalf("未变化的实体文本不应要求模型: attribute=%v err=%v", attribute, err)
+		}
+	}
+}
 
 func TestMemoryUpdateEventsRulesAndEntities(t *testing.T) {
 	m1 := uuid.MustParse("019b6fc0-0000-7000-8000-000000000011")

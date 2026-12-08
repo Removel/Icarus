@@ -30,6 +30,7 @@ type UploadedKnowledgeFile struct {
 }
 
 type RecordKnowledgeService struct {
+	embedder     util.Embedder
 	graph        graphstore.Writer
 	graphTimeout time.Duration
 	db           *gorm.DB
@@ -47,9 +48,9 @@ func NewRecordKnowledgeService(
 	knowledgeSvc *knowledge.KnowledgeService,
 	linkSvc *link.LinkService,
 	docStore docstore.DocumentStore,
-	graph graphstore.Writer, graphTimeout time.Duration,
+	graph graphstore.Writer, graphTimeout time.Duration, embedder util.Embedder,
 ) *RecordKnowledgeService {
-	return &RecordKnowledgeService{graph: graph, graphTimeout: graphTimeout,
+	return &RecordKnowledgeService{embedder: embedder, graph: graph, graphTimeout: graphTimeout,
 		db: db, memory: memorySvc, channel: channelSvc,
 		knowledge: knowledgeSvc, link: linkSvc, docStore: docStore,
 	}
@@ -125,6 +126,17 @@ func (s *RecordKnowledgeService) CreateKnowledgeRecords(
 		return nil, apperr.WithDetails(apperr.New(apperr.CodeInvalidRequestBody, "存在未声明的表单字段", gorm.ErrInvalidData), failure)
 	}
 
+	texts := make([]string, len(prepared.Items))
+	for i, item := range prepared.Items {
+		texts[i] = util.KnowledgeText(item.Detail)
+	}
+	vectors, err := util.GenerateEmbeddings(ctx, s.embedder, texts)
+	if err != nil {
+		return nil, utils.WithCreateDetails(&dto.CreateError{Stage: "embedding", Outcome: "not_applied", Cause: err})
+	}
+	for i := range prepared.Items {
+		prepared.Items[i].Memory.Embedding = &vectors[i]
+	}
 	commitItems := make([]docstore.BatchCommitItem, len(prepared.Items))
 	for i, item := range prepared.Items {
 		uf := files[item.FileField]

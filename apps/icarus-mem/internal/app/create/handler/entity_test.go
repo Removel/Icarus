@@ -14,7 +14,7 @@ import (
 func TestEntityCreateHandler(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	NewEntityCreateHandler(service.NewEntityCreateService(nil, nil, nil, new(testGraphWriter), 5000000000)).RegisterRoutes(router.Group("/api/app"))
+	NewEntityCreateHandler(service.NewEntityCreateService(nil, nil, nil, new(testGraphWriter), 5000000000, testEmbedder{})).RegisterRoutes(router.Group("/api/app"))
 	const metadata = `"tier":"long","importance":0,"source_trust":1,"source":"conversation","decay_days":null`
 	const object = `{"node_type":"entity","entity_type":"person","name":"张三",` + metadata + `}`
 	const attribute = `{"node_type":"attribute","attr_key":"偏好","attr_value":null,` + metadata + `}`

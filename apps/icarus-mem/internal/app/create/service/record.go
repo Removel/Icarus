@@ -22,6 +22,7 @@ import (
 )
 
 type RecordCreateService struct {
+	embedder     util.Embedder
 	graph        graphstore.Writer
 	graphTimeout time.Duration
 	db           *gorm.DB
@@ -41,9 +42,9 @@ func NewRecordCreateService(
 	ruleSvc *rule.RuleService,
 	entitySvc *entity.EntityService,
 	linkSvc *link.LinkService,
-	graph graphstore.Writer, graphTimeout time.Duration,
+	graph graphstore.Writer, graphTimeout time.Duration, embedder util.Embedder,
 ) *RecordCreateService {
-	return &RecordCreateService{graph: graph, graphTimeout: graphTimeout,
+	return &RecordCreateService{embedder: embedder, graph: graph, graphTimeout: graphTimeout,
 		db: db, memory: memorySvc, channel: channelSvc,
 		event: eventSvc, rule: ruleSvc, entity: entitySvc, link: linkSvc,
 	}
@@ -67,6 +68,33 @@ func (s *RecordCreateService) CreateRecords(ctx context.Context, req dto.RecordC
 		return nil, utils.WithCreateDetails(err)
 	}
 
+	var texts []string
+	for _, item := range prepared.Events {
+		texts = append(texts, util.EventText(item.Detail))
+	}
+	for _, item := range prepared.Rules {
+		texts = append(texts, util.RuleText(item.Detail))
+	}
+	for _, item := range prepared.Entities {
+		texts = append(texts, util.EntityText(item.Detail))
+	}
+	vectors, err := util.GenerateEmbeddings(ctx, s.embedder, texts)
+	if err != nil {
+		return nil, utils.WithCreateDetails(&dto.CreateError{Stage: "embedding", Outcome: "not_applied", Cause: err})
+	}
+	offset := 0
+	for i := range prepared.Events {
+		prepared.Events[i].Memory.Embedding = &vectors[offset]
+		offset++
+	}
+	for i := range prepared.Rules {
+		prepared.Rules[i].Memory.Embedding = &vectors[offset]
+		offset++
+	}
+	for i := range prepared.Entities {
+		prepared.Entities[i].Memory.Embedding = &vectors[offset]
+		offset++
+	}
 	tx := s.db.WithContext(ctx).Begin()
 	if tx.Error != nil {
 		return nil, utils.WithCreateDetails(&dto.CreateError{
