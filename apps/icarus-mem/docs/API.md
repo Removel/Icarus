@@ -55,6 +55,34 @@
 
 ### 1.3 业务状态码表
 
+**写接口新增结果：PG 已保存但图未完成。** PG 确认提交后，接口继续写 FalkorDB；只有两边确认成功才返回完整成功。图阶段失败使用 `900005`，`data=null`，例如：
+
+```json
+{
+  "code": 900005,
+  "message": "PG 已保存，图同步失败或结果尚未确认，请勿重复提交原写入请求",
+  "data": null,
+  "error": {
+    "stage": "sync_graph",
+    "outcome": "pg_committed",
+    "pg_outcome": "committed",
+    "graph_outcome": "unknown",
+    "memory_ids": ["01900000-0000-7000-8000-000000000001"],
+    "suggestion": "按返回 ID 核对 PG 与图状态，勿重复提交原写入请求"
+  }
+}
+```
+
+该详情与上节原 PG 提交前的 `issues/ids` 详情是两种结构。按 `stage/pg_outcome/graph_outcome` 判断，不假定任何失败都可重试：
+
+- `pg_outcome=committed` 表示 PG 已保存，即使图失败也不会回滚知识文件。
+- `graph_outcome=unknown` 不等于未执行；底层可能已执行但回复丢失。`not_applied` 表示图写尚未发出。
+- `memory_ids/channel_ids/link_ids` 为核对范围，不代表每个目标都失败。
+- `/api/domain` 批量直接写原本可能部分成功；此时保留 PG 非零业务码，`pg_outcome=partial`，图结果可为 `synced` 或 `unknown`。不能因为图成功就重放整批请求。
+- PG Commit unknown 仍保留原详情，不执行后续图写。历史数据不自动回填、图失败不后台补齐；本期不提供修复脚本。
+- **读取接口和召回/排序保持现状，不切换到 FalkorDB。**
+
+
 | `code` | 含义 | 处理建议 |
 | --- | --- | --- |
 | `0` | 成功 | 正常处理 `data`（空查询列表返回 `[]` 仍为 `code = 0`） |
@@ -70,6 +98,7 @@
 | `900002` | 服务暂不可用 | PostgreSQL 未配置/不可用，或涉及知识文件读写时 `docStore`（`wiki.dir`）未配置 |
 | `900003` | 操作超时或已取消 | 请求上下文超时或被客户端取消 |
 | `900004` | 数据存储服务异常 | PostgreSQL 基础设施故障 |
+| `900005` | 图存储操作失败或未确认 | 写接口先检查 `pg_outcome`；PG 已保存时不要重放原请求 |
 | `900006` | 知识文档存储异常 | 文件读取、Git 替换/删除提交或补偿回滚失败 |
 
 ### 1.4 严格解码约定
