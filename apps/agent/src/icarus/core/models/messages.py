@@ -58,7 +58,22 @@ class ImagePart:
         return self.source
 
 
-ContentPart: TypeAlias = TextPart | ImagePart
+@dataclass(frozen=True)
+class UnknownBlock:
+    """当前版本不认识的 content 块。
+
+    旧代码遇到新版本新增的块类型（例如未来的 video）时，不能丢弃也不能报错：
+    原样保留 ``raw``，写回时按原样输出，等新版本自己解释。
+    """
+
+    raw: dict[str, Any]
+
+    @property
+    def type(self) -> str:
+        return str(self.raw.get("type", "unknown"))
+
+
+ContentPart: TypeAlias = TextPart | ImagePart | UnknownBlock
 MessageRole: TypeAlias = Literal["system", "user", "assistant", "tool"]
 FinishReason: TypeAlias = Literal[
     "stop",

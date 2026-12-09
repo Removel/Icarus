@@ -21,9 +21,13 @@ class LLMFactory:
         self,
         config: ConfigModel | None = None,
         image_resolver: Callable[[ImagePart], Path] | None = None,
+        image_demoter: Callable[[ImagePart], ImagePart | None] | None = None,
+        image_warm_turns: int | None = None,
     ) -> None:
         self.config = config or get_config()
         self.image_resolver = image_resolver
+        self.image_demoter = image_demoter
+        self.image_warm_turns = image_warm_turns
 
     def create_llm(
         self,
@@ -61,6 +65,9 @@ class LLMFactory:
                 temperature=selected_temperature,
                 reasoning_effort=selected_think_level,
                 image_resolver=self.image_resolver,
+                supports_vision=model_config.supports_vision,
+                image_demoter=self.image_demoter,
+                image_warm_turns=self.image_warm_turns,
             )
         if selected_protocol == "anthropic":
             return AnthropicLLM(
@@ -73,5 +80,9 @@ class LLMFactory:
                     thinking_budget if thinking_budget is not None else 1024
                 ),
                 image_resolver=self.image_resolver,
+                supports_vision=model_config.supports_vision,
+                image_demoter=self.image_demoter,
+                image_warm_turns=self.image_warm_turns,
+                use_file_ids=getattr(model_config, "use_file_ids", False),
             )
         raise ValueError(f"Unsupported protocol: {selected_protocol}")

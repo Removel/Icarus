@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 
+from agent_app.model_provider.image_lifecycle import demote_all_for_compaction
 from icarus.core.llm import BaseLLM
 from icarus.core.models.messages import Message, TextPart, Usage
 
@@ -31,8 +32,13 @@ class HistoryCompactor:
     async def compact(
         self, messages: list[Message]
     ) -> tuple[Message, Usage]:
+        # 摘要请求不携带任何图片字节：图片对文本压缩没有增益，还会阻塞或撑爆
+        # 摘要请求。统一降级为带 asset id 的确定性占位符。
         response = await self.llm.ainvoke(
-            [Message("system", [TextPart(COMPACT_SYSTEM_PROMPT)]), *messages],
+            [
+                Message("system", [TextPart(COMPACT_SYSTEM_PROMPT)]),
+                *demote_all_for_compaction(messages),
+            ],
             None,
         )
         text = "".join(

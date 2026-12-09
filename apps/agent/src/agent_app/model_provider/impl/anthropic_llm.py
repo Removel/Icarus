@@ -1,15 +1,25 @@
-import base64
 import json
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
-from typing import Any, Callable, cast
+from typing import Any, Callable
 
 from anthropic import Anthropic, AsyncAnthropic
 
+from agent_app.model_provider.image_payload import (
+    OUTBOUND_IMAGE_BUDGET_BYTES,
+    OUTBOUND_IMAGE_HARD_LIMIT,
+    OUTBOUND_IMAGE_LIMIT,
+    ImageEncoder,
+    prepare_outbound_images,
+    shared_image_encoder,
+)
+from agent_app.model_provider.provider_files import (
+    ensure_file_id,
+    shared_file_registry,
+)
 from icarus.core.llm import BaseLLM, InvalidToolCallArgumentsError
 from icarus.core.models.messages import (
     FinishReason,
-    ImageAssetUnavailableError,
     ImagePart,
     ContentPart,
     LLMResponse,
@@ -18,6 +28,7 @@ from icarus.core.models.messages import (
     TextPart,
     ToolCall,
     ToolDefinition,
+    UnknownBlock,
     Usage,
 )
 
@@ -34,12 +45,24 @@ class AnthropicLLM(BaseLLM):
         temperature: float | None = None,
         thinking_budget: int = 1024,
         image_resolver: Callable[[ImagePart], Path] | None = None,
+        supports_vision: bool = True,
+        image_demoter: Callable[[ImagePart], ImagePart | None] | None = None,
+        image_warm_turns: int | None = None,
+        use_file_ids: bool = False,
     ) -> None:
         self.model_name = model_name
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.thinking_budget = thinking_budget
+        self.supports_vision = supports_vision
         self._image_resolver = image_resolver
+        self._image_demoter = image_demoter
+        self._image_warm_turns = image_warm_turns
+        self._use_file_ids = use_file_ids
+        # file_id 属于 provider 侧状态，按 endpoint 分区，避免串号。
+        self._provider_key = f"anthropic:{base_url or 'default'}"
+        self._file_registry = shared_file_registry()
+        self._image_encoder: ImageEncoder = shared_image_encoder()
         self._client = Anthropic(api_key=api_key, base_url=base_url)
         self._async_client = AsyncAnthropic(api_key=api_key, base_url=base_url)
 
@@ -204,7 +227,21 @@ class AnthropicLLM(BaseLLM):
         messages: list[Message],
         tools: list[ToolDefinition] | None,
     ) -> dict[str, Any]:
-        system, converted_messages = self._convert_messages(messages)
+        prepared = prepare_outbound_images(
+            messages,
+            supports_vision=self.supports_vision,
+            encoder=self._image_encoder,
+            resolver=self._image_resolver,
+            image_limit=OUTBOUND_IMAGE_HARD_LIMIT,
+            large_image_limit=OUTBOUND_IMAGE_LIMIT,
+            budget_bytes=OUTBOUND_IMAGE_BUDGET_BYTES,
+            demoter=getattr(self, "_image_demoter", None),
+            warm_turns=getattr(self, "_image_warm_turns", None),
+        )
+        if getattr(self, "_use_file_ids", False):
+            # 只上传真正会发出去的图片，已退役/降级的不会浪费上传额度。
+            self._ensure_file_ids(prepared)
+        system, converted_messages = self._convert_messages(prepared)
         params: dict[str, Any] = {
             "model": self.model_name,
             "max_tokens": self.max_tokens,
@@ -214,6 +251,8 @@ class AnthropicLLM(BaseLLM):
                 "budget_tokens": self.thinking_budget,
             },
         }
+        if getattr(self, "_use_file_ids", False):
+            params["extra_headers"] = {"anthropic-beta": "files-api-2025-04-14"}
         if system:
             params["system"] = system
         if tools:
@@ -269,7 +308,7 @@ class AnthropicLLM(BaseLLM):
             for part in message.content:
                 if isinstance(part, TextPart):
                     parts.append({"type": "text", "text": part.text})
-                else:
+                elif isinstance(part, ImagePart):
                     parts.append(self._convert_image(part))
             tool_content: str | list[dict[str, Any]]
             if all(isinstance(part, TextPart) for part in message.content):
@@ -309,12 +348,13 @@ class AnthropicLLM(BaseLLM):
         for part in message.content:
             if isinstance(part, TextPart):
                 content.append({"type": "text", "text": part.text})
-            elif message.role == "user":
+            elif isinstance(part, ImagePart):
+                if message.role != "user":
+                    raise ValueError(
+                        f"Anthropic {message.role} message only supports text content",
+                    )
                 content.append(self._convert_image(part))
-            else:
-                raise ValueError(
-                    f"Anthropic {message.role} message only supports text content",
-                )
+            # 未知块跳过，保持请求可发送。
         return content
 
     def _convert_image(self, image: ImagePart) -> dict[str, Any]:
@@ -323,35 +363,62 @@ class AnthropicLLM(BaseLLM):
                 "type": "image",
                 "source": {"type": "url", "url": image.source},
             }
-        if self._image_resolver is None:
-            raise ImageAssetUnavailableError(
-                "image asset resolver is unavailable"
-            )
-        path = self._image_resolver(image)
-        if image.media_type is None:
-            raise ImageAssetUnavailableError(
-                "image asset media type is unavailable"
-            )
-        media_type = image.media_type
-        try:
-            encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-        except OSError as error:
-            raise ImageAssetUnavailableError(
-                "image asset is unavailable"
-            ) from error
+        if getattr(self, "_use_file_ids", False) and self._image_resolver:
+            try:
+                file_id = self._file_registry.get(
+                    self._image_resolver(image), self._provider_key
+                )
+            except OSError:
+                file_id = None
+            if file_id:
+                return {
+                    "type": "image",
+                    "source": {"type": "file", "file_id": file_id},
+                }
+        encoded = self._image_encoder.encode(image, self._image_resolver)
         return {
             "type": "image",
             "source": {
                 "type": "base64",
-                "media_type": media_type,
-                "data": encoded,
+                "media_type": encoded.media_type,
+                "data": encoded.data,
             },
         }
+
+    def _ensure_file_ids(self, messages: list[Message]) -> None:
+        """把历史里的 asset 图片上传一次，之后请求只带 file_id。"""
+
+        if not getattr(self, "_use_file_ids", False) or self._image_resolver is None:
+            return
+        for message in messages:
+            for part in message.content:
+                if not isinstance(part, ImagePart) or part.source_type != "asset":
+                    continue
+                try:
+                    ensure_file_id(
+                        part,
+                        registry=self._file_registry,
+                        resolver=self._image_resolver,
+                        provider=self._provider_key,
+                        uploader=self._upload_file,
+                    )
+                except Exception:
+                    # 上传失败（网络/额度/不支持）时回退 base64，不阻塞对话。
+                    continue
+
+    def _upload_file(self, data: bytes, media_type: str) -> str:
+        extension = "png" if media_type.endswith("png") else "jpg"
+        uploaded = self._client.beta.files.upload(
+            file=(f"icarus.{extension}", data, media_type)
+        )
+        return str(uploaded.id)
 
     @staticmethod
     def _text_content(message: Message) -> str:
         texts: list[str] = []
         for part in message.content:
+            if isinstance(part, UnknownBlock):
+                continue
             if isinstance(part, ImagePart):
                 raise ValueError(f"{message.role} message only supports text content")
             texts.append(part.text)

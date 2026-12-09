@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
+
 from icarus.runtime.fanout import DEFAULT_QUEUE_CAPACITY
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, HTTPException, Query, Response, WebSocket
 
 from agent_app.application import AgentRuntime
 from apps.gateway.src.connection import (
@@ -15,6 +17,8 @@ from apps.gateway.src.connection import (
     RuntimeUpdatePump,
 )
 from apps.gateway.src.protocol.methods import GatewayMethods
+
+_ASSET_PATH = re.compile(r"assets/[A-Za-z0-9._-]+")
 
 
 def create_app(
@@ -45,6 +49,32 @@ def create_app(
     @app.get("/health")
     async def health():
         return {"status": "ready" if runtime.is_running else "stopped"}
+
+    @app.get("/i/{session_id}/{asset:path}")
+    async def image(
+        session_id: str,
+        asset: str,
+        workspace: str = Query(..., min_length=1),
+    ):
+        """按 asset id 直接返回图片字节；内容寻址，可长期缓存。"""
+
+        if not _ASSET_PATH.fullmatch(asset):
+            raise HTTPException(status_code=404)
+        try:
+            media_type, data = await runtime.read_session_asset(
+                workspace, session_id, asset
+            )
+        except Exception:
+            raise HTTPException(status_code=404) from None
+        return Response(
+            content=data,
+            media_type=media_type,
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "ETag": f'"{asset}"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.websocket("/rpc")
     async def rpc(websocket: WebSocket):

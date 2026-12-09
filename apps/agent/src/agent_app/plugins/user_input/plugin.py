@@ -288,9 +288,10 @@ class UserInputPlugin(BasePlugin):
     def _import_images(
         self, images: list[ImagePart | str | Path]
     ) -> list[ImagePart]:
+        # 用户上传与工具图走同一套入站策略：重编码、去 alpha/EXIF、按预算缩放。
         return [
             image
             if isinstance(image, ImagePart)
-            else self.session.import_image(image)
+            else self.session.import_normalized_image(image)
             for image in images
         ]

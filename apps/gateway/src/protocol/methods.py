@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
 import logging
@@ -53,6 +54,14 @@ class MemoryContextParams(StrictModel):
 
 class SessionParams(WorkspaceParams):
     session_id: str = Field(min_length=1, pattern=r"^[A-Za-z0-9._-]+$")
+
+
+class AssetParams(SessionParams):
+    asset: str = Field(
+        min_length=1,
+        max_length=512,
+        pattern=r"^assets/[A-Za-z0-9._-]+$",
+    )
 
 
 class CreateSessionParams(WorkspaceParams):
@@ -124,6 +133,7 @@ class GatewayMethods:
             "session.discard_empty": self._session_discard_empty,
             "session.delete": self._session_delete,
             "session.get": self._session_get,
+            "session.asset": self._session_asset,
             "session.submit": self._session_submit,
             "session.steer": self._session_steer,
             "session.cancel": self._session_cancel,
@@ -228,6 +238,24 @@ class GatewayMethods:
         return SessionStatusModel.model_validate(
             await self.runtime.get_session_status(value.workspace_path, value.session_id)
         ).model_dump(mode="json")
+
+    async def _session_asset(self, params):
+        value = self._validate(AssetParams, params)
+        try:
+            media_type, data = await self.runtime.read_session_asset(
+                value.workspace_path, value.session_id, value.asset
+            )
+        except SessionNotFoundError as error:
+            raise _business("session_not_found", "Session is not found") from error
+        except (ValueError, OSError) as error:
+            raise _business("asset_unavailable", "Asset is unavailable") from error
+        if len(data) > 8 * 1024 * 1024:
+            raise _business("asset_too_large", "Asset exceeds the transport limit")
+        return {
+            "media_type": media_type,
+            "bytes": len(data),
+            "base64": base64.b64encode(data).decode("ascii"),
+        }
 
     async def _session_delete(self, params):
         value = self._validate(SessionParams, params)

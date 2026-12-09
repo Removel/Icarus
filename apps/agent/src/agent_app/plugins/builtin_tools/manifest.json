@@ -10,7 +10,8 @@
     "read",
     "write",
     "insert",
-    "bash"
+    "bash",
+    "view_image"
   ],
   "published_events": [],
   "consumed_events": [],

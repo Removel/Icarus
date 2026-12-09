@@ -34,6 +34,12 @@ const routes = [
       : {},
   },
   { prefix: '/rpc', target: env.ICARUS_GATEWAY_ENDPOINT || 'http://127.0.0.1:8765', headers: {} },
+  {
+    prefix: '/i',
+    target: env.ICARUS_GATEWAY_ENDPOINT || 'http://127.0.0.1:8765',
+    headers: {},
+    cache: true,
+  },
 ].map((route) => ({ ...route, target: new URL(route.target) }));
 for (const route of routes)
   if (
@@ -140,7 +146,8 @@ const server = http.createServer(async (request, response) => {
         'access-control-allow-credentials',
       ])
         delete clean[key];
-      clean['cache-control'] = 'no-store';
+      // 图片按内容寻址，保留上游的 immutable 缓存头；其余后端响应不缓存。
+      if (!route.cache) clean['cache-control'] = 'no-store';
       response.writeHead(incoming.statusCode, clean);
       incoming.pipe(response);
       incoming.on('error', () => response.destroy());

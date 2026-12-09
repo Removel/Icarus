@@ -86,3 +86,32 @@ def test_history_compactor关闭已经创建的llm():
     asyncio.run(compactor.aclose())
 
     assert llm.closed is True
+
+
+def test_history_compactor不把图片发给摘要模型():
+    from icarus.core.models.messages import ImagePart
+
+    llm = StubLLM(
+        LLMResponse(
+            Message("assistant", [TextPart("summary")]),
+            usage=Usage(1, 1),
+        )
+    )
+    compactor = HistoryCompactor(llm)
+
+    asyncio.run(
+        compactor.compact(
+            [
+                Message("user", [TextPart("q")]),
+                Message("assistant", [ImagePart("assets/a.png", "asset")]),
+            ]
+        )
+    )
+
+    sent = llm.calls[0][0]
+    assert all(
+        isinstance(part, TextPart)
+        for message in sent
+        for part in message.content
+    )
+    assert "assets/a.png" in sent[2].content[0].text
