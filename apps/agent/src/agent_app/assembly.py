@@ -24,11 +24,20 @@ class AgentFactory(AgentAssembly):
         hook_registry: HookRegistry | None = None,
         register_builtin_tools: bool = False,
         image_resolver: Callable[[ImagePart], Path] | None = None,
+        image_demoter: Callable[[ImagePart], ImagePart | None] | None = None,
+        image_warm_turns: int | None = None,
         tool_result_store: ToolResultStore | None = None,
     ) -> None:
         if register_builtin_tools:
             raise ValueError("Built-in tools must be registered by their plugin")
-        provider = llm_factory or ModelProviderFactory(config=config, image_resolver=image_resolver)
+        if image_warm_turns is None:
+            image_warm_turns = config.images.warm_turns if config is not None else 2
+        provider = llm_factory or ModelProviderFactory(
+            config=config,
+            image_resolver=image_resolver,
+            image_demoter=image_demoter,
+            image_warm_turns=image_warm_turns,
+        )
 
         def policy_for_role(role: str) -> ToolExecutionPolicy:
             settings = config.agent.tool_execution if config else None

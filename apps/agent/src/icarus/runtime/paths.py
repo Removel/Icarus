@@ -51,7 +51,19 @@ class DataPathResolver:
         return self.session_dir(identity) / "runtime.log"
 
     def assets_dir(self, identity: SessionIdentity) -> Path:
+        """历史布局：会话内的 assets，仅用于只读兼容。"""
+
         return self.session_dir(identity) / "assets"
+
+    def blobs_dir(self, identity: SessionIdentity) -> Path:
+        """workspace 级内容寻址存储：同一张图跨会话只存一份。"""
+
+        return self.workspace_dir(identity) / "blobs"
+
+    def images_db(self, identity: SessionIdentity) -> Path:
+        """workspace 级共享账本：同一张图跨会话只存一份，用 session_id 区分引用。"""
+
+        return self.workspace_dir(identity) / "images.db"
 
     def processes_dir(self, identity: SessionIdentity) -> Path:
         return self.session_dir(identity) / "processes"

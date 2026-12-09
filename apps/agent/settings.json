@@ -12,6 +12,11 @@
       "default_output_tokens": 3000
     }
   },
+  "images": {
+    "warm_turns": 2,
+    "warm_dimension": 768,
+    "warm_bytes": 98304
+  },
   "runtime": {
     "plugin_dirs": [],
     "plugin_config": {

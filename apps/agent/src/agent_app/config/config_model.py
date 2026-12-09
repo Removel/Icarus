@@ -1,5 +1,6 @@
 import enum
 import math
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,13 +16,46 @@ class ThinkMode(str, enum.Enum):
     LOW = "low"
 
 
+# 已知不接受图片输入的模型名片段（小写匹配）；名称含视觉标记时仍视为支持。
+_TEXT_ONLY_MODEL_MARKERS = (
+    "deepseek",
+    "gpt-3.5",
+    "o1-mini",
+    "o3-mini",
+    "qwq",
+    "kimi-k2",
+    "glm-4.5",
+    "glm-4.6",
+    "minimax-m1",
+)
+_VISION_MODEL_PATTERN = re.compile(r"vl|vision|omni|ocr|\dv\b")
+
+
+def infer_supports_vision(model_name: str) -> bool:
+    name = model_name.lower()
+    if _VISION_MODEL_PATTERN.search(name):
+        return True
+    return not any(marker in name for marker in _TEXT_ONLY_MODEL_MARKERS)
+
+
 class LLMConfig(pydantic.BaseModel):
     model_name: str
     context_window: int = pydantic.Field(gt=0)
     max_tokens: int
     temperature: float
     default_think_level: ThinkMode
+    # 模型是否接受图片输入；未配置时按 model_name 推断（已知纯文本模型为 False）。
+    # False 时 view_image 拒绝调用，适配器把历史图片降级为文本占位。
+    supports_vision: StrictBool | None = None
+    # Anthropic Files API：开启后图片上传一次，请求里只发 file_id。
+    # 上传失败会自动回退 base64，因此可以安全地保持默认关闭。
+    use_file_ids: StrictBool = False
 
+    @model_validator(mode="after")
+    def default_supports_vision(self):
+        if self.supports_vision is None:
+            self.supports_vision = infer_supports_vision(self.model_name)
+        return self
 
 class ModelSettings(pydantic.BaseModel):
     """Legacy fixed-role input accepted during the settings migration."""
@@ -63,6 +97,15 @@ class AgentSettings(pydantic.BaseModel):
     )
 
 
+class ImageSettings(pydantic.BaseModel):
+    """图片生命周期配置：warm 档在轮次外重编码到这个尺寸与字节。"""
+
+    # 往前多少轮内的图片还按 warm 档保留；更旧的只留占位符。
+    warm_turns: StrictInt = pydantic.Field(default=2, ge=0, le=20)
+    warm_dimension: StrictInt = pydantic.Field(default=768, ge=64, le=4096)
+    warm_bytes: StrictInt = pydantic.Field(default=98_304, ge=16 * 1024)
+
+
 class RuntimeSettings(pydantic.BaseModel):
     update_queue_capacity: StrictInt = pydantic.Field(default=DEFAULT_QUEUE_CAPACITY, ge=1)
     plugin_dirs: list[Path] = pydantic.Field(default_factory=list)
@@ -101,6 +144,7 @@ class ConfigModel(pydantic.BaseModel):
     icarus_data_dir: Path | None = None
     skill: SkillSettings = pydantic.Field(default_factory=SkillSettings)
     agent: AgentSettings = pydantic.Field(default_factory=AgentSettings)
+    images: ImageSettings = pydantic.Field(default_factory=ImageSettings)
     runtime: RuntimeSettings = pydantic.Field(default_factory=RuntimeSettings)
     mcp_servers: dict[str, dict[str, Any]] = pydantic.Field(
         default_factory=dict,

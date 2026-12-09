@@ -1,8 +1,10 @@
 """汇聚 Agent 上下文的 BlackboardPlugin。"""
 
+import logging
 
 from agent_app.plugins.blackboard.config import PluginConfig
 
+from icarus.core.models.codec import from_wire, to_wire
 from icarus.core.capabilities.catalog import ConversationRead
 from copy import deepcopy
 from icarus.core.capabilities import ConversationReadRequest, ConversationReadResponse, CapabilityStatus
@@ -67,6 +69,8 @@ from icarus.core.models.messages import (
 from collections.abc import Callable
 from agent_app.contracts.prompt import PromptError, PromptReadRequest, PromptReadResponse
 
+_logger = logging.getLogger("icarus.blackboard")
+
 class BlackboardPlugin(BasePlugin):
     config_schema = PluginConfig
     provided_capabilities = (ConversationRead,)
@@ -89,6 +93,7 @@ class BlackboardPlugin(BasePlugin):
         fatal_context_sources: set[str] | frozenset[str] = frozenset(),
         prompt_provider_enabled: bool = False,
         validate_prompt_context: Callable[[str, str], None] | None = None,
+        image_recorder: Callable[[list[Message], str | None], None] | None = None,
     ) -> None:
         super().__init__(plugin_id)
         self.required_context_sources = frozenset(required_context_sources)
@@ -97,6 +102,7 @@ class BlackboardPlugin(BasePlugin):
             raise ValueError("Fatal context sources must also be awaited")
         self.prompt_provider_enabled = prompt_provider_enabled
         self.validate_prompt_context = validate_prompt_context
+        self._image_recorder = image_recorder
         self._prompt_refresh_needed = False
         self._prompt_loaded = False
         self.agent_plugin_id = agent_plugin_id
@@ -516,6 +522,14 @@ class BlackboardPlugin(BasePlugin):
             await self._publish_history_rejection(state.task_id, error)
             return False
         self._messages.extend(validated)
+        if self._image_recorder is not None:
+            try:
+                self._image_recorder(list(validated), state.task_id)
+            except Exception:
+                # 记账失败不阻断对话提交，但会让 GC 少看到引用，必须留下痕迹。
+                _logger.exception(
+                    "image reference accounting failed: task_id=%s", state.task_id
+                )
         state.history_committed = True
         return True
 
@@ -606,34 +620,9 @@ class BlackboardPlugin(BasePlugin):
 
 
 def _serialize_message(message: Message) -> dict[str, object]:
-    content: list[dict[str, object]] = []
-    for part in message.content:
-        if isinstance(part, TextPart):
-            content.append({"type": "text", "text": part.text})
-        elif isinstance(part, ImagePart):
-            content.append(
-                {
-                    "type": "image",
-                    "source": part.source,
-                    "source_type": part.source_type,
-                    "media_type": part.media_type,
-                }
-            )
-        else:
-            raise TypeError(f"Unsupported Message content: {type(part).__name__}")
-    return {
-        "role": message.role,
-        "content": content,
-        "tool_calls": [
-            {
-                "id": call.id,
-                "name": call.name,
-                "arguments": dict(call.arguments),
-            }
-            for call in message.tool_calls
-        ],
-        "tool_call_id": message.tool_call_id,
-    }
+    """兼容包装：真正的 wire 格式由 codec 定义，带 schema_version。"""
+
+    return to_wire(message)
 
 
 def _estimate_messages_tokens(messages: list[Message]) -> int:
@@ -657,56 +646,6 @@ def _estimate_messages_tokens(messages: list[Message]) -> int:
 
 
 def _deserialize_message(value: object) -> Message:
-    if not isinstance(value, Mapping):
-        raise ValueError("Blackboard message state must be an object")
-    content_value = value.get("content")
-    calls_value = value.get("tool_calls", [])
-    if not isinstance(content_value, list) or not isinstance(calls_value, list):
-        raise ValueError("Blackboard message state has invalid collections")
-    content: list[ContentPart] = []
-    for part in content_value:
-        if not isinstance(part, Mapping):
-            raise ValueError("Blackboard content part must be an object")
-        if part.get("type") == "text":
-            content.append(TextPart(str(part.get("text", ""))))
-        elif part.get("type") == "image":
-            source = part.get("source", part.get("url", ""))
-            source_type = part.get("source_type", "url")
-            if source_type not in {"url", "asset"}:
-                raise ValueError("Blackboard image source type is invalid")
-            content.append(
-                ImagePart(
-                    source=str(source),
-                    source_type=source_type,
-                    media_type=(
-                        str(part["media_type"])
-                        if part.get("media_type") is not None
-                        else None
-                    ),
-                )
-            )
-        else:
-            raise ValueError("Blackboard content part type is invalid")
-    tool_calls = []
-    for call in calls_value:
-        if not isinstance(call, Mapping) or not isinstance(
-            call.get("arguments"), Mapping
-        ):
-            raise ValueError("Blackboard ToolCall state is invalid")
-        tool_calls.append(
-            ToolCall(
-                str(call.get("id", "")),
-                str(call.get("name", "")),
-                dict(call["arguments"]),
-            )
-        )
-    return Message(
-        role=cast(MessageRole, value.get("role")),
-        content=content,
-        tool_calls=tool_calls,
-        tool_call_id=(
-            str(value["tool_call_id"])
-            if value.get("tool_call_id") is not None
-            else None
-        ),
-    )
+    """兼容包装：schema_version 缺失按 v1 读，未知块原样保留。"""
+
+    return from_wire(value)

@@ -79,3 +79,27 @@ def test_import_image拒绝缺失和不支持格式且不暴露路径(tmp_path):
     assert str(missing) not in str(missing_error.value)
     with pytest.raises(ImageAssetError, match="unsupported"):
         session.import_image(invalid)
+
+
+def test_demote_image生成更小的派生asset并缓存(tmp_path):
+    from PIL import Image
+
+    session = make_session(tmp_path)
+    source = tmp_path / "big.png"
+    Image.new("RGB", (2000, 1500), (30, 60, 90)).save(source, "PNG")
+    original = session.import_image(source)
+
+    demoted = session.demote_image(original, max_dimension=512, max_bytes=64 * 1024)
+
+    assert demoted is not None
+    assert demoted.source != original.source
+    with Image.open(session.resolve_image(demoted)) as opened:
+        assert max(opened.size) <= 512
+    again = session.demote_image(original, max_dimension=512, max_bytes=64 * 1024)
+    assert again == demoted
+
+
+def test_demote_image对不可用asset返回None(tmp_path):
+    session = make_session(tmp_path)
+
+    assert session.demote_image(ImagePart("assets/missing.jpg", "asset")) is None

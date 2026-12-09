@@ -48,7 +48,10 @@ def create_plugin(
     session = PersistenceSession(persistence_runtime, identity)
     model_role = config.get("model_role", "thinking")
     llm_factory = LLMFactory(
-        config_model, image_resolver=session.resolve_image
+        config_model,
+        image_resolver=session.resolve_image,
+        image_demoter=_warm_demoter(session, config_model),
+        image_warm_turns=config_model.images.warm_turns,
     )
     compactor = HistoryCompactor(
         lambda: ObservableLLM(
@@ -71,6 +74,7 @@ def create_plugin(
         history_compactor=compactor,
         region_registry=region_registry,
         region_store=region_store,
+        image_recorder=session.record_committed_images,
     )
     plugin._tools = tuple(create_blackboard_tools(region_store))
     return PluginRegistration(
@@ -81,3 +85,16 @@ def create_plugin(
         tools=(),
         state_provider=plugin,
     )
+
+
+def _warm_demoter(session, config_model):
+    """把配置里的 warm 档尺寸/字节固定到降级函数上。"""
+
+    def demote(image):
+        return session.demote_image(
+            image,
+            max_dimension=config_model.images.warm_dimension,
+            max_bytes=config_model.images.warm_bytes,
+        )
+
+    return demote

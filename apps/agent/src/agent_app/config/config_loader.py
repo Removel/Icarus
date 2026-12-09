@@ -8,7 +8,16 @@ from typing import Any, Mapping
 from agent_app.config.config_model import ConfigModel
 from agent_app.config.environment import load_icarus_environment, repository_root
 
-load_icarus_environment()
+_ENVIRONMENT_LOADED = False
+
+
+def _ensure_environment() -> None:
+    """按需加载仓库 .env；导入本模块不再产生环境副作用。"""
+
+    global _ENVIRONMENT_LOADED
+    if not _ENVIRONMENT_LOADED:
+        load_icarus_environment()
+        _ENVIRONMENT_LOADED = True
 
 
 def _settings_resource() -> Traversable | Path:
@@ -30,6 +39,7 @@ def _apply_endpoint_overrides(data: dict[str, Any], environ: Mapping[str, str]) 
 
 
 def get_config(settings_path: str | Path | None = None) -> ConfigModel:
+    _ensure_environment()
     explicit = settings_path or os.getenv("ICARUS_SETTINGS_PATH")
     resource = Path(explicit).expanduser() if explicit is not None else _settings_resource()
     with resource.open("r", encoding="utf-8") as file:

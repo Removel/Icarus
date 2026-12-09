@@ -35,6 +35,12 @@ class RuntimeStub:
             "lifecycle": "ready",
         }
 
+    async def read_session_asset(self, workspace_path, session_id, asset):
+        del workspace_path, session_id
+        if asset == "assets/a.jpg":
+            return "image/jpeg", b"\xff\xd8test"
+        raise ValueError("image asset is unavailable")
+
 
 def request(method, params, request_id=1):
     return {
@@ -156,3 +162,35 @@ def test_jsonrpc_notification失败不返回error_response():
             response = websocket.receive_json()
             assert response["id"] == 2
             assert response["result"] == {"status": "ready"}
+
+
+def test_gateway按asset路径直接返回图片并允许长期缓存():
+    runtime = RuntimeStub()
+    with TestClient(create_app(runtime)) as client:
+        response = client.get(
+            "/i/session-1/assets/a.jpg", params={"workspace": "/tmp/ws"}
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert "immutable" in response.headers["cache-control"]
+    assert response.headers["etag"] == '"assets/a.jpg"'
+    assert response.content == b"\xff\xd8test"
+
+
+def test_gateway拒绝非法或缺失的asset路径():
+    runtime = RuntimeStub()
+    with TestClient(create_app(runtime)) as client:
+        assert (
+            client.get(
+                "/i/session-1/other/a.jpg", params={"workspace": "/tmp/ws"}
+            ).status_code
+            == 404
+        )
+        assert (
+            client.get(
+                "/i/session-1/assets/missing.jpg", params={"workspace": "/tmp/ws"}
+            ).status_code
+            == 404
+        )
+        assert client.get("/i/session-1/assets/a.jpg").status_code == 422

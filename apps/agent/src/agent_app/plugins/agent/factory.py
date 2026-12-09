@@ -49,6 +49,8 @@ def create_plugin(
         hook_registry=hook_registry,
         register_builtin_tools=False,
         image_resolver=session.resolve_image,
+        image_demoter=_warm_demoter(session, config_model),
+        image_warm_turns=config_model.images.warm_turns,
         tool_result_store=tool_result_store,
     )
     task_channels = config.get("task_channels") or TaskChannelRegistry(
@@ -70,3 +72,16 @@ def create_plugin(
             ProvidedCapability("task.control", "1.0.0", plugin),
         ),
     )
+
+
+def _warm_demoter(session, config_model):
+    """把配置里的 warm 档尺寸/字节固定到降级函数上。"""
+
+    def demote(image):
+        return session.demote_image(
+            image,
+            max_dimension=config_model.images.warm_dimension,
+            max_bytes=config_model.images.warm_bytes,
+        )
+
+    return demote

@@ -1,16 +1,21 @@
-import base64
 import json
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
-from typing import Any, Callable, cast
+from typing import Any, Callable
 
 from openai import AsyncOpenAI, OpenAI
 
 from agent_app.config import ThinkMode
+from agent_app.model_provider.image_payload import (
+    OPENAI_IMAGE_BUDGET_BYTES,
+    OPENAI_IMAGE_LIMIT,
+    ImageEncoder,
+    prepare_outbound_images,
+    shared_image_encoder,
+)
 from icarus.core.llm import BaseLLM, InvalidToolCallArgumentsError
 from icarus.core.models.messages import (
     FinishReason,
-    ImageAssetUnavailableError,
     ImagePart,
     ContentPart,
     LLMResponse,
@@ -18,6 +23,7 @@ from icarus.core.models.messages import (
     Message,
     TextPart,
     ToolCall,
+    UnknownBlock,
     ToolDefinition,
     Usage,
 )
@@ -35,12 +41,19 @@ class OpenAILLM(BaseLLM):
         temperature: float | None = None,
         reasoning_effort: ThinkMode | None = None,
         image_resolver: Callable[[ImagePart], Path] | None = None,
+        supports_vision: bool = True,
+        image_demoter: Callable[[ImagePart], ImagePart | None] | None = None,
+        image_warm_turns: int | None = None,
     ) -> None:
         self.model_name = model_name
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.reasoning_effort = reasoning_effort
+        self.supports_vision = supports_vision
         self._image_resolver = image_resolver
+        self._image_demoter = image_demoter
+        self._image_warm_turns = image_warm_turns
+        self._image_encoder: ImageEncoder = shared_image_encoder()
         self._client = OpenAI(api_key=api_key, base_url=base_url)
         self._async_client = AsyncOpenAI(api_key=api_key, base_url=base_url)
 
@@ -183,9 +196,23 @@ class OpenAILLM(BaseLLM):
         messages: list[Message],
         tools: list[ToolDefinition] | None,
     ) -> dict[str, Any]:
+        # Chat Completions 协议没有 file_id 形式的图片输入；OpenAI 侧要引用化
+        # 需要切换到 Responses API（input_image.file_id）。在那之前保持 base64，
+        # 不用"为了引用化而换协议"的方式做半套实现。
         params: dict[str, Any] = {
             "model": self.model_name,
-            "messages": self._convert_messages(messages),
+            "messages": self._convert_messages(
+                prepare_outbound_images(
+                    messages,
+                    supports_vision=self.supports_vision,
+                    encoder=self._image_encoder,
+                    resolver=self._image_resolver,
+                    image_limit=OPENAI_IMAGE_LIMIT,
+                    budget_bytes=OPENAI_IMAGE_BUDGET_BYTES,
+                    demoter=getattr(self, "_image_demoter", None),
+                    warm_turns=getattr(self, "_image_warm_turns", None),
+                )
+            ),
         }
         if tools:
             params["tools"] = [self._convert_tool(tool) for tool in tools]
@@ -250,13 +277,14 @@ class OpenAILLM(BaseLLM):
         for part in message.content:
             if isinstance(part, TextPart):
                 content.append({"type": "text", "text": part.text})
-            else:
+            elif isinstance(part, ImagePart):
                 content.append(
                     {
                         "type": "image_url",
                         "image_url": {"url": self._image_url(part)},
                     }
                 )
+            # 未知块（未来版本新增的类型）跳过，不阻断请求。
         return {"role": message.role, "content": content}
 
     def _convert_messages(self, messages: list[Message]) -> list[dict[str, Any]]:
@@ -304,28 +332,14 @@ class OpenAILLM(BaseLLM):
     def _image_url(self, image: ImagePart) -> str:
         if image.source_type == "url":
             return image.source
-        if self._image_resolver is None:
-            raise ImageAssetUnavailableError(
-                "image asset resolver is unavailable"
-            )
-        path = self._image_resolver(image)
-        if image.media_type is None:
-            raise ImageAssetUnavailableError(
-                "image asset media type is unavailable"
-            )
-        media_type = image.media_type
-        try:
-            encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-        except OSError as error:
-            raise ImageAssetUnavailableError(
-                "image asset is unavailable"
-            ) from error
-        return f"data:{media_type};base64,{encoded}"
+        return self._image_encoder.data_url(image, self._image_resolver)
 
     @staticmethod
     def _text_content(message: Message) -> str:
         texts: list[str] = []
         for part in message.content:
+            if isinstance(part, UnknownBlock):
+                continue
             if not isinstance(part, TextPart):
                 raise ValueError(f"{message.role} message only supports text content")
             texts.append(part.text)

@@ -2,7 +2,14 @@
 
 from dataclasses import dataclass
 
-from icarus.core.models.messages import ImagePart, Message, TextPart, ToolCall, ToolDefinition
+from icarus.core.models.messages import (
+    ImagePart,
+    Message,
+    TextPart,
+    ToolCall,
+    ToolDefinition,
+    UnknownBlock,
+)
 
 
 @dataclass(frozen=True)
@@ -25,7 +32,10 @@ def validate_messages(messages) -> None:
     for message in messages:
         if not isinstance(message, Message) or message.role not in {"system", "user", "assistant", "tool"}:
             raise TypeError("Invalid model message")
-        if not isinstance(message.content, list) or any(not isinstance(part, (TextPart, ImagePart)) for part in message.content):
+        if not isinstance(message.content, list) or any(
+            not isinstance(part, (TextPart, ImagePart, UnknownBlock))
+            for part in message.content
+        ):
             raise TypeError("Invalid message content")
         if any(isinstance(part, TextPart) and not isinstance(part.text, str) for part in message.content):
             raise TypeError("Text content must be a string")
