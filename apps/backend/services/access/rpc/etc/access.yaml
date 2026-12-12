@@ -9,5 +9,5 @@ Middlewares:
   StatConf:
     IgnoreContentMethods: [/access.Access/Login, /access.Access/IssuePairKey, /access.Access/Pair]
 PostgresDSN: host=127.0.0.1 port=25432 dbname=icarus_backend user=icarus_admin sslmode=disable
-Redis:
+LoginRedis:
   Addr: 127.0.0.1:26379

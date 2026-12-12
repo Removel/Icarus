@@ -27,7 +27,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	if err != nil {
 		return nil, err
 	}
-	cache := common.NewRedis(c.Redis)
+	cache := common.NewRedis(c.LoginRedis)
 	ctx := &ServiceContext{
 		IdentityModel: model.NewIdentityModel(db),
 		LoginModel:    model.NewLoginModel(cache),

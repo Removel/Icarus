@@ -8,5 +8,5 @@ import (
 type Config struct {
 	zrpc.RpcServerConf
 	PostgresDSN string
-	Redis       common.RedisConfig
+	LoginRedis  common.RedisConfig
 }

@@ -8,11 +8,13 @@ import (
 
 	"github.com/Removel/Icarus/apps/backend/common"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/accesspb"
+	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/config"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/model"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/server"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/svc"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
+	"github.com/zeromicro/go-zero/core/conf"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -20,6 +22,17 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
+
+func TestLoadLocalAccessConfig(t *testing.T) {
+	t.Setenv("ICARUS_BACKEND_ETCD_ENDPOINT", "")
+	var c config.Config
+	if err := conf.Load("etc/access.yaml", &c, conf.UseEnv()); err != nil {
+		t.Fatal(err)
+	}
+	if c.LoginRedis.Addr != "127.0.0.1:26379" {
+		t.Fatalf("未加载本地登录态 Redis 地址：%q", c.LoginRedis.Addr)
+	}
+}
 
 func TestLogoutCurrentLogin(t *testing.T) {
 	r := miniredis.RunT(t)
