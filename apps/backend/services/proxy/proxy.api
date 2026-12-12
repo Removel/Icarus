@@ -1,0 +1,10 @@
+syntax = "v1"
+
+type HealthResponse {
+	Status string `json:"status"`
+}
+
+service proxy {
+	@handler Health
+	get /healthz returns (HealthResponse)
+}

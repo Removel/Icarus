@@ -1,0 +1,5 @@
+Name: icarus.backend.proxy
+Host: 127.0.0.1
+Port: 18080
+DevServer:
+  Enabled: false

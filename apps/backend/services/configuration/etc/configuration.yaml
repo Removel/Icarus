@@ -1,0 +1,7 @@
+Name: icarus.backend.configuration
+ListenOn: 127.0.0.1:18084
+DevServer:
+  Enabled: false
+Etcd:
+  Hosts: [${ICARUS_BACKEND_ETCD_ENDPOINT}]
+  Key: icarus.backend.configuration
