@@ -1,0 +1,65 @@
+name: icarus-backend
+
+x-health: &health
+  interval: 5s
+  timeout: 3s
+  retries: 12
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: icarus_backend
+      POSTGRES_USER: icarus_admin
+      POSTGRES_PASSWORD: ${ICARUS_BACKEND_POSTGRES_PASSWORD:?请先配置 apps/backend/.env}
+    ports:
+      - "127.0.0.1:25432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:26379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      <<: *health
+      test: ["CMD", "redis-cli", "ping"]
+
+  nats:
+    image: nats:2.12-alpine
+    command: ["nats-server", "-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "127.0.0.1:24222:4222"
+      - "127.0.0.1:28222:8222"
+    volumes:
+      - nats-data:/data
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+
+  etcd:
+    image: quay.io/coreos/etcd:v3.6.7
+    command:
+      - /usr/local/bin/etcd
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://127.0.0.1:22379
+    ports:
+      - "127.0.0.1:22379:2379"
+    volumes:
+      - etcd-data:/etcd-data
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/usr/local/bin/etcdctl", "endpoint", "health"]
+
+volumes:
+  postgres-data:
+  redis-data:
+  nats-data:
+  etcd-data:
