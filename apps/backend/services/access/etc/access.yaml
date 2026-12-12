@@ -1,7 +1,0 @@
-Name: icarus.backend.access
-ListenOn: 127.0.0.1:18085
-DevServer:
-  Enabled: false
-Etcd:
-  Hosts: [${ICARUS_BACKEND_ETCD_ENDPOINT}]
-  Key: icarus.backend.access

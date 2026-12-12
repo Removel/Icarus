@@ -1,0 +1,78 @@
+syntax = "v1"
+
+type (
+	LoginRequest {
+		Username string `json:"username,optional" validate:"required,notblank,max=64"`
+		Password string `json:"password,optional" validate:"required"`
+		DeviceID string `json:"device_id,optional" validate:"required,uuid4_rfc4122"`
+	}
+	PairRequest {
+		PairKey  string `json:"pair_key,optional" validate:"required,notblank"`
+		DeviceID string `json:"device_id,optional" validate:"required,uuid4_rfc4122"`
+	}
+	RevokeLoginRequest {
+		IdentityType string `path:"identity_type" validate:"required,oneof=user agent"`
+		DeviceID     string `path:"device_id" validate:"required,uuid4_rfc4122"`
+	}
+	LoginResult {
+		AccessKey string `json:"access_key"`
+	}
+	PairKey {
+		PairKey   string `json:"pair_key"`
+		ExpiresIn int64  `json:"expires_in"`
+	}
+	LoginInfo {
+		IdentityType string `json:"identity_type"`
+		DeviceID     string `json:"device_id"`
+		IsCurrent    bool   `json:"is_current"`
+	}
+	LoginList {
+		Items []LoginInfo `json:"items"`
+	}
+	ResponseMeta {
+		Code    int32       `json:"code"`
+		Message string      `json:"message"`
+		Error   interface{} `json:"error,omitempty"`
+	}
+	LoginResponse {
+		ResponseMeta
+		Data *LoginResult `json:"data"`
+	}
+	PairKeyResponse {
+		ResponseMeta
+		Data *PairKey `json:"data"`
+	}
+	LoginListResponse {
+		ResponseMeta
+		Data *LoginList `json:"data"`
+	}
+	EmptyResponse {
+		ResponseMeta
+		Data interface{} `json:"data"`
+	}
+)
+
+service access-api {
+	@handler Login
+	post /auth/login (LoginRequest) returns (LoginResponse)
+
+	@handler Pair
+	post /auth/pair (PairRequest) returns (LoginResponse)
+}
+
+@server (
+	middleware: ForwardAuth
+)
+service access-api {
+	@handler IssuePairKey
+	post /auth/pair-key returns (PairKeyResponse)
+
+	@handler Logout
+	post /auth/logout returns (EmptyResponse)
+
+	@handler ListLogins
+	get /auth/logins returns (LoginListResponse)
+
+	@handler RevokeLogin
+	delete /auth/logins/:identity_type/:device_id (RevokeLoginRequest) returns (EmptyResponse)
+}

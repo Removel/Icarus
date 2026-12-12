@@ -1,0 +1,12 @@
+Name: icarus.backend.access.api
+Host: 127.0.0.1
+Port: 18086
+DevServer:
+  Enabled: false
+Middlewares:
+  Log: false
+AccessRPC:
+  Endpoints: [127.0.0.1:18085]
+  NonBlock: true
+  Middlewares:
+    Duration: false

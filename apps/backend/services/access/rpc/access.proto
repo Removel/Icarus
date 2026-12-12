@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package access;
+option go_package = "./accesspb";
+
+service Access {
+  rpc Login(LoginRequest) returns (LoginResponse);
+  rpc IssuePairKey(IssuePairKeyRequest) returns (PairKeyResponse);
+  rpc Pair(PairRequest) returns (LoginResponse);
+  rpc Logout(LogoutRequest) returns (EmptyResponse);
+  rpc ListLogins(ListLoginsRequest) returns (LoginListResponse);
+  rpc RevokeLogin(RevokeLoginRequest) returns (EmptyResponse);
+}
+
+message LoginRequest {
+  string username = 1;
+  string password = 2;
+  string device_id = 3;
+}
+
+// 认证凭据仅通过 gRPC Metadata 传递。
+message IssuePairKeyRequest {
+  reserved 1;
+}
+
+message PairRequest {
+  string pair_key = 1;
+  string device_id = 2;
+}
+
+message LogoutRequest {
+  reserved 1;
+}
+
+message ListLoginsRequest {
+  reserved 1;
+}
+
+// 操作者由认证拦截器确定，以下字段仅用于指定下线目标。
+message RevokeLoginRequest {
+  reserved 1, 2;
+  string identity_type = 3;
+  string device_id = 4;
+}
+
+message LoginResult {
+  string access_key = 1;
+  reserved 2;
+}
+
+message PairKey {
+  string pair_key = 1;
+  int64 expires_in = 2;
+}
+
+message LoginInfo {
+  reserved 1, 4;
+  string identity_type = 2;
+  string device_id = 3;
+  bool is_current = 5;
+}
+
+message LoginList {
+  repeated LoginInfo items = 1;
+}
+
+message LoginResponse {
+  int32 code = 1;
+  string message = 2;
+  LoginResult data = 3;
+}
+
+message PairKeyResponse {
+  int32 code = 1;
+  string message = 2;
+  PairKey data = 3;
+}
+
+message LoginListResponse {
+  int32 code = 1;
+  string message = 2;
+  LoginList data = 3;
+}
+
+message EmptyResponse {
+  int32 code = 1;
+  string message = 2;
+}
