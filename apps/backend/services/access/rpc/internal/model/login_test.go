@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Removel/Icarus/apps/backend/common"
+
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
 )
@@ -50,7 +51,7 @@ func TestListLogins(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.FastForward(30 * 24 * time.Hour)
-	if err := logins.SetPairKey(ctx, "unused"); err != nil {
+	if err := r.Set("agentmanage:pair:unused", "1"); err != nil {
 		t.Fatal(err)
 	}
 	if rows, err := logins.ListLogins(ctx); err != nil || len(rows) != 0 {
@@ -93,12 +94,7 @@ func TestListLoginsGroupsIdentitiesAndPreservesTTL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := logins.SetPairKey(ctx, "pair"); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := logins.PairAgent(ctx, "pair", first, "agent-key"); err != nil || !ok {
-		t.Fatalf("配对失败：%v", err)
-	}
+	setAgent(t, logins, first, "agent-key")
 	r.FastForward(24 * 24 * time.Hour)
 	for _, key := range []string{"auth:legacy:" + first, "auth:agent:not-a-uuid", "auth:login:" + strings.ToUpper(last)} {
 		if err := r.Set(key, "unused"); err != nil {
@@ -144,52 +140,6 @@ func TestCheckLoginAndRenew(t *testing.T) {
 	}
 }
 
-func TestPairKeyCanOnlyBeConsumedOnce(t *testing.T) {
-	r, logins := newTestLogins(t)
-	ctx := t.Context()
-	if err := logins.SetPairKey(ctx, "one-time"); err != nil {
-		t.Fatal(err)
-	}
-	if r.TTL("auth:pair:one-time") != 5*time.Minute {
-		t.Fatal("配对密钥有效期应为 5 分钟")
-	}
-	type result struct {
-		id  string
-		ok  bool
-		err error
-	}
-	start := make(chan struct{})
-	results := make(chan result, 2)
-	for range 2 {
-		go func() {
-			id := uuid.NewString()
-			<-start
-			ok, err := logins.PairAgent(ctx, "one-time", strings.ToUpper(id), "agent-key")
-			results <- result{id, ok, err}
-		}()
-	}
-	close(start)
-	wins := 0
-	for range 2 {
-		res := <-results
-		if res.err != nil {
-			t.Fatal(res.err)
-		}
-		if res.ok {
-			wins++
-		}
-		if r.Exists("auth:agent:"+res.id) != res.ok {
-			t.Fatal("登录态与配对结果不一致")
-		}
-	}
-	if r.Exists("auth:pair:one-time") {
-		t.Fatal("成功配对后应删除一次性密钥")
-	}
-	if wins != 1 || len(r.Keys()) != 1 {
-		t.Fatal("并发配对只能建立一个登录态")
-	}
-}
-
 func TestSetLoginReplacesOnlyCurrentDevice(t *testing.T) {
 	r, logins := newTestLogins(t)
 	first, second := uuid.NewString(), uuid.NewString()
@@ -217,6 +167,43 @@ func TestSetLoginReplacesOnlyCurrentDevice(t *testing.T) {
 		key := "auth:login:" + tc.device
 		if value, err := r.Get(key); err != nil || value != tc.value || r.TTL(key) != tc.ttl {
 			t.Fatalf("%s 的值或有效期不符合预期", key)
+		}
+	}
+}
+
+func setAgent(t *testing.T, m *LoginModel, id, key string) {
+	t.Helper()
+	ticket, err := m.BeginAgentLogin(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := m.FinishAgentLogin(t.Context(), id, ticket, key); err != nil || !ok {
+		t.Fatal(err)
+	}
+}
+
+func TestAgentLoginAndRenew(t *testing.T) {
+	r, m := newTestLogins(t)
+	ctx := t.Context()
+	id := uuid.NewString()
+	r.Set("auth:agent:"+id, "old")
+	if kind, _ := m.CheckLogin(ctx, id, "old"); kind != "" {
+		t.Fatal("不能接受旧凭据")
+	}
+	if rows, err := m.ListLogins(ctx); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	setAgent(t, m, id, "new")
+	key := "auth:agent:v2:" + id
+	for _, tc := range []struct {
+		days int
+		want string
+		ttl  time.Duration
+	}{{22, "agent", 8 * 24 * time.Hour}, {1, "agent", 30 * 24 * time.Hour}, {30, "", 0}} {
+		r.FastForward(time.Duration(tc.days) * 24 * time.Hour)
+		kind, err := m.CheckLogin(ctx, id, "new")
+		if err != nil || kind != tc.want || r.TTL(key) != tc.ttl {
+			t.Fatalf("身份=%s 有效期=%s 错误=%v", kind, r.TTL(key), err)
 		}
 	}
 }

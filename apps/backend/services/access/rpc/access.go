@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 
 	"github.com/Removel/Icarus/apps/backend/common"
@@ -19,19 +20,24 @@ import (
 
 var configFile = flag.String("f", "etc/access.yaml", "配置文件路径")
 
-// 只有登录和配对可以在尚未建立登录态时调用。
+// 内部撤销另由 internalAuth 限制，不使用终端登录凭据。
 var publicMethods = []string{
 	accesspb.Access_Login_FullMethodName,
-	accesspb.Access_Pair_FullMethodName,
+	accesspb.Access_AgentLogin_FullMethodName,
+	accesspb.Access_InvalidateAgentLogin_FullMethodName,
 }
 
 func main() {
 	flag.Parse()
+	keys, err := common.LoadServiceKeys()
+	if err != nil {
+		logx.Must(err)
+	}
 
 	var c config.Config
 	conf.MustLoad(*configFile, &c, conf.UseEnv())
 
-	ctx, err := svc.NewServiceContext(c)
+	ctx, err := svc.NewServiceContext(c, keys.Access)
 	if err != nil {
 		logx.Must(err)
 	}
@@ -43,8 +49,20 @@ func main() {
 		}
 	})
 	s.AddUnaryInterceptors(common.RequireLogin(ctx.LoginModel.CheckLogin, publicMethods...))
+	s.AddUnaryInterceptors(internalAuth(keys))
 	defer s.Stop()
 
 	logx.Infof("%s zRPC %s", c.Name, c.ListenOn)
 	s.Start()
+}
+
+func internalAuth(keys common.ServiceKeys) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		if info.FullMethod == accesspb.Access_InvalidateAgentLogin_FullMethodName {
+			if err := keys.Check(ctx, keys.Manager); err != nil {
+				return nil, err
+			}
+		}
+		return next(ctx, req)
+	}
 }

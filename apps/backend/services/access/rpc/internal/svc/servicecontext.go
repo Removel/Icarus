@@ -9,12 +9,17 @@ import (
 	"github.com/Removel/Icarus/apps/backend/common"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/config"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/model"
+	"github.com/Removel/Icarus/apps/backend/services/agentmanage/rpc/agentmanage"
+
 	"github.com/redis/go-redis/v9"
+	"github.com/zeromicro/go-zero/zrpc"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
 type ServiceContext struct {
+	Manager       agentmanage.AgentManage
+	VerifyKey     string
 	IdentityModel *model.IdentityModel
 	LoginModel    *model.LoginModel
 
@@ -22,13 +27,15 @@ type ServiceContext struct {
 	redis *redis.Client
 }
 
-func NewServiceContext(c config.Config) (*ServiceContext, error) {
+func NewServiceContext(c config.Config, verifyKey string) (*ServiceContext, error) {
 	db, err := common.OpenPostgres(c.PostgresDSN, os.Getenv("ICARUS_BACKEND_POSTGRES_PASSWORD"))
 	if err != nil {
 		return nil, err
 	}
 	cache := common.NewRedis(c.LoginRedis)
 	ctx := &ServiceContext{
+		Manager:       agentmanage.NewAgentManage(zrpc.MustNewClient(c.AgentManageRPC)),
+		VerifyKey:     verifyKey,
 		IdentityModel: model.NewIdentityModel(db),
 		LoginModel:    model.NewLoginModel(cache),
 		db:            db,

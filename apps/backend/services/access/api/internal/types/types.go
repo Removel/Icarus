@@ -3,6 +3,11 @@
 
 package types
 
+type AgentLoginRequest struct {
+	DeviceID string `json:"device_id,optional" validate:"required,uuid4_rfc4122"`
+	AgentKey string `json:"agent_key,optional" validate:"required,notblank"`
+}
+
 type EmptyResponse struct {
 	ResponseMeta
 	Data interface{} `json:"data"`
@@ -36,21 +41,6 @@ type LoginResponse struct {
 
 type LoginResult struct {
 	AccessKey string `json:"access_key"`
-}
-
-type PairKey struct {
-	PairKey   string `json:"pair_key"`
-	ExpiresIn int64  `json:"expires_in"`
-}
-
-type PairKeyResponse struct {
-	ResponseMeta
-	Data *PairKey `json:"data"`
-}
-
-type PairRequest struct {
-	PairKey  string `json:"pair_key,optional" validate:"required,notblank"`
-	DeviceID string `json:"device_id,optional" validate:"required,uuid4_rfc4122"`
 }
 
 type ResponseMeta struct {

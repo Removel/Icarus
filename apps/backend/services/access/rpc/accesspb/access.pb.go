@@ -82,94 +82,6 @@ func (x *LoginRequest) GetDeviceId() string {
 }
 
 // 认证凭据仅通过 gRPC Metadata 传递。
-type IssuePairKeyRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *IssuePairKeyRequest) Reset() {
-	*x = IssuePairKeyRequest{}
-	mi := &file_access_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *IssuePairKeyRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*IssuePairKeyRequest) ProtoMessage() {}
-
-func (x *IssuePairKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use IssuePairKeyRequest.ProtoReflect.Descriptor instead.
-func (*IssuePairKeyRequest) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{1}
-}
-
-type PairRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PairKey       string                 `protobuf:"bytes,1,opt,name=pair_key,json=pairKey,proto3" json:"pair_key,omitempty"`
-	DeviceId      string                 `protobuf:"bytes,2,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PairRequest) Reset() {
-	*x = PairRequest{}
-	mi := &file_access_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PairRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PairRequest) ProtoMessage() {}
-
-func (x *PairRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PairRequest.ProtoReflect.Descriptor instead.
-func (*PairRequest) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *PairRequest) GetPairKey() string {
-	if x != nil {
-		return x.PairKey
-	}
-	return ""
-}
-
-func (x *PairRequest) GetDeviceId() string {
-	if x != nil {
-		return x.DeviceId
-	}
-	return ""
-}
-
 type LogoutRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -178,7 +90,7 @@ type LogoutRequest struct {
 
 func (x *LogoutRequest) Reset() {
 	*x = LogoutRequest{}
-	mi := &file_access_proto_msgTypes[3]
+	mi := &file_access_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -190,7 +102,7 @@ func (x *LogoutRequest) String() string {
 func (*LogoutRequest) ProtoMessage() {}
 
 func (x *LogoutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[3]
+	mi := &file_access_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -203,7 +115,7 @@ func (x *LogoutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogoutRequest.ProtoReflect.Descriptor instead.
 func (*LogoutRequest) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{3}
+	return file_access_proto_rawDescGZIP(), []int{1}
 }
 
 type ListLoginsRequest struct {
@@ -214,7 +126,7 @@ type ListLoginsRequest struct {
 
 func (x *ListLoginsRequest) Reset() {
 	*x = ListLoginsRequest{}
-	mi := &file_access_proto_msgTypes[4]
+	mi := &file_access_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -226,7 +138,7 @@ func (x *ListLoginsRequest) String() string {
 func (*ListLoginsRequest) ProtoMessage() {}
 
 func (x *ListLoginsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[4]
+	mi := &file_access_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -239,7 +151,7 @@ func (x *ListLoginsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListLoginsRequest.ProtoReflect.Descriptor instead.
 func (*ListLoginsRequest) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{4}
+	return file_access_proto_rawDescGZIP(), []int{2}
 }
 
 // 操作者由认证拦截器确定，以下字段仅用于指定下线目标。
@@ -253,7 +165,7 @@ type RevokeLoginRequest struct {
 
 func (x *RevokeLoginRequest) Reset() {
 	*x = RevokeLoginRequest{}
-	mi := &file_access_proto_msgTypes[5]
+	mi := &file_access_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -265,7 +177,7 @@ func (x *RevokeLoginRequest) String() string {
 func (*RevokeLoginRequest) ProtoMessage() {}
 
 func (x *RevokeLoginRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[5]
+	mi := &file_access_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -278,7 +190,7 @@ func (x *RevokeLoginRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeLoginRequest.ProtoReflect.Descriptor instead.
 func (*RevokeLoginRequest) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{5}
+	return file_access_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *RevokeLoginRequest) GetIdentityType() string {
@@ -304,7 +216,7 @@ type LoginResult struct {
 
 func (x *LoginResult) Reset() {
 	*x = LoginResult{}
-	mi := &file_access_proto_msgTypes[6]
+	mi := &file_access_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -316,7 +228,7 @@ func (x *LoginResult) String() string {
 func (*LoginResult) ProtoMessage() {}
 
 func (x *LoginResult) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[6]
+	mi := &file_access_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -329,7 +241,7 @@ func (x *LoginResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoginResult.ProtoReflect.Descriptor instead.
 func (*LoginResult) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{6}
+	return file_access_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *LoginResult) GetAccessKey() string {
@@ -337,58 +249,6 @@ func (x *LoginResult) GetAccessKey() string {
 		return x.AccessKey
 	}
 	return ""
-}
-
-type PairKey struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PairKey       string                 `protobuf:"bytes,1,opt,name=pair_key,json=pairKey,proto3" json:"pair_key,omitempty"`
-	ExpiresIn     int64                  `protobuf:"varint,2,opt,name=expires_in,json=expiresIn,proto3" json:"expires_in,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PairKey) Reset() {
-	*x = PairKey{}
-	mi := &file_access_proto_msgTypes[7]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PairKey) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PairKey) ProtoMessage() {}
-
-func (x *PairKey) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[7]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PairKey.ProtoReflect.Descriptor instead.
-func (*PairKey) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *PairKey) GetPairKey() string {
-	if x != nil {
-		return x.PairKey
-	}
-	return ""
-}
-
-func (x *PairKey) GetExpiresIn() int64 {
-	if x != nil {
-		return x.ExpiresIn
-	}
-	return 0
 }
 
 type LoginInfo struct {
@@ -402,7 +262,7 @@ type LoginInfo struct {
 
 func (x *LoginInfo) Reset() {
 	*x = LoginInfo{}
-	mi := &file_access_proto_msgTypes[8]
+	mi := &file_access_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -414,7 +274,7 @@ func (x *LoginInfo) String() string {
 func (*LoginInfo) ProtoMessage() {}
 
 func (x *LoginInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[8]
+	mi := &file_access_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -427,7 +287,7 @@ func (x *LoginInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoginInfo.ProtoReflect.Descriptor instead.
 func (*LoginInfo) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{8}
+	return file_access_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *LoginInfo) GetIdentityType() string {
@@ -460,7 +320,7 @@ type LoginList struct {
 
 func (x *LoginList) Reset() {
 	*x = LoginList{}
-	mi := &file_access_proto_msgTypes[9]
+	mi := &file_access_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -472,7 +332,7 @@ func (x *LoginList) String() string {
 func (*LoginList) ProtoMessage() {}
 
 func (x *LoginList) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[9]
+	mi := &file_access_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -485,7 +345,7 @@ func (x *LoginList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoginList.ProtoReflect.Descriptor instead.
 func (*LoginList) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{9}
+	return file_access_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *LoginList) GetItems() []*LoginInfo {
@@ -506,7 +366,7 @@ type LoginResponse struct {
 
 func (x *LoginResponse) Reset() {
 	*x = LoginResponse{}
-	mi := &file_access_proto_msgTypes[10]
+	mi := &file_access_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -518,7 +378,7 @@ func (x *LoginResponse) String() string {
 func (*LoginResponse) ProtoMessage() {}
 
 func (x *LoginResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[10]
+	mi := &file_access_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -531,7 +391,7 @@ func (x *LoginResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoginResponse.ProtoReflect.Descriptor instead.
 func (*LoginResponse) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{10}
+	return file_access_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *LoginResponse) GetCode() int32 {
@@ -555,66 +415,6 @@ func (x *LoginResponse) GetData() *LoginResult {
 	return nil
 }
 
-type PairKeyResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Code          int32                  `protobuf:"varint,1,opt,name=code,proto3" json:"code,omitempty"`
-	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
-	Data          *PairKey               `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PairKeyResponse) Reset() {
-	*x = PairKeyResponse{}
-	mi := &file_access_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PairKeyResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PairKeyResponse) ProtoMessage() {}
-
-func (x *PairKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PairKeyResponse.ProtoReflect.Descriptor instead.
-func (*PairKeyResponse) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *PairKeyResponse) GetCode() int32 {
-	if x != nil {
-		return x.Code
-	}
-	return 0
-}
-
-func (x *PairKeyResponse) GetMessage() string {
-	if x != nil {
-		return x.Message
-	}
-	return ""
-}
-
-func (x *PairKeyResponse) GetData() *PairKey {
-	if x != nil {
-		return x.Data
-	}
-	return nil
-}
-
 type LoginListResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Code          int32                  `protobuf:"varint,1,opt,name=code,proto3" json:"code,omitempty"`
@@ -626,7 +426,7 @@ type LoginListResponse struct {
 
 func (x *LoginListResponse) Reset() {
 	*x = LoginListResponse{}
-	mi := &file_access_proto_msgTypes[12]
+	mi := &file_access_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -638,7 +438,7 @@ func (x *LoginListResponse) String() string {
 func (*LoginListResponse) ProtoMessage() {}
 
 func (x *LoginListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[12]
+	mi := &file_access_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -651,7 +451,7 @@ func (x *LoginListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoginListResponse.ProtoReflect.Descriptor instead.
 func (*LoginListResponse) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{12}
+	return file_access_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *LoginListResponse) GetCode() int32 {
@@ -685,7 +485,7 @@ type EmptyResponse struct {
 
 func (x *EmptyResponse) Reset() {
 	*x = EmptyResponse{}
-	mi := &file_access_proto_msgTypes[13]
+	mi := &file_access_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -697,7 +497,7 @@ func (x *EmptyResponse) String() string {
 func (*EmptyResponse) ProtoMessage() {}
 
 func (x *EmptyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[13]
+	mi := &file_access_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -710,7 +510,7 @@ func (x *EmptyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EmptyResponse.ProtoReflect.Descriptor instead.
 func (*EmptyResponse) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{13}
+	return file_access_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *EmptyResponse) GetCode() int32 {
@@ -736,7 +536,7 @@ type GetIdentityRequest struct {
 
 func (x *GetIdentityRequest) Reset() {
 	*x = GetIdentityRequest{}
-	mi := &file_access_proto_msgTypes[14]
+	mi := &file_access_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -748,7 +548,7 @@ func (x *GetIdentityRequest) String() string {
 func (*GetIdentityRequest) ProtoMessage() {}
 
 func (x *GetIdentityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[14]
+	mi := &file_access_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -761,7 +561,7 @@ func (x *GetIdentityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIdentityRequest.ProtoReflect.Descriptor instead.
 func (*GetIdentityRequest) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{14}
+	return file_access_proto_rawDescGZIP(), []int{10}
 }
 
 type GetIdentityResponse struct {
@@ -774,7 +574,7 @@ type GetIdentityResponse struct {
 
 func (x *GetIdentityResponse) Reset() {
 	*x = GetIdentityResponse{}
-	mi := &file_access_proto_msgTypes[15]
+	mi := &file_access_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -786,7 +586,7 @@ func (x *GetIdentityResponse) String() string {
 func (*GetIdentityResponse) ProtoMessage() {}
 
 func (x *GetIdentityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_proto_msgTypes[15]
+	mi := &file_access_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -799,7 +599,7 @@ func (x *GetIdentityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIdentityResponse.ProtoReflect.Descriptor instead.
 func (*GetIdentityResponse) Descriptor() ([]byte, []int) {
-	return file_access_proto_rawDescGZIP(), []int{15}
+	return file_access_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetIdentityResponse) GetIdentityType() string {
@@ -816,6 +616,102 @@ func (x *GetIdentityResponse) GetDeviceId() string {
 	return ""
 }
 
+type AgentLoginRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DeviceId      string                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	AgentKey      string                 `protobuf:"bytes,2,opt,name=agent_key,json=agentKey,proto3" json:"agent_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AgentLoginRequest) Reset() {
+	*x = AgentLoginRequest{}
+	mi := &file_access_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentLoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentLoginRequest) ProtoMessage() {}
+
+func (x *AgentLoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_access_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentLoginRequest.ProtoReflect.Descriptor instead.
+func (*AgentLoginRequest) Descriptor() ([]byte, []int) {
+	return file_access_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *AgentLoginRequest) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
+func (x *AgentLoginRequest) GetAgentKey() string {
+	if x != nil {
+		return x.AgentKey
+	}
+	return ""
+}
+
+type InvalidateAgentLoginRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DeviceId      string                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InvalidateAgentLoginRequest) Reset() {
+	*x = InvalidateAgentLoginRequest{}
+	mi := &file_access_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InvalidateAgentLoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InvalidateAgentLoginRequest) ProtoMessage() {}
+
+func (x *InvalidateAgentLoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_access_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InvalidateAgentLoginRequest.ProtoReflect.Descriptor instead.
+func (*InvalidateAgentLoginRequest) Descriptor() ([]byte, []int) {
+	return file_access_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *InvalidateAgentLoginRequest) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
 var File_access_proto protoreflect.FileDescriptor
 
 const file_access_proto_rawDesc = "" +
@@ -824,11 +720,7 @@ const file_access_proto_rawDesc = "" +
 	"\fLoginRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x1a\n" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\x12\x1b\n" +
-	"\tdevice_id\x18\x03 \x01(\tR\bdeviceId\"\x1b\n" +
-	"\x13IssuePairKeyRequestJ\x04\b\x01\x10\x02\"E\n" +
-	"\vPairRequest\x12\x19\n" +
-	"\bpair_key\x18\x01 \x01(\tR\apairKey\x12\x1b\n" +
-	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\"\x15\n" +
+	"\tdevice_id\x18\x03 \x01(\tR\bdeviceId\"\x15\n" +
 	"\rLogoutRequestJ\x04\b\x01\x10\x02\"\x19\n" +
 	"\x11ListLoginsRequestJ\x04\b\x01\x10\x02\"b\n" +
 	"\x12RevokeLoginRequest\x12#\n" +
@@ -836,11 +728,7 @@ const file_access_proto_rawDesc = "" +
 	"\tdevice_id\x18\x04 \x01(\tR\bdeviceIdJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03\"2\n" +
 	"\vLoginResult\x12\x1d\n" +
 	"\n" +
-	"access_key\x18\x01 \x01(\tR\taccessKeyJ\x04\b\x02\x10\x03\"C\n" +
-	"\aPairKey\x12\x19\n" +
-	"\bpair_key\x18\x01 \x01(\tR\apairKey\x12\x1d\n" +
-	"\n" +
-	"expires_in\x18\x02 \x01(\x03R\texpiresIn\"x\n" +
+	"access_key\x18\x01 \x01(\tR\taccessKeyJ\x04\b\x02\x10\x03\"x\n" +
 	"\tLoginInfo\x12#\n" +
 	"\ridentity_type\x18\x02 \x01(\tR\fidentityType\x12\x1b\n" +
 	"\tdevice_id\x18\x03 \x01(\tR\bdeviceId\x12\x1d\n" +
@@ -851,11 +739,7 @@ const file_access_proto_rawDesc = "" +
 	"\rLoginResponse\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\x05R\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12'\n" +
-	"\x04data\x18\x03 \x01(\v2\x13.access.LoginResultR\x04data\"d\n" +
-	"\x0fPairKeyResponse\x12\x12\n" +
-	"\x04code\x18\x01 \x01(\x05R\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\x12#\n" +
-	"\x04data\x18\x03 \x01(\v2\x0f.access.PairKeyR\x04data\"h\n" +
+	"\x04data\x18\x03 \x01(\v2\x13.access.LoginResultR\x04data\"h\n" +
 	"\x11LoginListResponse\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\x05R\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12%\n" +
@@ -866,11 +750,17 @@ const file_access_proto_rawDesc = "" +
 	"\x12GetIdentityRequest\"W\n" +
 	"\x13GetIdentityResponse\x12#\n" +
 	"\ridentity_type\x18\x01 \x01(\tR\fidentityType\x12\x1b\n" +
-	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId2\xbe\x03\n" +
+	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\"M\n" +
+	"\x11AgentLoginRequest\x12\x1b\n" +
+	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x1b\n" +
+	"\tagent_key\x18\x02 \x01(\tR\bagentKey\":\n" +
+	"\x1bInvalidateAgentLoginRequest\x12\x1b\n" +
+	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId2\xd8\x03\n" +
 	"\x06Access\x124\n" +
-	"\x05Login\x12\x14.access.LoginRequest\x1a\x15.access.LoginResponse\x12D\n" +
-	"\fIssuePairKey\x12\x1b.access.IssuePairKeyRequest\x1a\x17.access.PairKeyResponse\x122\n" +
-	"\x04Pair\x12\x13.access.PairRequest\x1a\x15.access.LoginResponse\x126\n" +
+	"\x05Login\x12\x14.access.LoginRequest\x1a\x15.access.LoginResponse\x12>\n" +
+	"\n" +
+	"AgentLogin\x12\x19.access.AgentLoginRequest\x1a\x15.access.LoginResponse\x12R\n" +
+	"\x14InvalidateAgentLogin\x12#.access.InvalidateAgentLoginRequest\x1a\x15.access.EmptyResponse\x126\n" +
 	"\x06Logout\x12\x15.access.LogoutRequest\x1a\x15.access.EmptyResponse\x12B\n" +
 	"\n" +
 	"ListLogins\x12\x19.access.ListLoginsRequest\x1a\x19.access.LoginListResponse\x12@\n" +
@@ -890,49 +780,46 @@ func file_access_proto_rawDescGZIP() []byte {
 	return file_access_proto_rawDescData
 }
 
-var file_access_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_access_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_access_proto_goTypes = []any{
-	(*LoginRequest)(nil),        // 0: access.LoginRequest
-	(*IssuePairKeyRequest)(nil), // 1: access.IssuePairKeyRequest
-	(*PairRequest)(nil),         // 2: access.PairRequest
-	(*LogoutRequest)(nil),       // 3: access.LogoutRequest
-	(*ListLoginsRequest)(nil),   // 4: access.ListLoginsRequest
-	(*RevokeLoginRequest)(nil),  // 5: access.RevokeLoginRequest
-	(*LoginResult)(nil),         // 6: access.LoginResult
-	(*PairKey)(nil),             // 7: access.PairKey
-	(*LoginInfo)(nil),           // 8: access.LoginInfo
-	(*LoginList)(nil),           // 9: access.LoginList
-	(*LoginResponse)(nil),       // 10: access.LoginResponse
-	(*PairKeyResponse)(nil),     // 11: access.PairKeyResponse
-	(*LoginListResponse)(nil),   // 12: access.LoginListResponse
-	(*EmptyResponse)(nil),       // 13: access.EmptyResponse
-	(*GetIdentityRequest)(nil),  // 14: access.GetIdentityRequest
-	(*GetIdentityResponse)(nil), // 15: access.GetIdentityResponse
+	(*LoginRequest)(nil),                // 0: access.LoginRequest
+	(*LogoutRequest)(nil),               // 1: access.LogoutRequest
+	(*ListLoginsRequest)(nil),           // 2: access.ListLoginsRequest
+	(*RevokeLoginRequest)(nil),          // 3: access.RevokeLoginRequest
+	(*LoginResult)(nil),                 // 4: access.LoginResult
+	(*LoginInfo)(nil),                   // 5: access.LoginInfo
+	(*LoginList)(nil),                   // 6: access.LoginList
+	(*LoginResponse)(nil),               // 7: access.LoginResponse
+	(*LoginListResponse)(nil),           // 8: access.LoginListResponse
+	(*EmptyResponse)(nil),               // 9: access.EmptyResponse
+	(*GetIdentityRequest)(nil),          // 10: access.GetIdentityRequest
+	(*GetIdentityResponse)(nil),         // 11: access.GetIdentityResponse
+	(*AgentLoginRequest)(nil),           // 12: access.AgentLoginRequest
+	(*InvalidateAgentLoginRequest)(nil), // 13: access.InvalidateAgentLoginRequest
 }
 var file_access_proto_depIdxs = []int32{
-	8,  // 0: access.LoginList.items:type_name -> access.LoginInfo
-	6,  // 1: access.LoginResponse.data:type_name -> access.LoginResult
-	7,  // 2: access.PairKeyResponse.data:type_name -> access.PairKey
-	9,  // 3: access.LoginListResponse.data:type_name -> access.LoginList
-	0,  // 4: access.Access.Login:input_type -> access.LoginRequest
-	1,  // 5: access.Access.IssuePairKey:input_type -> access.IssuePairKeyRequest
-	2,  // 6: access.Access.Pair:input_type -> access.PairRequest
-	3,  // 7: access.Access.Logout:input_type -> access.LogoutRequest
-	4,  // 8: access.Access.ListLogins:input_type -> access.ListLoginsRequest
-	5,  // 9: access.Access.RevokeLogin:input_type -> access.RevokeLoginRequest
-	14, // 10: access.Access.GetIdentity:input_type -> access.GetIdentityRequest
-	10, // 11: access.Access.Login:output_type -> access.LoginResponse
-	11, // 12: access.Access.IssuePairKey:output_type -> access.PairKeyResponse
-	10, // 13: access.Access.Pair:output_type -> access.LoginResponse
-	13, // 14: access.Access.Logout:output_type -> access.EmptyResponse
-	12, // 15: access.Access.ListLogins:output_type -> access.LoginListResponse
-	13, // 16: access.Access.RevokeLogin:output_type -> access.EmptyResponse
-	15, // 17: access.Access.GetIdentity:output_type -> access.GetIdentityResponse
-	11, // [11:18] is the sub-list for method output_type
-	4,  // [4:11] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	5,  // 0: access.LoginList.items:type_name -> access.LoginInfo
+	4,  // 1: access.LoginResponse.data:type_name -> access.LoginResult
+	6,  // 2: access.LoginListResponse.data:type_name -> access.LoginList
+	0,  // 3: access.Access.Login:input_type -> access.LoginRequest
+	12, // 4: access.Access.AgentLogin:input_type -> access.AgentLoginRequest
+	13, // 5: access.Access.InvalidateAgentLogin:input_type -> access.InvalidateAgentLoginRequest
+	1,  // 6: access.Access.Logout:input_type -> access.LogoutRequest
+	2,  // 7: access.Access.ListLogins:input_type -> access.ListLoginsRequest
+	3,  // 8: access.Access.RevokeLogin:input_type -> access.RevokeLoginRequest
+	10, // 9: access.Access.GetIdentity:input_type -> access.GetIdentityRequest
+	7,  // 10: access.Access.Login:output_type -> access.LoginResponse
+	7,  // 11: access.Access.AgentLogin:output_type -> access.LoginResponse
+	9,  // 12: access.Access.InvalidateAgentLogin:output_type -> access.EmptyResponse
+	9,  // 13: access.Access.Logout:output_type -> access.EmptyResponse
+	8,  // 14: access.Access.ListLogins:output_type -> access.LoginListResponse
+	9,  // 15: access.Access.RevokeLogin:output_type -> access.EmptyResponse
+	11, // 16: access.Access.GetIdentity:output_type -> access.GetIdentityResponse
+	10, // [10:17] is the sub-list for method output_type
+	3,  // [3:10] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_access_proto_init() }
@@ -946,7 +833,7 @@ func file_access_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_access_proto_rawDesc), len(file_access_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

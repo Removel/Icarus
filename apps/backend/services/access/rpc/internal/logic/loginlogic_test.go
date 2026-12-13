@@ -1,15 +1,16 @@
 package logic
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Removel/Icarus/apps/backend/common"
+	"github.com/Removel/Icarus/apps/backend/common/testutil"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/accesspb"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/model"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/svc"
+
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
 )
@@ -36,34 +37,7 @@ func TestLoginInvalidRequest(t *testing.T) {
 }
 
 func TestLoginPostgres(t *testing.T) {
-	dsn := os.Getenv("ICARUS_BACKEND_TEST_PG_DSN")
-	if dsn == "" {
-		t.Skip("仅使用显式指定的隔离 PostgreSQL 测试库")
-	}
-	db, err := common.OpenPostgres(dsn, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	tx := db.Begin()
-	if tx.Error != nil {
-		t.Fatal(tx.Error)
-	}
-	defer tx.Rollback()
-	schema := "test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	sql, err := os.ReadFile("../../../../../migrations/00001_access.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{"CREATE SCHEMA " + schema, "SET LOCAL search_path TO " + schema, string(sql)} {
-		if err := tx.Exec(q).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
+	tx := testutil.Postgres(t, "../../../../../migrations/00001_access.sql")
 	identities := model.NewIdentityModel(tx)
 	if err := svc.InitIdentity(identities, "alice", " test "); err != nil {
 		t.Fatal(err)

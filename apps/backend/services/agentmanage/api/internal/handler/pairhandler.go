@@ -6,9 +6,9 @@ package handler
 import (
 	"net/http"
 
-	"github.com/Removel/Icarus/apps/backend/services/access/api/internal/logic"
-	"github.com/Removel/Icarus/apps/backend/services/access/api/internal/svc"
-	"github.com/Removel/Icarus/apps/backend/services/access/api/internal/types"
+	"github.com/Removel/Icarus/apps/backend/services/agentmanage/api/internal/logic"
+	"github.com/Removel/Icarus/apps/backend/services/agentmanage/api/internal/svc"
+	"github.com/Removel/Icarus/apps/backend/services/agentmanage/api/internal/types"
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 

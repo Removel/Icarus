@@ -28,14 +28,14 @@ func (s *AccessServer) Login(ctx context.Context, in *accesspb.LoginRequest) (*a
 	return l.Login(in)
 }
 
-func (s *AccessServer) IssuePairKey(ctx context.Context, in *accesspb.IssuePairKeyRequest) (*accesspb.PairKeyResponse, error) {
-	l := logic.NewIssuePairKeyLogic(ctx, s.svcCtx)
-	return l.IssuePairKey(in)
+func (s *AccessServer) AgentLogin(ctx context.Context, in *accesspb.AgentLoginRequest) (*accesspb.LoginResponse, error) {
+	l := logic.NewAgentLoginLogic(ctx, s.svcCtx)
+	return l.AgentLogin(in)
 }
 
-func (s *AccessServer) Pair(ctx context.Context, in *accesspb.PairRequest) (*accesspb.LoginResponse, error) {
-	l := logic.NewPairLogic(ctx, s.svcCtx)
-	return l.Pair(in)
+func (s *AccessServer) InvalidateAgentLogin(ctx context.Context, in *accesspb.InvalidateAgentLoginRequest) (*accesspb.EmptyResponse, error) {
+	l := logic.NewInvalidateAgentLoginLogic(ctx, s.svcCtx)
+	return l.InvalidateAgentLogin(in)
 }
 
 func (s *AccessServer) Logout(ctx context.Context, in *accesspb.LogoutRequest) (*accesspb.EmptyResponse, error) {

@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"strings"
@@ -14,7 +15,6 @@ import (
 const (
 	loginTTL    = 30 * 24 * time.Hour
 	renewWindow = 7 * 24 * time.Hour
-	PairKeyTTL  = 5 * time.Minute
 )
 
 type Login struct {
@@ -34,7 +34,7 @@ type loginSource struct{ kind, prefix string }
 
 var (
 	userLogins   = loginSource{"user", "auth:login:"}
-	agentLogins  = loginSource{"agent", "auth:agent:"}
+	agentLogins  = loginSource{"agent", "auth:agent:v2:"}
 	loginSources = [...]loginSource{userLogins, agentLogins}
 )
 
@@ -58,18 +58,20 @@ func (m *LoginModel) SetLogin(ctx context.Context, deviceID, accessKey string) e
 
 // 校验与续期必须原子执行，防止并发重新登录后，旧请求给新密钥续期。
 var checkLogin = redis.NewScript(`
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-    local ttl = redis.call('PTTL', KEYS[1])
+for i, key in ipairs(KEYS) do
+  if redis.call('GET', key) == ARGV[1] then
+    local ttl = redis.call('PTTL', key)
     if ttl >= 0 and ttl <= tonumber(ARGV[2]) then
-        redis.call('PEXPIRE', KEYS[1], ARGV[3])
+        redis.call('PEXPIRE', key, ARGV[3])
     end
-    return 'user'
+    if i == 1 then return 'user' end
+    return 'agent'
+  end
 end
-if redis.call('GET', KEYS[2]) == ARGV[1] then return 'agent' end
 return ''
 `)
 
-// CheckLogin 返回匹配的身份，空字符串表示凭据无效。Agent 登录态不滑动续期。
+// CheckLogin 返回匹配的身份，空字符串表示凭据无效。两种身份使用相同的续期窗口。
 func (m *LoginModel) CheckLogin(ctx context.Context, deviceID, accessKey string) (string, error) {
 	keys := []string{userLogins.key(deviceID), agentLogins.key(deviceID)}
 	return checkLogin.Run(ctx, m.client, keys, accessKey, renewWindow.Milliseconds(), loginTTL.Milliseconds()).Text()
@@ -91,6 +93,9 @@ func (m *LoginModel) DeleteLogin(ctx context.Context, identityType, deviceID, ac
 
 // RevokeLogin 撤销指定身份在目标设备上的当前登录态。目标已下线也视为成功。
 func (m *LoginModel) RevokeLogin(ctx context.Context, identityType, deviceID string) error {
+	if identityType == "agent" {
+		return m.InvalidateAgentLogin(ctx, deviceID)
+	}
 	key, err := loginKey(identityType, deviceID)
 	if err != nil {
 		return err
@@ -130,21 +135,26 @@ func (m *LoginModel) ListLogins(ctx context.Context) ([]Login, error) {
 	return logins, nil
 }
 
-func pairKey(key string) string { return "auth:pair:" + key }
+func pendingAgent(deviceID string) string { return "auth:pending-agent:" + strings.ToLower(deviceID) }
 
-func (m *LoginModel) SetPairKey(ctx context.Context, key string) error {
-	return m.client.Set(ctx, pairKey(key), "1", PairKeyTTL).Err()
+// 远程校验期间允许撤销打断本次签发。过期的票据不能再提交登录态。
+func (m *LoginModel) BeginAgentLogin(ctx context.Context, deviceID string) (string, error) {
+	ticket := rand.Text()
+	return ticket, m.client.Set(ctx, pendingAgent(deviceID), ticket, 30*time.Second).Err()
 }
 
-// 只在配对密钥有效时替换 Agent 登录态。写入和消费在 Redis 内一次完成。
-var pairAgent = redis.NewScript(`
-if redis.call('GET', KEYS[1]) ~= '1' then return 0 end
-redis.call('SET', KEYS[2], ARGV[1])
+var finishAgentLogin = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 redis.call('DEL', KEYS[1])
+redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
 return 1
 `)
 
-func (m *LoginModel) PairAgent(ctx context.Context, key, deviceID, accessKey string) (bool, error) {
-	keys := []string{pairKey(key), agentLogins.key(deviceID)}
-	return pairAgent.Run(ctx, m.client, keys, accessKey).Bool()
+func (m *LoginModel) FinishAgentLogin(ctx context.Context, deviceID, ticket, accessKey string) (bool, error) {
+	keys := []string{pendingAgent(deviceID), agentLogins.key(deviceID)}
+	return finishAgentLogin.Run(ctx, m.client, keys, ticket, accessKey, loginTTL.Milliseconds()).Bool()
+}
+
+func (m *LoginModel) InvalidateAgentLogin(ctx context.Context, deviceID string) error {
+	return m.client.Del(ctx, pendingAgent(deviceID), agentLogins.key(deviceID)).Err()
 }

@@ -5,7 +5,7 @@ import (
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/access"
 )
 
-// LoginResponse 将登录或配对的 RPC 结果转换为 HTTP 响应。
+// LoginResponse 将用户或 Agent 登录的 RPC 结果转换为 HTTP 响应。
 func LoginResponse(res *access.LoginResponse, err error) (*types.LoginResponse, error) {
 	if err != nil {
 		return nil, err

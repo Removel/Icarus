@@ -16,13 +16,13 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		[]rest.Route{
 			{
 				Method:  http.MethodPost,
-				Path:    "/auth/login",
-				Handler: LoginHandler(serverCtx),
+				Path:    "/auth/agent/login",
+				Handler: AgentLoginHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodPost,
-				Path:    "/auth/pair",
-				Handler: PairHandler(serverCtx),
+				Path:    "/auth/login",
+				Handler: LoginHandler(serverCtx),
 			},
 		},
 	)
@@ -45,11 +45,6 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Method:  http.MethodPost,
 					Path:    "/auth/logout",
 					Handler: LogoutHandler(serverCtx),
-				},
-				{
-					Method:  http.MethodPost,
-					Path:    "/auth/pair-key",
-					Handler: IssuePairKeyHandler(serverCtx),
 				},
 			}...,
 		),

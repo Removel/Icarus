@@ -11,6 +11,7 @@ import (
 	"github.com/Removel/Icarus/apps/backend/common"
 	"github.com/Removel/Icarus/apps/backend/services/access/api/internal/svc"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/access"
+
 	"github.com/zeromicro/go-zero/core/breaker"
 	"github.com/zeromicro/go-zero/rest/pathvar"
 	"google.golang.org/grpc"
@@ -91,29 +92,29 @@ func TestLoginHandler(t *testing.T) {
 	}
 }
 
-type pairClient struct{ access.Access }
+type agentLoginClient struct{ access.Access }
 
-func (pairClient) Pair(_ context.Context, req *access.PairRequest, _ ...grpc.CallOption) (*access.LoginResponse, error) {
-	if req.DeviceId != "550e8400-e29b-41d4-a716-446655440000" || req.PairKey != "valid" {
-		return &access.LoginResponse{Code: 100006, Message: "配对密钥无效或已过期"}, nil
+func (agentLoginClient) AgentLogin(_ context.Context, req *access.AgentLoginRequest, _ ...grpc.CallOption) (*access.LoginResponse, error) {
+	if req.DeviceId != "550e8400-e29b-41d4-a716-446655440000" || req.AgentKey != "valid" {
+		return &access.LoginResponse{Code: 100006, Message: "实例凭据无效"}, nil
 	}
 	return &access.LoginResponse{Message: "success", Data: &access.LoginResult{AccessKey: "agent-key"}}, nil
 }
 
-func TestPairHandler(t *testing.T) {
+func TestAgentLoginHandler(t *testing.T) {
 	common.RegisterHTTP()
-	h := PairHandler(&svc.ServiceContext{Access: pairClient{}})
+	h := AgentLoginHandler(&svc.ServiceContext{Access: agentLoginClient{}})
 	for _, tc := range []struct {
 		body string
 		code int32
 		data string
 	}{
-		{`{"pair_key":"valid","device_id":"550E8400-E29B-41D4-A716-446655440000"}`, 0, `{"access_key":"agent-key"}`},
-		{`{"pair_key":"expired","device_id":"550e8400-e29b-41d4-a716-446655440000"}`, 100006, `null`},
-		{`{"pair_key":"valid","device_id":"bad"}`, 100001, `null`},
+		{`{"agent_key":"valid","device_id":"550E8400-E29B-41D4-A716-446655440000"}`, 0, `{"access_key":"agent-key"}`},
+		{`{"agent_key":"expired","device_id":"550e8400-e29b-41d4-a716-446655440000"}`, 100006, `null`},
+		{`{"agent_key":"valid","device_id":"bad"}`, 100001, `null`},
 		{`{"device_id":"550e8400-e29b-41d4-a716-446655440000"}`, 100002, `null`},
 	} {
-		req := httptest.NewRequest(http.MethodPost, "/auth/pair", strings.NewReader(tc.body))
+		req := httptest.NewRequest(http.MethodPost, "/auth/agent/login", strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		h(w, req)
@@ -231,45 +232,6 @@ func TestLogoutHandler(t *testing.T) {
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || w.Code != http.StatusOK || resp.Code != tc.code || resp.Message == "" || string(resp.Data) != "null" {
 			t.Fatalf("退出响应错误：HTTP %d %s", w.Code, w.Body.String())
-		}
-	}
-}
-
-type pairKeyClient struct{ access.Access }
-
-func (pairKeyClient) IssuePairKey(ctx context.Context, _ *access.IssuePairKeyRequest, _ ...grpc.CallOption) (*access.PairKeyResponse, error) {
-	md, _ := metadata.FromOutgoingContext(ctx)
-	if strings.Join(md.Get("authorization"), ",") != "Bearer example" || strings.Join(md.Get("x-device-id"), ",") != "550e8400-e29b-41d4-a716-446655440000" || len(md.Get("identity_type")) != 0 {
-		return nil, status.Error(codes.Unauthenticated, "invalid")
-	}
-	return &access.PairKeyResponse{Message: "success", Data: &access.PairKey{PairKey: "pair", ExpiresIn: 300}}, nil
-}
-
-func TestIssuePairKeyForwardAuth(t *testing.T) {
-	common.RegisterHTTP()
-	h := common.ForwardAuth(IssuePairKeyHandler(&svc.ServiceContext{Access: pairKeyClient{}}))
-	for _, authorized := range []bool{false, true} {
-		req := httptest.NewRequest(http.MethodPost, "/auth/pair-key", nil)
-		req.Header.Set("identity_type", "user")
-		if authorized {
-			req.Header.Set("Authorization", "Bearer example")
-			req.Header.Set("X-Device-ID", "550e8400-e29b-41d4-a716-446655440000")
-		}
-		w := httptest.NewRecorder()
-		h(w, req)
-		var body struct {
-			Code int32           `json:"code"`
-			Data json.RawMessage `json:"data"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 200 {
-			t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
-		}
-		if authorized {
-			if body.Code != 0 || string(body.Data) != `{"pair_key":"pair","expires_in":300}` {
-				t.Fatal(w.Body.String())
-			}
-		} else if body.Code != 100006 || string(body.Data) != "null" {
-			t.Fatal(w.Body.String())
 		}
 	}
 }

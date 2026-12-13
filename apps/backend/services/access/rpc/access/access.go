@@ -14,27 +14,25 @@ import (
 )
 
 type (
-	EmptyResponse       = accesspb.EmptyResponse
-	GetIdentityRequest  = accesspb.GetIdentityRequest
-	GetIdentityResponse = accesspb.GetIdentityResponse
-	IssuePairKeyRequest = accesspb.IssuePairKeyRequest
-	ListLoginsRequest   = accesspb.ListLoginsRequest
-	LoginInfo           = accesspb.LoginInfo
-	LoginList           = accesspb.LoginList
-	LoginListResponse   = accesspb.LoginListResponse
-	LoginRequest        = accesspb.LoginRequest
-	LoginResponse       = accesspb.LoginResponse
-	LoginResult         = accesspb.LoginResult
-	LogoutRequest       = accesspb.LogoutRequest
-	PairKey             = accesspb.PairKey
-	PairKeyResponse     = accesspb.PairKeyResponse
-	PairRequest         = accesspb.PairRequest
-	RevokeLoginRequest  = accesspb.RevokeLoginRequest
+	AgentLoginRequest           = accesspb.AgentLoginRequest
+	EmptyResponse               = accesspb.EmptyResponse
+	GetIdentityRequest          = accesspb.GetIdentityRequest
+	GetIdentityResponse         = accesspb.GetIdentityResponse
+	InvalidateAgentLoginRequest = accesspb.InvalidateAgentLoginRequest
+	ListLoginsRequest           = accesspb.ListLoginsRequest
+	LoginInfo                   = accesspb.LoginInfo
+	LoginList                   = accesspb.LoginList
+	LoginListResponse           = accesspb.LoginListResponse
+	LoginRequest                = accesspb.LoginRequest
+	LoginResponse               = accesspb.LoginResponse
+	LoginResult                 = accesspb.LoginResult
+	LogoutRequest               = accesspb.LogoutRequest
+	RevokeLoginRequest          = accesspb.RevokeLoginRequest
 
 	Access interface {
 		Login(ctx context.Context, in *LoginRequest, opts ...grpc.CallOption) (*LoginResponse, error)
-		IssuePairKey(ctx context.Context, in *IssuePairKeyRequest, opts ...grpc.CallOption) (*PairKeyResponse, error)
-		Pair(ctx context.Context, in *PairRequest, opts ...grpc.CallOption) (*LoginResponse, error)
+		AgentLogin(ctx context.Context, in *AgentLoginRequest, opts ...grpc.CallOption) (*LoginResponse, error)
+		InvalidateAgentLogin(ctx context.Context, in *InvalidateAgentLoginRequest, opts ...grpc.CallOption) (*EmptyResponse, error)
 		Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*EmptyResponse, error)
 		ListLogins(ctx context.Context, in *ListLoginsRequest, opts ...grpc.CallOption) (*LoginListResponse, error)
 		RevokeLogin(ctx context.Context, in *RevokeLoginRequest, opts ...grpc.CallOption) (*EmptyResponse, error)
@@ -57,14 +55,14 @@ func (m *defaultAccess) Login(ctx context.Context, in *LoginRequest, opts ...grp
 	return client.Login(ctx, in, opts...)
 }
 
-func (m *defaultAccess) IssuePairKey(ctx context.Context, in *IssuePairKeyRequest, opts ...grpc.CallOption) (*PairKeyResponse, error) {
+func (m *defaultAccess) AgentLogin(ctx context.Context, in *AgentLoginRequest, opts ...grpc.CallOption) (*LoginResponse, error) {
 	client := accesspb.NewAccessClient(m.cli.Conn())
-	return client.IssuePairKey(ctx, in, opts...)
+	return client.AgentLogin(ctx, in, opts...)
 }
 
-func (m *defaultAccess) Pair(ctx context.Context, in *PairRequest, opts ...grpc.CallOption) (*LoginResponse, error) {
+func (m *defaultAccess) InvalidateAgentLogin(ctx context.Context, in *InvalidateAgentLoginRequest, opts ...grpc.CallOption) (*EmptyResponse, error) {
 	client := accesspb.NewAccessClient(m.cli.Conn())
-	return client.Pair(ctx, in, opts...)
+	return client.InvalidateAgentLogin(ctx, in, opts...)
 }
 
 func (m *defaultAccess) Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*EmptyResponse, error) {
