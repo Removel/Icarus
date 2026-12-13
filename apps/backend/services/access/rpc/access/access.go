@@ -15,6 +15,8 @@ import (
 
 type (
 	EmptyResponse       = accesspb.EmptyResponse
+	GetIdentityRequest  = accesspb.GetIdentityRequest
+	GetIdentityResponse = accesspb.GetIdentityResponse
 	IssuePairKeyRequest = accesspb.IssuePairKeyRequest
 	ListLoginsRequest   = accesspb.ListLoginsRequest
 	LoginInfo           = accesspb.LoginInfo
@@ -36,6 +38,7 @@ type (
 		Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*EmptyResponse, error)
 		ListLogins(ctx context.Context, in *ListLoginsRequest, opts ...grpc.CallOption) (*LoginListResponse, error)
 		RevokeLogin(ctx context.Context, in *RevokeLoginRequest, opts ...grpc.CallOption) (*EmptyResponse, error)
+		GetIdentity(ctx context.Context, in *GetIdentityRequest, opts ...grpc.CallOption) (*GetIdentityResponse, error)
 	}
 
 	defaultAccess struct {
@@ -77,4 +80,9 @@ func (m *defaultAccess) ListLogins(ctx context.Context, in *ListLoginsRequest, o
 func (m *defaultAccess) RevokeLogin(ctx context.Context, in *RevokeLoginRequest, opts ...grpc.CallOption) (*EmptyResponse, error) {
 	client := accesspb.NewAccessClient(m.cli.Conn())
 	return client.RevokeLogin(ctx, in, opts...)
+}
+
+func (m *defaultAccess) GetIdentity(ctx context.Context, in *GetIdentityRequest, opts ...grpc.CallOption) (*GetIdentityResponse, error) {
+	client := accesspb.NewAccessClient(m.cli.Conn())
+	return client.GetIdentity(ctx, in, opts...)
 }

@@ -10,6 +10,7 @@ service Access {
   rpc Logout(LogoutRequest) returns (EmptyResponse);
   rpc ListLogins(ListLoginsRequest) returns (LoginListResponse);
   rpc RevokeLogin(RevokeLoginRequest) returns (EmptyResponse);
+  rpc GetIdentity(GetIdentityRequest) returns (GetIdentityResponse);
 }
 
 message LoginRequest {
@@ -85,4 +86,12 @@ message LoginListResponse {
 message EmptyResponse {
   int32 code = 1;
   string message = 2;
+}
+
+// 调用者身份由认证拦截器确定，不从请求体读取。
+message GetIdentityRequest {}
+
+message GetIdentityResponse {
+  string identity_type = 1;
+  string device_id = 2;
 }

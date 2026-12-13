@@ -25,6 +25,7 @@ const (
 	Access_Logout_FullMethodName       = "/access.Access/Logout"
 	Access_ListLogins_FullMethodName   = "/access.Access/ListLogins"
 	Access_RevokeLogin_FullMethodName  = "/access.Access/RevokeLogin"
+	Access_GetIdentity_FullMethodName  = "/access.Access/GetIdentity"
 )
 
 // AccessClient is the client API for Access service.
@@ -37,6 +38,7 @@ type AccessClient interface {
 	Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*EmptyResponse, error)
 	ListLogins(ctx context.Context, in *ListLoginsRequest, opts ...grpc.CallOption) (*LoginListResponse, error)
 	RevokeLogin(ctx context.Context, in *RevokeLoginRequest, opts ...grpc.CallOption) (*EmptyResponse, error)
+	GetIdentity(ctx context.Context, in *GetIdentityRequest, opts ...grpc.CallOption) (*GetIdentityResponse, error)
 }
 
 type accessClient struct {
@@ -107,6 +109,16 @@ func (c *accessClient) RevokeLogin(ctx context.Context, in *RevokeLoginRequest, 
 	return out, nil
 }
 
+func (c *accessClient) GetIdentity(ctx context.Context, in *GetIdentityRequest, opts ...grpc.CallOption) (*GetIdentityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetIdentityResponse)
+	err := c.cc.Invoke(ctx, Access_GetIdentity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AccessServer is the server API for Access service.
 // All implementations must embed UnimplementedAccessServer
 // for forward compatibility.
@@ -117,6 +129,7 @@ type AccessServer interface {
 	Logout(context.Context, *LogoutRequest) (*EmptyResponse, error)
 	ListLogins(context.Context, *ListLoginsRequest) (*LoginListResponse, error)
 	RevokeLogin(context.Context, *RevokeLoginRequest) (*EmptyResponse, error)
+	GetIdentity(context.Context, *GetIdentityRequest) (*GetIdentityResponse, error)
 	mustEmbedUnimplementedAccessServer()
 }
 
@@ -144,6 +157,9 @@ func (UnimplementedAccessServer) ListLogins(context.Context, *ListLoginsRequest)
 }
 func (UnimplementedAccessServer) RevokeLogin(context.Context, *RevokeLoginRequest) (*EmptyResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RevokeLogin not implemented")
+}
+func (UnimplementedAccessServer) GetIdentity(context.Context, *GetIdentityRequest) (*GetIdentityResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetIdentity not implemented")
 }
 func (UnimplementedAccessServer) mustEmbedUnimplementedAccessServer() {}
 func (UnimplementedAccessServer) testEmbeddedByValue()                {}
@@ -274,6 +290,24 @@ func _Access_RevokeLogin_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Access_GetIdentity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetIdentityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessServer).GetIdentity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Access_GetIdentity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessServer).GetIdentity(ctx, req.(*GetIdentityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Access_ServiceDesc is the grpc.ServiceDesc for Access service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -304,6 +338,10 @@ var Access_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RevokeLogin",
 			Handler:    _Access_RevokeLogin_Handler,
+		},
+		{
+			MethodName: "GetIdentity",
+			Handler:    _Access_GetIdentity_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

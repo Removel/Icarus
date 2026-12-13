@@ -52,3 +52,8 @@ func (s *AccessServer) RevokeLogin(ctx context.Context, in *accesspb.RevokeLogin
 	l := logic.NewRevokeLoginLogic(ctx, s.svcCtx)
 	return l.RevokeLogin(in)
 }
+
+func (s *AccessServer) GetIdentity(ctx context.Context, in *accesspb.GetIdentityRequest) (*accesspb.GetIdentityResponse, error) {
+	l := logic.NewGetIdentityLogic(ctx, s.svcCtx)
+	return l.GetIdentity(in)
+}

@@ -161,6 +161,32 @@ func (f *rpcFixture) pair(t *testing.T, key, id string, want int32) string {
 	return res.GetData().GetAccessKey()
 }
 
+func TestGetIdentity(t *testing.T) {
+	f := newRPCFixture(t)
+	agentDevice := uuid.NewString()
+	key := f.pair(t, f.issue(t), agentDevice, 0)
+	agent := f.withAuth(agentDevice, "Bearer "+key)
+	for _, tc := range []struct {
+		ctx    context.Context
+		kind   string
+		device string
+	}{
+		{f.user, "user", f.device},
+		{metadata.AppendToOutgoingContext(agent, "identity-type", "user"), "agent", agentDevice},
+	} {
+		got, err := f.client.GetIdentity(tc.ctx, &accesspb.GetIdentityRequest{})
+		if err != nil || got.GetIdentityType() != tc.kind || got.GetDeviceId() != tc.device {
+			t.Fatalf("应返回认证后的 %s 身份及设备，实际 %v，错误 %v", tc.kind, got, err)
+		}
+	}
+	if _, err := f.client.Logout(agent, &accesspb.LogoutRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.client.GetIdentity(agent, &accesspb.GetIdentityRequest{}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("已退出的身份不应再被识别：%v", err)
+	}
+}
+
 func TestAuthenticatedRPC(t *testing.T) {
 	f := newRPCFixture(t)
 	ctx, c, device := f.ctx, f.client, f.device
@@ -175,6 +201,7 @@ func TestAuthenticatedRPC(t *testing.T) {
 		accesspb.Access_Logout_FullMethodName,
 		accesspb.Access_ListLogins_FullMethodName,
 		accesspb.Access_RevokeLogin_FullMethodName,
+		accesspb.Access_GetIdentity_FullMethodName,
 	} {
 		err := f.conn.Invoke(ctx, method, &accesspb.LogoutRequest{}, &accesspb.EmptyResponse{})
 		if status.Code(err) != codes.Unauthenticated {
