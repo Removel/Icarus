@@ -1,8 +1,14 @@
 # Icarus Backend HTTP API
 
-[部署说明](README.md) · [Access 设计](docs/spec/2026-12-12-access/design.md) · [内部 RPC](RPC.md)
+[部署说明](README.md) · [Access 设计](docs/spec/2026-12-12-access/design.md) · [Proxy 设计](docs/spec/2026-12-13-proxy/design.md) · [内部 RPC](RPC.md)
 
-客户端直接请求 Access API，默认地址为 `http://127.0.0.1:18086`。Proxy 的 `18080` 端口目前只提供健康检查，不转发 `/auth` 请求。
+| 调用目的 | 默认入口 | 如何判断结果 |
+|---|---|---|
+| [登录、配对、管理登录态](#access-接口一览) | `http://127.0.0.1:18086/auth/...` | Access 的统一响应使用 HTTP 200，再看 `code` |
+| [管理代理规则](#proxy-http-api) | `http://127.0.0.1:18080/proxy/rules` | 成功为 HTTP 200、`code=0`；失败看 HTTP 状态和 Proxy 错误码 |
+| [调用目标应用](#动态转发) | `http://127.0.0.1:18080/{target}/...` | 放行后按目标应用的接口约定处理，不假定响应有 `code` 或 `data` |
+
+先直连 Access 登录或配对。之后使用同一组调用者凭据访问 Proxy，不需要取得或传递目标应用的内部密钥。
 
 ## Access 接口一览
 
@@ -125,8 +131,117 @@ X-Device-ID: 550e8400-e29b-41d4-a716-446655440000
 | `900003` | 操作超时 |
 | `900004` | 数据存储服务异常 |
 
-## Proxy 健康检查
+接口声明：[access.api](services/access/api/access.api)
 
-`GET http://127.0.0.1:18080/healthz` 无需登录。正常返回 HTTP `200` 和 `{"status":"ok"}`，不使用 Access 响应格式，也不检查 Access、PostgreSQL 或 Redis 的可用性。
+## Proxy HTTP API
 
-接口声明：[access.api](services/access/api/access.api) · [proxy.api](services/proxy/proxy.api)
+默认地址 `http://127.0.0.1:18080`。管理和转发请求都要带上[调用者的认证头](#请求与响应约定)。`/proxy/rules` 下的[固定接口](services/proxy/api/proxy.api) 仅允许 User 调用，不受动态规则控制。Agent 只能按规则调用业务接口。
+
+### 规则管理
+
+管理请求体使用 `Content-Type: application/json`。成功时 HTTP 200，写入统一返回 `{"code":0,"message":"success","data":null}`。`:action` 是路径参数，例如 `mem.search`。
+
+| 方法与路径 | 请求 | 成功结果 |
+|---|---|---|
+| `GET /proxy/rules` | 无请求体、无分页 | `data.items` 按 Action 升序排列，含禁用规则，空列表为 `[]` |
+| `GET /proxy/rules/:action` | 无请求体 | `data` 为一条规则 |
+| `POST /proxy/rules` | 完整规则，含 `action` | 创建新能力，重复名称返回 `409 / 200012` |
+| `PUT /proxy/rules/:action` | 完整规则，不含 `action` | 替换已有规则，不能改名，不存在时返回 `404 / 200002` |
+| `PATCH /proxy/rules/:action/enabled` | 必填 `{"enabled":true}` 或 `{"enabled":false}` | 只切换开关，保留授权与路由 |
+| `DELETE /proxy/rules/:action` | 无请求体 | 删除规则并释放路由；再次删除返回 `404 / 200002` |
+
+### 规则字段
+
+| 字段 | 类型 | 约束与默认值 |
+|---|---|---|
+| `action` | string | 创建必填，全局唯一。1–128 位，首位为英文字母、数字或 `_`，其余还可用 `.`、`-` |
+| `target` | string | 必填，[部署配置](README.md#本地部署-proxy) 中的目标名，例如 `mem`。不能填 URL，`proxy` 是保留名称 |
+| `method` | string | 必填，`GET`、`POST`、`PUT`、`DELETE`、`PATCH`、`HEAD`、`OPTIONS` 之一 |
+| `path` | string | 必填，上游路径模板，以 `/` 开头，最多 512 字节，不含目标前缀或查询串 |
+| `protocol` | string | 默认 `http`；还可选 `sse`、`websocket`（仅 `GET`） |
+| `enabled` | boolean | 默认 `false`，禁用时所有调用者都不能使用该能力 |
+| `allow_user`、`allow_agent` | boolean | 各自默认 `false`。授权相互独立，不按身份继承 |
+| `description` | string | 可选，默认空字符串 |
+
+**PUT 是全量替换。** 省略可选字段会恢复默认值；只想停用时使用 PATCH。禁用的规则仍占用路由。相同目标和方法下，`/items/{id}` 和 `/items/{key}` 属于相同匹配范围，不能同时注册。`{id}` 只匹配一个路径段，不支持多段通配。`GET` 不自动开放 `HEAD`，`/items` 与 `/items/` 不等价。
+
+### 示例：注册后由 Agent 调用
+
+假设已为 `mem` 配好地址和内部密钥，且目标应用提供 `POST /v1/search`。示例中的地址、路径和业务请求体仅用于说明转发方式。先由 User 注册规则：
+
+```http
+POST /proxy/rules HTTP/1.1
+Host: 127.0.0.1:18080
+Authorization: Bearer <user_access_key>
+X-Device-ID: 550e8400-e29b-41d4-a716-446655440000
+Content-Type: application/json
+
+{"action":"mem.search","target":"mem","method":"POST","path":"/v1/search","protocol":"http","allow_user":false,"allow_agent":true,"enabled":true,"description":"检索记忆"}
+```
+
+User 可以通过 `GET /proxy/rules/mem.search` 查询已生效的配置：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "action": "mem.search", "target": "mem", "method": "POST", "path": "/v1/search",
+    "protocol": "http", "allow_user": false, "allow_agent": true,
+    "enabled": true, "description": "检索记忆"
+  }
+}
+```
+
+这条规则只允许 Agent 调用。Agent 使用配对得到的凭据请求业务接口：
+
+```http
+POST /mem/v1/search?limit=5 HTTP/1.1
+Host: 127.0.0.1:18080
+Authorization: Bearer <agent_access_key>
+X-Device-ID: ad42d74e-ab98-44e9-9f82-1d91b7cbccb7
+Content-Type: application/json
+
+{"query":"用户的兴趣爱好"}
+```
+
+目标收到 `POST /v1/search?limit=5` 和相同的业务请求体。换成 User 凭据调用会得到 `403 / 200005`。User 禁用这条规则后，Agent 再次请求得到 `403 / 200003`；删除后，若没有其他匹配规则，则得到 `404 / 200002`。
+
+### 动态转发
+
+调用地址为 `/{target}/{上游原始路径}`。客户端拼接 URL 时要保留目标前缀；查询串不参与匹配。动态路径中的 `%2F`、重复斜杠、`.` 或 `..` 路径段不能用于匹配。业务请求无需提交 Action，也不能指定实际部署地址。
+
+| 协议 | 调用约定 |
+|---|---|
+| `http` | 按上游业务契约发送请求；默认转发超时 30 秒 |
+| `sse` | Proxy 向上游发送 `Accept: text/event-stream`；客户端按事件流读取，不等待完整 JSON |
+| `websocket` | 通过 GET 发起 WebSocket 升级，握手时携带凭据；升级后透明双向传输，不逐条鉴权 |
+
+SSE 和 WebSocket 不使用普通 HTTP 的 30 秒转发超时。禁用规则或退出后，已有连接不会被主动断开，新请求和重连重新鉴权。浏览器原生 `EventSource` 和 `WebSocket` 不能直接设置这两个认证头；SSE 可用支持请求头的 `fetch` 读取流。当前没有基于查询参数的替代认证方式。
+
+外部调用方只提交 Access 凭据。转发前 Proxy API 移除 `Authorization`、`X-Device-ID` 和旧的 `X-Icarus-Identity-Type`，覆盖 `X-I-Key`（目标独享的内部密钥）与 `X-I-Type`（认证后的 `user` 或 `agent`）。目标应用须先校验密钥，再信任身份。配置见 [Proxy 部署说明](README.md#本地部署-proxy)。
+
+### Proxy 错误响应
+
+Proxy 自身在响应开始前出错时返回 HTTP 错误状态和 JSON，例如：
+
+```json
+{"code":200002,"message":"接口未注册","data":null}
+```
+
+| HTTP | `code` | `message` | 如何处理 |
+|---|---|---|---|
+| 404 | `200001` | 目标子系统不存在 | 检查前缀是否在 RPC `Targets` 中 |
+| 404 | `200002` | 接口未注册 | 检查方法、原始路径、尾斜杠，或管理请求中的 Action |
+| 403 | `200003` | 接口已禁用 | 由 User 确认是否启用此规则 |
+| 401 | `200004` | 身份认证失败 | 核对调用者设备与凭据，必要时重新登录或配对 |
+| 403 | `200005` | 权限不足 | 检查调用身份和授权字段；管理接口只允许 User |
+| 400 | `200006` | 请求协议不匹配 | 检查 WebSocket 握手与路由协议 |
+| 503 | `200007` | 认证服务不可用 | 检查 Proxy RPC、Access RPC 连接及超时；不代表登录失效 |
+| 502 | `200008` | 目标服务不可用 | 检查上游连接及目标根地址 |
+| 504 | `200009` | 目标服务响应超时 | 检查上游响应时间和 `ForwardTimeout` |
+| 500 | `200010` | 代理服务内部错误 | 检查持久化、目标密钥映射及代理配置 |
+| 400 | `200011` | 规则无效或路由冲突 | 检查管理请求格式、字段、目标和模板歧义 |
+| 409 | `200012` | 能力已注册 | 查询现有 Action，需要替换时使用 PUT |
+
+动态代理先匹配规则，再认证调用者，因此未注册路径不一定先返回 `401`。上游返回的状态码和业务响应不重新包装；不要只凭 HTTP 状态推断错误来自 Proxy。流已开始或协议已升级时，不会再向流内追加上述 JSON。

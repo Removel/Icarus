@@ -19,6 +19,16 @@ Icarus 有一个 User 和一个逻辑 Agent，两者都可以在多台设备上�
 
 User 登录态有效期为 30 天，认证通过时若剩余不超过 7 天，自动续至 30 天，密钥不变。Agent 登录态不设固定期限，重启后可复用本地保存的密钥。登录态仅保存在 Redis 中，失效后 User 需重新登录，Agent 需重新配对。
 
+## 向 Proxy 提供已认证身份
+
+`/access.Access/GetIdentity` 是内部一元 RPC，没有对应的 `/auth` HTTP 接口。调用者发送空的 `GetIdentityRequest`，凭据只放在 Metadata 中。[RequireLogin](../../../common/interceptor.go) 负责校验、续期并写入 Context；[GetIdentity](../../../services/access/rpc/internal/logic/getidentitylogic.go) 从 Context 读取 `identity_type` 和 `device_id`，不再查询 Redis，也不返回访问密钥。
+
+凭据缺失、重复、无效或登录态已失效时返回 `Unauthenticated`。`DeadlineExceeded` 和 `Unavailable` 表示未能完成认证，不代表用户已退出。与其他 Access 方法不同，`GetIdentity` 没有业务码，调用方根据 gRPC 状态判断成功与否。
+
+[Proxy](../2026-12-13-proxy/design.md) 用该结果判断调用者能否管理规则或调用具体 Action。Access 不读取代理规则，也不签发目标应用的 `X-I-Key`。退出或撤销登录态会影响下一次认证，不主动关闭 Proxy 已升级的连接。
+
+相关验证：[身份查询、匿名请求和登录态失效测试](../../../services/access/rpc/access_test.go)。
+
 ## 查看与结束登录态
 
 - **查看**：只有 User 可以列出有效登录态。列表按身份和设备标记当前项，不返回密钥，也不表示设备在线。

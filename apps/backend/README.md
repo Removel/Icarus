@@ -1,6 +1,8 @@
 # Icarus Backend
 
-Backend 使用 Go 和 go-zero。[Access](docs/spec/2026-12-12-access/design.md) 提供用户登录、Agent 配对和多设备登录态管理。Access API 接收 HTTP 请求，Access RPC 负责认证及数据访问。其余服务目前提供启动和健康检查能力。
+Backend 使用 Go 和 go-zero。[Access](docs/spec/2026-12-12-access/design.md) 提供用户登录、Agent 配对和多设备登录态管理；[Proxy](docs/spec/2026-12-13-proxy/design.md) 管理跨应用调用权限，转发 HTTP、SSE 和 WebSocket 请求。其他 RPC 服务目前提供启动和健康检查能力。
+
+客户端接入见 [HTTP API](API.md)，服务间调用见 [RPC](RPC.md)。只需登录或配对时启动 Access 即可；需要跨应用转发时再按[本地部署 Proxy](#本地部署-proxy)启动两个 Proxy 进程。
 
 ## 本地部署 Access
 
@@ -20,10 +22,10 @@ PostgreSQL 监听 `25432`，Redis 监听 `26379`。已有 `.env` 时保留原密
 
 ### 2. 首次建表
 
-服务启动时不会自动迁移。**仅在首次初始化空库时**执行以下命令，使用容器内的 `psql` 按顺序创建 Access 的 `identity` 表和 Proxy 的 `permission` 表：
+服务启动时不会自动迁移。**仅在首次初始化空库时**执行以下命令，使用容器内的 `psql` 按顺序创建 `identity` 和 `permission`，再把后者迁移为 `proxy_rule`：
 
 ```bash
-for sql in migrations/00001_access.sql migrations/00002_proxy.sql; do
+for sql in migrations/00001_access.sql migrations/00002_proxy.sql migrations/00003_proxy_rule.sql; do
   docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 \
     -U icarus_admin -d icarus_backend -1 -f - < "$sql" || break
 done
@@ -66,13 +68,57 @@ curl -sS http://127.0.0.1:18086/auth/logins
 
 用 `Ctrl+C` 停止 Go 进程，再执行 `docker compose down` 停止中间件并保留数据卷。
 
+## 本地部署 Proxy
+
+先启动 Access RPC。若数据库已执行过 `00002_proxy.sql` 而尚未升级，只执行一次 `00003_proxy_rule.sql`（沿用上面的 `psql` 命令或 Goose）。旧记录保留权限值，补齐路由并启用前不会转发。
+
+每个目标应用使用独立的内部密钥，部署时将相同的值分别注入 Proxy API 和对应目标应用。例如 Memory：
+
+```yaml
+# services/proxy/rpc/etc/proxy.yaml：根地址，proxy 是保留名称
+Targets:
+  mem: http://127.0.0.1:8000
+
+# services/proxy/api/etc/proxy-api.yaml：同一目标名映射到环境变量名
+TargetKeyEnv:
+  mem: MEMORY_INTERNAL_KEY
+```
+
+`MEMORY_INTERNAL_KEY` 的值由部署环境提供，不要把密钥写入 YAML。Proxy API 启动时读取已列出的环境变量，值为空或格式不合法时拒绝启动。若 RPC 已配置目标而 API 没有对应映射，鉴权通过后仍返回 `500 / 200010`，不会转发。轮换密钥时同步更新目标应用和 Proxy API，并重启两者。跨主机部署使用 HTTPS。
+
+目标应用在处理受保护请求前先校验 `X-I-Key`，通过后才能使用 `X-I-Type`。只配置 Backend 不会阻止客户端直接访问尚未校验密钥的目标应用。
+
+两个终端分别运行：
+
+```bash
+# 终端一：加载数据库规则，提供 Proxy RPC
+source .env
+export ICARUS_BACKEND_POSTGRES_PASSWORD
+go -C services/proxy/rpc run .
+```
+
+```bash
+# 终端二：HTTP 管理和透明转发入口
+go -C services/proxy/api run .
+```
+
+通过 [HTTP API](API.md#proxy-http-api) 或 [RPC](RPC.md#proxy-rpc) 管理规则，单个 Proxy RPC 进程内实时生效。直接修改数据库或更改 `Targets` 后需重启 Proxy RPC。默认不注册任何目标应用。
+
+从契约重新生成骨架（在 `apps/backend` 下）：
+
+```bash
+(cd services/proxy/api && goctl api go -api proxy.api -dir .)
+(cd services/proxy/rpc && goctl rpc protoc proxy.proto --go_out=. --go-grpc_out=. --zrpc_out=.)
+```
+
 ## 其他服务与配置
 
 | 进程 | 默认端口 | 用途 |
 |---|---:|---|
 | `access/api` | 18086 | HTTP 登录与配对入口 |
 | `access/rpc` | 18085 | 身份认证与登录态管理 |
-| `proxy` | 18080 | 跨子系统代理，当前仅 `GET /healthz` |
+| `proxy/api` | 18080 | 规则管理 HTTP 接口及跨应用透明代理 |
+| `proxy/rpc` | 18087 | 规则存储、热更新与能力鉴权 |
 | `interaction` | 18081 | 事件与交互 |
 | `device` | 18082 | 设备接入 |
 | `conversation` | 18083 | 对话与资源 |
