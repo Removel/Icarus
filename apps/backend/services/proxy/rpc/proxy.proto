@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package proxy;
+option go_package = "./proxypb";
+
+service Proxy {
+  // 规则管理仅对 User 开放，凭据通过 gRPC Metadata 传递。
+  rpc ListRules(Empty) returns (RuleList);
+  rpc GetRule(RuleKey) returns (Rule);
+  rpc CreateRule(Rule) returns (Empty);
+  rpc UpdateRule(Rule) returns (Empty);
+  rpc SetRuleEnabled(EnabledRequest) returns (Empty);
+  rpc DeleteRule(RuleKey) returns (Empty);
+  // 只传路由信息，实际请求体和双向流留在 HTTP 入口。
+  rpc Resolve(ResolveRequest) returns (ResolveResponse);
+}
+
+message Empty {}
+message RuleKey { string action = 1; }
+message EnabledRequest {
+  string action = 1;
+  bool enabled = 2;
+}
+message RuleList { repeated Rule items = 1; }
+message Rule {
+  string action = 1;
+  string target = 2;
+  string method = 3;
+  string path = 4;
+  string protocol = 5;
+  bool allow_user = 6;
+  bool allow_agent = 7;
+  bool enabled = 8;
+  string description = 9;
+}
+
+message ResolveRequest {
+  string target = 1;
+  string method = 2;
+  string path = 3;
+  bool websocket = 4;
+}
+message ResolveResponse {
+  int32 code = 1;
+  string upstream = 2;
+  string protocol = 3;
+  string identity_type = 4;
+}

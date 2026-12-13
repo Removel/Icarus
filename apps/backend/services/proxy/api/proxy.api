@@ -1,0 +1,73 @@
+syntax = "v1"
+
+// 只声明固定的规则管理接口。动态代理由独立的 HTTP Handler 透明转发。
+type (
+	RuleFields {
+		Target      string `json:"target"`
+		Method      string `json:"method"`
+		Path        string `json:"path"`
+		Protocol    string `json:"protocol,optional"`
+		AllowUser   bool   `json:"allow_user,optional"`
+		AllowAgent  bool   `json:"allow_agent,optional"`
+		Enabled     bool   `json:"enabled,optional"`
+		Description string `json:"description,optional"`
+	}
+	Rule {
+		Action string `json:"action"`
+		RuleFields
+	}
+	RuleKey {
+		Action string `path:"action"`
+	}
+	UpdateRuleRequest {
+		Action string `path:"action"`
+		RuleFields
+	}
+	EnabledRequest {
+		Action  string `path:"action"`
+		Enabled bool   `json:"enabled"`
+	}
+	ResponseMeta {
+		Code    int32  `json:"code"`
+		Message string `json:"message"`
+	}
+	RuleResponse {
+		ResponseMeta
+		Data *Rule `json:"data"`
+	}
+	RuleList {
+		Items []Rule `json:"items"`
+	}
+	ListResponse {
+		ResponseMeta
+		Data *RuleList `json:"data"`
+	}
+	EmptyResponse {
+		ResponseMeta
+		Data interface{} `json:"data"`
+	}
+)
+
+@server (
+	middleware: ForwardAuth
+)
+service proxy-api {
+	@handler ListRules
+	get /proxy/rules returns (ListResponse)
+
+	@handler GetRule
+	get /proxy/rules/:action (RuleKey) returns (RuleResponse)
+
+	@handler CreateRule
+	post /proxy/rules (Rule) returns (EmptyResponse)
+
+	@handler UpdateRule
+	put /proxy/rules/:action (UpdateRuleRequest) returns (EmptyResponse)
+
+	@handler SetRuleEnabled
+	patch /proxy/rules/:action/enabled (EnabledRequest) returns (EmptyResponse)
+
+	@handler DeleteRule
+	delete /proxy/rules/:action (RuleKey) returns (EmptyResponse)
+}
+
