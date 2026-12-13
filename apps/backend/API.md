@@ -4,19 +4,19 @@
 
 | 调用目的 | 默认入口 | 如何判断结果 |
 |---|---|---|
-| [登录、配对、管理登录态](#access-接口一览) | `http://127.0.0.1:18086/auth/...` | Access 的统一响应使用 HTTP 200，再看 `code` |
+| [登录与登录态管理](#access-接口一览) | `http://127.0.0.1:18086/auth/...` | Access 的统一响应使用 HTTP 200，再看 `code` |
+| [配对与管理实例](#agent-manage) | `http://127.0.0.1:18088` | 与 Access 相同，检查 `code` |
 | [管理代理规则](#proxy-http-api) | `http://127.0.0.1:18080/proxy/rules` | 成功为 HTTP 200、`code=0`；失败看 HTTP 状态和 Proxy 错误码 |
 | [调用目标应用](#动态转发) | `http://127.0.0.1:18080/{target}/...` | 放行后按目标应用的接口约定处理，不假定响应有 `code` 或 `data` |
 
-先直连 Access 登录或配对。之后使用同一组调用者凭据访问 Proxy，不需要取得或传递目标应用的内部密钥。
+User 直接登录 Access。Agent 先在 Agent Manage 配对，再用长期凭据登录 Access。之后使用同一组调用者凭据访问 Proxy，不需要取得或传递目标应用的内部密钥。
 
 ## Access 接口一览
 
 | 方法与路径 | 调用者 | 用途 |
 |---|---|---|
 | `POST /auth/login` | 无需登录 | 用户用账号密码登录 |
-| `POST /auth/pair-key` | User | 签发一次性配对密钥 |
-| `POST /auth/pair` | 无需登录 | Agent 用配对密钥建立登录态 |
+| `POST /auth/agent/login` | 已配对实例 | 使用 Agent Key 换取短期 Access Key |
 | `GET /auth/logins` | User | 查看全部有效登录态 |
 | `POST /auth/logout` | User、Agent | 退出自己的当前登录态 |
 | `DELETE /auth/logins/:identity_type/:device_id` | User | 强制指定身份在指定设备上下线 |
@@ -37,7 +37,7 @@ Access 能生成统一 JSON 响应时，业务成功和失败均返回 HTTP `200
 {"code":100006,"message":"未认证或凭据无效","data":null}
 ```
 
-## 登录与配对
+## 登录
 
 以下示例中，User 和 Agent 分别使用自己的设备 ID。尖括号中的值为占位符。
 
@@ -55,27 +55,66 @@ Access 能生成统一 JSON 响应时，业务成功和失败均返回 HTTP `200
 
 同一客户端重新登录成功后，旧密钥失效。User 登录态有效期 30 天，认证通过时若剩余不超过 7 天，自动续至 30 天，密钥不变。
 
-### 签发配对密钥 · `POST /auth/pair-key`
+### Agent 登录 · `POST /auth/agent/login`
 
-使用 User 的认证请求头，不传请求体。将返回的 `pair_key` 交给目标 Agent，不要交给它用户密码或 User 的 `access_key`。`expires_in` 的单位是秒。
-
-```json
-{"code":0,"message":"success","data":{"pair_key":"<pair_key>","expires_in":300}}
-```
-
-### Agent 配对 · `POST /auth/pair`
-
-提交未使用且未过期的 `pair_key` 和 **Agent 自己的** `device_id`，两者均必填。不需要 User 的认证请求头。
+无需旧登录态。首次登录前先[配对](#agent-manage)。两个字段必填，`device_id` 为配对时的 UUID v4。
 
 ```json
-{"pair_key":"<pair_key>","device_id":"ad42d74e-ab98-44e9-9f82-1d91b7cbccb7"}
+{"device_id":"ad42d74e-ab98-44e9-9f82-1d91b7cbccb7","agent_key":"<agent_key>"}
 ```
 
 ```json
 {"code":0,"message":"success","data":{"access_key":"<agent_access_key>"}}
 ```
 
-配对密钥只能成功使用一次。Agent 登录态不设固定有效期，重启后可复用保存的密钥。重新配对成功会替换同一设备上的旧 Agent 密钥，不影响 User。
+同一实例再次登录会替换旧 Access Key，不影响同 ID 的 User。两类登录态均有 30 天有效期，剩余不超过 7 天时认证成功续至 30 天。重启后可复用有效凭据；临时凭据过期或退出后用 `agent_key` 再登录，不必重新配对。`100007` 表示禁用，不能靠重试恢复。
+
+## Agent Manage
+
+[HTTP 契约](services/agentmanage/api/agentmanage.api) · [实例设计](docs/spec/2026-12-13-agent-manage/design.md) · [部署](README.md#本地部署-agent-manage)
+
+`18088` 接收实例配对和管理请求。除 `POST /agent/pair` 外，必须使用 **User** 的两个 [Access 请求头](#请求与响应约定)。路径里的 `device_id` 是目标实例，不是 User 的设备 ID。响应使用 Access 风格的 `code/message/data`，有请求体时设 `Content-Type: application/json`。原 `/auth/pair-key` 和 `/auth/pair` 已移除。
+
+| 路径 | 输入 → 成功 `data` |
+|---|---|
+| `POST /agent/pair-key` | 无请求体 → `{"pair_key":"<pair_key>","expires_in":300}` |
+| `POST /agent/pair` | 配对码与实例资料 → `{"agent_key":"<agent_key>"}`，不是登录凭据 |
+| `GET /agents` | 无请求体 → `items`，按设备 ID 排序，包括禁用实例，不触发探测 |
+| `GET /agents/:device_id` | 无请求体 → 实例详情，不返回密钥或摘要 |
+| `PUT /agents/:device_id` | `name`、`endpoint` 同时必填 → `null`，不变更密钥或启用状态 |
+| `PATCH /agents/:device_id/enabled` | `{"enabled":false}` 或 `{"enabled":true}` → `null` |
+| `DELETE /agents/:device_id` | 无请求体 → `null`，删除配对关系并撤销该实例登录态 |
+| `GET /agents/:device_id/status` | 无请求体 → 该实例本次探测结果 |
+
+**配对示例**：User 先申请配对码，只将该码交给目标实例。实例提交下列请求，名称最多 128 个字符，服务根地址必须已列入 `AllowedEndpoints`。每个实例独立保存自己的 ID 和返回的长期密钥。不要将长期密钥放入日常请求头。
+
+```http
+POST /agent/pair HTTP/1.1
+Host: 127.0.0.1:18088
+Content-Type: application/json
+
+{"pair_key":"<pair_key>","device_id":"ad42d74e-ab98-44e9-9f82-1d91b7cbccb7","name":"家庭助手","endpoint":"http://agent-status:8000"}
+```
+
+```json
+{"code":0,"message":"success","data":{"agent_key":"<agent_key>"}}
+```
+
+配对码有效期 5 分钟，消费后不能重用。相同 ID 重配会轮换长期密钥并撤销旧登录态，不会解除禁用。成功后调用 `POST /auth/agent/login`。禁用阻止再登录，重新启用后要重新登录；解除配对后必须重新配对。仅强制下线不会删除长期凭据。
+
+**详情与状态示例**（两个接口各自的 `data`）：
+
+```json
+{"device_id":"ad42d74e-ab98-44e9-9f82-1d91b7cbccb7","name":"家庭助手","endpoint":"http://agent-status:8000","enabled":true,"created_at":"2026-12-13T08:00:00Z","updated_at":"2026-12-13T08:00:00Z"}
+```
+
+```json
+{"reachable":true,"runtime":"ready","work_state":"busy","active_tasks":2,"queued_tasks":1,"active_sessions":3,"version":"lab","platform":"linux"}
+```
+
+`reachable` 表示收到 HTTP 响应，非运行许可。`runtime` 为 `ready/stopped/unknown`，`work_state` 为 `busy/queued/idle/unknown`。缺失的计数为 `null`，不要显示为零。上游 `/status` 返回 404 时回退到 `/health`，两次请求合计最多 2 秒。探测不可达仍返回 `code=0` 和状态对象；禁用不会停止远端进程。
+
+**错误与恢复**：沿用 [Access 业务码](#access-业务码)。`300001` 表示实例不存在。`300002` 表示长期变更已提交但登录态撤销未确认，旧登录可能仍有效，不会返回密钥。先核对实例，再重试禁用或通过 `DELETE /auth/logins/agent/:device_id` 补做下线；不要自动重放删除，以免删除同 ID 的新配对。未收到新密钥时须用新码重配。
 
 ## 登录态管理
 
@@ -124,7 +163,7 @@ X-Device-ID: 550e8400-e29b-41d4-a716-446655440000
 | `100001` | 参数不合法，例如 UUID 版本或目标身份错误 |
 | `100002` | 缺少必要参数 |
 | `100003` | 请求体格式错误或解析失败 |
-| `100006` | 账号密码错误、配对密钥失效、未登录或认证凭据无效 |
+| `100006` | 账号密码错误、实例凭据失效、未登录或认证凭据无效 |
 | `100007` | 账号禁用或身份无权执行操作 |
 | `900001` | 服务内部错误，例如登录成功结果缺少访问密钥 |
 | `900002` | 服务暂不可用 |
@@ -193,7 +232,7 @@ User 可以通过 `GET /proxy/rules/mem.search` 查询已生效的配置：
 }
 ```
 
-这条规则只允许 Agent 调用。Agent 使用配对得到的凭据请求业务接口：
+这条规则只允许 Agent 调用。Agent 使用登录得到的 Access Key 请求业务接口：
 
 ```http
 POST /mem/v1/search?limit=5 HTTP/1.1

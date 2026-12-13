@@ -2,7 +2,7 @@
 
 [HTTP 接口与示例](../../../API.md#proxy-http-api) · [RPC 契约与错误处理](../../../RPC.md#proxy-rpc) · [部署与密钥配置](../../../README.md#本地部署-proxy) · [Access 设计](../2026-12-12-access/design.md)
 
-Proxy 解决两个问题：**谁能调用哪项能力，以及获准的请求应该发到哪里**。子系统指 Agent、Memory、前端等相对独立的应用。Backend 内部 RPC 不必经过代理，登录与配对仍直连 Access API。Proxy 没有独立的健康检查接口。
+Proxy 解决两个问题：**谁能调用哪项能力，以及获准的请求应该发到哪里**。子系统指 Agent、Memory、前端等相对独立的应用。Backend 内部 RPC 不必经过代理，登录直连 Access API，配对直连 Agent Manage API。Proxy 没有独立的健康检查接口。
 
 ## 进程分工
 
@@ -35,10 +35,16 @@ Proxy 解决两个问题：**谁能调用哪项能力，以及获准的请求应
 
 ### 两种密钥不能互换
 
-- **Access Key** 由登录或配对产生，代表某个设备上的 User 或 Agent 登录态。Proxy API 不把 `Authorization`、`X-Device-ID` 和旧的 `X-Icarus-Identity-Type` 传给上游。
+- **Access Key** 由登录产生，代表某个设备上的 User 或 Agent 登录态。Proxy API 不把 `Authorization`、`X-Device-ID` 和旧的 `X-Icarus-Identity-Type` 传给上游。
 - **Internal Key** 由部署方为每个目标分别提供，只有 Proxy API 和对应目标需要持有。API 覆盖外部请求中的同名头，写入 `X-I-Key` 和认证结果 `X-I-Type: user` 或 `agent`。内部密钥不进入 `proxy_rule`、管理接口或 `Resolve` 响应。
 
 目标应用只需在受保护入口校验自己的密钥，不必读取 Backend 数据库或调用 Access。**写入请求头是 Backend 已实现的行为，校验请求头是目标应用的接入责任。** 未接入校验的应用仍可能接受直连请求。跨主机通信使用 HTTPS，内部密钥不应交给浏览器端代码。
+
+### 与 Agent Manage 的关系
+
+[Agent Manage 设计](../2026-12-13-agent-manage/design.md) 把实例配对和 Agent 登录拆开，Proxy 的认证入口仍是 `Access.GetIdentity`。`agent_key` 仅供实例登录，不是转发凭据，也不能替代 `X-I-Key`。实例 `device_id` 标识调用者，`target` 标识请求要到达的应用，不能互换。
+
+本轮不把用户提交的实例 `endpoint` 自动写入 `Targets`，也不自动创建路由或分发密钥。完成配对只建立实例身份，并不授予任何未在 `proxy_rule` 中开放的能力。停用实例与停用 Action 也不同：前者针对一个实例的登录授权，后者针对所有调用者对该路由的访问。
 
 ## 规则存储与匹配
 

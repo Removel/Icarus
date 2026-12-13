@@ -6,12 +6,12 @@
 
 ## 服务与地址
 
-Access 和 Proxy 提供业务 RPC。下面是本地默认地址。除 Proxy 外各进程还提供标准 gRPC 健康检查。
+Access、Agent Manage 和 Proxy 提供业务 RPC。下面是本地默认地址。除 Proxy 外各进程还提供标准 gRPC 健康检查。
 
 | 进程 | 监听地址 | 业务服务 |
 |---|---|---|
 | `interaction` | `127.0.0.1:18081` | 暂无 |
-| `device` | `127.0.0.1:18082` | 暂无 |
+| `agentmanage/rpc` | `127.0.0.1:18082` | `agentmanage.AgentManage` |
 | `conversation` | `127.0.0.1:18083` | 暂无 |
 | `configuration` | `127.0.0.1:18084` | 暂无 |
 | `access/rpc` | `127.0.0.1:18085` | `access.Access` |
@@ -21,7 +21,7 @@ Access 和 Proxy 提供业务 RPC。下面是本地默认地址。除 Proxy 外�
 
 ## 公共认证与返回约定
 
-除 `access.Access/Login` 和 `access.Access/Pair` 外，调用方通过 gRPC Metadata 各传一次以下两个键。不要将凭据放进请求消息，也不要提交 `X-I-Key` 或 `X-I-Type`。这两个内部头只用于 Proxy API 向目标应用发出的 HTTP 请求。
+Proxy 业务方法和 Access 的 `GetIdentity`、`ListLogins`、`RevokeLogin`、`Logout` 的调用方通过 gRPC Metadata 各传一次以下两个键。不要将凭据放进请求消息，也不要提交 `X-I-Key` 或 `X-I-Type`。这两个内部头只用于 Proxy API 向目标应用发出的 HTTP 请求。
 
 ```text
 authorization: Bearer <access_key>
@@ -45,6 +45,28 @@ authCtx := metadata.AppendToOutgoingContext(ctx,
 | Access 其他方法 | 检查 `code`，为 `0` 才成功 |
 | Proxy 六个规则管理方法 | 直接读取 `Rule`、`RuleList` 或空消息 `Empty`，没有业务码 |
 | Proxy 的 `Resolve` | 还需 `code=0` 才可转发，非零时不得使用上游信息 |
+
+## Agent Manage RPC
+
+[契约](services/agentmanage/rpc/agentmanage.proto) · [客户端](services/agentmanage/rpc/agentmanage/agentmanage.go) · [管理 HTTP 接口](API.md#agent-manage)
+
+`/agentmanage.AgentManage/` 下的方法不接受终端登录凭据代替服务认证。Agent Manage API 先调用 `Access.GetIdentity` 确认是 User（`Pair` 除外），再用 `common.ServiceContext` 重建 outgoing Metadata，仅设置 `x-service-key`。管理 API 的服务凭据用于下表前八个方法和 `/access.Access/InvalidateAgentLogin`；Access RPC 的独立服务凭据只能调用 `VerifyAgent`。两者不得混用或转发到目标应用。
+
+| 方法 | 请求 → 响应 | 说明 |
+|---|---|---|
+| `IssuePairKey` | `Empty` → `PairKey` | `pair_key` 与 `expires_in=300` |
+| `Pair` | `PairRequest` → `PairResult` | `device_id, name, endpoint, pair_key` → `agent_key` |
+| `ListAgents` | `Empty` → `AgentList` | `items: repeated Agent`，不查询在线状态 |
+| `GetAgent` | `AgentRequest` → `Agent` | 按 `device_id` 查询 |
+| `UpdateAgent` | `UpdateRequest` → `Empty` | `device_id, name, endpoint`，不能修改开关或凭据 |
+| `SetAgentEnabled` | `EnabledRequest` → `Empty` | `device_id, enabled`，必须显式设置可选 bool |
+| `UnpairAgent` | `AgentRequest` → `Empty` | 删除当前 ID 的实例；记录不存在视为已删除 |
+| `GetAgentStatus` | `AgentRequest` → `AgentStatus` | 查询单实例状态，计数使用 optional int32 区分零和未知 |
+| `VerifyAgent` | `VerifyRequest` → `Empty` | 只校验 `device_id, agent_key` 和启用状态，不创建登录态 |
+
+这些方法使用 gRPC 状态，无业务码。非法输入为 `InvalidArgument`，查询或修改不存在的实例为 `NotFound`，凭据错误为 `Unauthenticated`，越权、禁用或未获准探测为 `PermissionDenied`，存储错误为 `Internal`。成功的 `Empty` 不含字段。
+
+**不要直接以写 RPC 替代管理 HTTP 流程。** 重配、禁用和解除配对的登录态清理由管理 API 调用 Access 协调。未确认清理时 API 返回 `300002`。启用已禁用实例前先清理旧登录态。Agent Manage RPC 不回调 Access。
 
 ## Proxy RPC
 
@@ -123,9 +145,9 @@ if res.Code != 0 {
 
 [Protobuf 契约](services/access/rpc/access.proto) · [Go 客户端](services/access/rpc/access/access.go) · [设计](docs/spec/2026-12-12-access/design.md)
 
-方法全路径为 `/access.Access/<方法名>`。除登录和配对外，认证信息由[公共 Metadata](#公共认证与返回约定) 提供。
+方法全路径为 `/access.Access/<方法名>`。除两个登录方法和内部撤销外，认证信息由[公共 Metadata](#公共认证与返回约定) 提供。
 
-[认证拦截器](common/interceptor.go) 根据凭据确定身份并写入服务端 Context。User 登录态有效期为 30 天，剩余不超过 7 天时认证成功即自动续期；Agent 登录态不设固定期限。
+[认证拦截器](common/interceptor.go) 根据凭据确定身份并写入服务端 Context。User 登录态有效期为 30 天，剩余不超过 7 天时认证成功即自动续期；Agent 与 User 使用相同的有效期和续期策略。
 
 Go 示例：`client` 为 `access.Access`。`GetIdentity` 仅供 RPC 使用，不存在同名 HTTP 接口。
 
@@ -155,8 +177,8 @@ if res.Code != 0 {
 | 方法 | 请求消息 | 响应消息 | 调用者 |
 |---|---|---|---|
 | `Login` | `LoginRequest { username, password, device_id }` | `LoginResponse` | 无需登录 |
-| `IssuePairKey` | `IssuePairKeyRequest {}` | `PairKeyResponse` | User |
-| `Pair` | `PairRequest { pair_key, device_id }` | `LoginResponse` | 无需登录 |
+| `AgentLogin` | `AgentLoginRequest { device_id, agent_key }` | `LoginResponse` | 已配对实例，无需旧登录态 |
+| `InvalidateAgentLogin` | `InvalidateAgentLoginRequest { device_id }` | `EmptyResponse` | 仅 Agent Manage API 服务凭据 |
 | `GetIdentity` | `GetIdentityRequest {}` | `GetIdentityResponse` | User、Agent |
 | `Logout` | `LogoutRequest {}` | `EmptyResponse` | User、Agent |
 | `ListLogins` | `ListLoginsRequest {}` | `LoginListResponse` | User |
@@ -166,12 +188,11 @@ if res.Code != 0 {
 
 `GetIdentity` 直接返回认证拦截器确定的 `identity_type: string`（`user` 或 `agent`）和 `device_id: string`，不返回凭据。调用方只检查 gRPC 状态，认证失败时不返回身份。
 
-其他响应都包含 `code: int32` 和 `message: string`。`code = 0` 表示业务成功；失败时不设置 `data`，不要依赖 `message` 文本判断结果。
+其他 Access 响应都包含 `code: int32` 和 `message: string`。`code = 0` 表示业务成功；失败时不设置 `data`，不要依赖 `message` 文本判断结果。
 
 | 响应消息 | 成功时的 `data` |
 |---|---|
 | `LoginResponse` | `LoginResult`：`access_key: string`，用于后续请求 |
-| `PairKeyResponse` | `PairKey`：`pair_key: string`、`expires_in: int64`（秒，当前为 300） |
 | `LoginListResponse` | `LoginList`：`items: repeated LoginInfo` |
 | `EmptyResponse` | 没有 `data` 字段，只返回业务码和消息 |
 
@@ -180,7 +201,8 @@ if res.Code != 0 {
 ### 操作语义
 
 - `Login`：用户名不能全为空白，最多 64 个字符；密码按原值验证。成功后替换同一设备的 User 登录态。
-- `IssuePairKey` → `Pair`：User 先签发临时密钥，Agent 再用该密钥和自身设备 ID 配对。配对成功时一次性消费密钥并替换该设备的 Agent 登录态。过期或重复使用不会覆盖已有登录态。
+- `AgentLogin`：调用 `VerifyAgent` 成功且本次登录票据仍有效才签发临时凭据。无效密钥返回 `100006`，实例禁用返回 `100007`。不要把依赖故障当作需要重新配对。
+- `InvalidateAgentLogin`：仅清理指定 Agent 的短期登录态和待提交的登录票据，不影响同 ID 的 User。须检查 `EmptyResponse.code`。不提供外部 HTTP 路由。
 - `Logout`：仅删除与当前凭据匹配的登录态。若凭据已被同设备的新登录替换，不删除新登录态。
 - `ListLogins` → `RevokeLogin`：User 可从列表中选择目标。撤销请求体中的 `identity_type` 和 `device_id` 指向目标，Metadata 对应操作者。无需目标密钥；调用者认证有效时，目标已下线仍返回成功。
 
@@ -193,6 +215,6 @@ if res.Code != 0 {
 | gRPC | `Unauthenticated` | 认证 Metadata 缺失、重复、格式不正确，或凭据已失效 |
 | gRPC | `DeadlineExceeded` / `Unavailable` | 认证超时或服务不可用，不能据此判断登录态已失效 |
 | 业务 | `100001` / `100002` | 参数不合法 / 缺少必要参数 |
-| 业务 | `100006` | 账号密码错误、配对密钥无效，或退出时登录态已失效 |
+| 业务 | `100006` | 账号密码错误、Agent Key 无效，或退出时登录态已失效 |
 | 业务 | `100007` | 账号禁用或当前身份无权操作 |
 | 业务 | `900003` / `900004` | 业务处理超时 / 存储服务异常 |
