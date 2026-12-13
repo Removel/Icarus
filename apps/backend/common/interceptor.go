@@ -13,11 +13,16 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// IsHealthMethod 只匹配标准 gRPC 一元健康检查，不豁免业务方法。
+func IsHealthMethod(method string) bool {
+	return method == grpc_health_v1.Health_Check_FullMethodName || method == grpc_health_v1.Health_List_FullMethodName
+}
+
 // RequireLogin 默认保护所有业务方法。只有校验通过后才向业务层提供身份。
 func RequireLogin(check func(context.Context, string, string) (string, error), public ...string) grpc.UnaryServerInterceptor {
 	validate := NewValidator()
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
-		if info.FullMethod == grpc_health_v1.Health_Check_FullMethodName || info.FullMethod == grpc_health_v1.Health_List_FullMethodName || slices.Contains(public, info.FullMethod) {
+		if IsHealthMethod(info.FullMethod) || slices.Contains(public, info.FullMethod) {
 			return next(ctx, req)
 		}
 		denied := status.Error(codes.Unauthenticated, "未认证或凭据无效")
