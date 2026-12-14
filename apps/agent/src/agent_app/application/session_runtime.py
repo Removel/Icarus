@@ -19,6 +19,7 @@ from icarus.core.tools.tool_execute import ToolExecuteTool
 from icarus.core.tools.tool_search import ToolSearchTool
 from icarus.core.tools.tool_surface import RESIDENT_TOOLS, ToolSurfaceCatalog
 from agent_app.config import ConfigModel
+from agent_app.contracts.memory import MemoryBindingResolver
 from icarus.core.models.messages import Message
 from icarus.core.runtime_update import RuntimeUpdate
 
@@ -30,6 +31,10 @@ from agent_app.contracts.prompt import PromptContributor, PromptError, ToolGuida
 from agent_app.plugins.prompt.base_prompt import DEFAULT_SYSTEM_PROMPT
 from agent_app.plugins.prompt.composer import prompt_context_block
 from icarus.core.tools.result_budget import conservative_token_count
+
+
+# 通用的"不加载"插件排斥, 这里目前是为了排除旧的记忆插件, 新插件使用icarus-mem
+_EXCLUDED_BUILTIN_PLUGINS = frozenset({"memory", "knowledge", "relationship"})
 
 
 class SessionRuntime(SessionHost):
@@ -45,6 +50,7 @@ class SessionRuntime(SessionHost):
         tools: list[str] | None = None,
         initial_messages: list[Message] | None = None,
         instructions: str | None = None,
+        memory_binding_resolver: MemoryBindingResolver | None = None, # icarus_mem插件所需, 有会话应用层提供
         logger: logging.Logger | None = None,
     ) -> None:
         self.identity = identity
@@ -67,13 +73,14 @@ class SessionRuntime(SessionHost):
         self.plugin_manager = PluginManager(
             hook_dispatcher=HookDispatcher(self.hook_registry),
         )
-        required = set(config.runtime.required_plugin_ids)
+        required = (frozenset(config.runtime.required_plugin_ids) | {"icarus-mem"}) - _EXCLUDED_BUILTIN_PLUGINS
         self.runtime_host = PluginRuntimeHost(
             identity.workspace_path,
             identity.session_id,
             plugin_dirs=tuple(config.runtime.plugin_dirs),
             builtin_package="agent_app.plugins",
-            required_plugin_ids=frozenset(required),
+            excluded_builtin_plugin_ids=_EXCLUDED_BUILTIN_PLUGINS,
+            required_plugin_ids=required,
             plugin_configs=self._with_facilities({
                 **config.runtime.plugin_config,
                 "prompt": {
@@ -141,6 +148,10 @@ class SessionRuntime(SessionHost):
                 "memory": {
                     **config.runtime.plugin_config.get("memory", {}),
                 },
+                "icarus-mem": {
+                    **config.runtime.plugin_config.get("icarus-mem", {}),
+                    "resolve_binding": memory_binding_resolver,
+                },
                 "persona": {
                     **config.runtime.plugin_config.get("persona", {}),
                     "config_model": config,
@@ -191,13 +202,13 @@ class SessionRuntime(SessionHost):
 
     async def _register_links(self, host):
         from agent_app.plugins.blackboard.plugin import BlackboardPlugin
-        from agent_app.plugins.memory.plugin import MemoryPlugin
-        boards = [r.plugin for r in host.graph.registrations.values() if isinstance(r.plugin, BlackboardPlugin)]
-        memories = [r.plugin for r in host.graph.registrations.values() if isinstance(r.plugin, MemoryPlugin)]
-        for board in boards:
-            for memory in memories:
-                handle = board.region_registry.register(memory.region_definition)
-                memory.region_registration = handle
+        registrations = host.graph.registrations
+        memory = registrations.get("icarus-mem") or registrations.get("memory")
+        if memory is not None:
+            for registration in registrations.values():
+                board = registration.plugin
+                if isinstance(board, BlackboardPlugin):
+                    memory.plugin.region_registration = board.region_registry.register(memory.plugin.region_definition)
 
     async def _finalize_links(self, host):
         from agent_app.plugins.blackboard.plugin import BlackboardPlugin

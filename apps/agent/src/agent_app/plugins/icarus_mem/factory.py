@@ -1,0 +1,22 @@
+"""Create the Icarus-mem plugin and its HTTP client."""
+
+from httpx import AsyncClient
+
+from icarus.runtime import PluginRegistration
+
+from .client import IcarusMemClient
+from .config import PluginConfig
+from .plugin import IcarusMemPlugin
+
+
+def create_plugin(plugin_id, workspace_path, session_id, config, required_capabilities, logger):
+    # icarus_mem 依赖的memory_binding_resolver由调用方(SessionRuntime)提供, 放到config的附加字段
+    settings = PluginConfig.model_validate(config.get("_user_config", {}))
+    client = None
+    if settings.endpoint is not None:
+        client = IcarusMemClient(AsyncClient(base_url=str(settings.endpoint)))
+    # 会话应用层提供可信频道绑定查询。
+    return PluginRegistration(plugin=IcarusMemPlugin(
+        plugin_id, identity=config["identity"], client=client,
+        resolve_binding=config.get("resolve_binding"), logger=logger,
+    ))

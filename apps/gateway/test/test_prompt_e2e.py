@@ -130,17 +130,16 @@ def test_builtin_plugin_guidance_reaches_system_once_not_user_context(tmp_path):
     with local_provider() as port:
         config = config_for(tmp_path / "data", port)
         config.mcp_servers = {"configured-only": {"url": f"http://127.0.0.1:{port}/mcp"}}
-        config.runtime.plugin_config["prompt"] = {"required_contributors": ["memory", "skill", "process", "knowledge", "mcp", "builtin-tools"]}
+        config.runtime.plugin_config["prompt"] = {"required_contributors": ["skill", "process", "mcp", "builtin-tools"]}
         asyncio.run(phase(config, workspace, first=True))
     call = next(payload for path, payload in ProviderHandler.requests if path.endswith("/chat/completions"))
     system = next(message["content"] for message in call["messages"] if message["role"] == "system")
     user = next(message["content"] for message in call["messages"] if message["role"] == "user")
-    for section in ("builtin-tool-use", "knowledge-use", "mcp-use", "memory-use", "process-use", "skill-discovery"):
+    for section in ("builtin-tool-use", "mcp-use", "process-use", "skill-discovery"):
         assert f"## session/" in system
         assert section in system
         assert section not in user
     assert "memory_read" not in system and "memory_correct" not in system
-    assert "Maintain clear lasting preferences" in system
     assert "mcp_tool_search" in system
     assert "e2e-guide" not in system
     assert "BODY-NOT-AUTO-INJECTED" not in system
