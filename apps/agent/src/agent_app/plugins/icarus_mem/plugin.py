@@ -15,7 +15,7 @@ from icarus.core.plugin import BasePlugin, handles
 from icarus.core.ports import ReleaseHandle
 from icarus.core.run_control import TaskContextInputEvent, TaskContextInputResultEvent
 
-from .client import IcarusMemClient
+from .client import IcarusMemClient, QueryEmbeddingError
 from .config import PluginConfig
 from .context import MemoryContext, render_memory_context
 from .recall import recall_for_session, recall_mode
@@ -114,6 +114,10 @@ class IcarusMemPlugin(BasePlugin):
                 })
         except TimeoutError:
             return RegionOutput(error="timeout")
+        except QueryEmbeddingError:
+            self.logger.debug("Automatic recall failed: query embedding unavailable")
+            # Blackboard includes the error field in the model prompt.
+            return RegionOutput(data={"failure_reason": "embedding_unavailable"})
         except Exception as exc:
             self.logger.debug("Automatic recall failed: %s", type(exc).__name__)
             return RegionOutput(error="backend_unavailable")
@@ -136,10 +140,12 @@ class IcarusMemPlugin(BasePlugin):
             task_id=event.task_id, region="memory", input_id=event.event_id,
             input=None, output=None, state=RegionState("recalling"), complete_for_input=False,
         ))
-        rows = await recall_for_session(
+        result = await recall_for_session(
             self.client, identity=self.identity, resolve_binding=self.resolve_binding, query=event.prompt, mode=mode,
         )
-        return render_memory_context(rows, config=self.config) if rows else MemoryContext()
+        if result is None:
+            return MemoryContext()
+        return render_memory_context(result, config=self.config)
 
     async def _deliver(self, event: UserInputEvent, content: str, expires_at: datetime) -> bool:
         request = TaskContextInputEvent(task_id=event.task_id, content=content, expires_at=expires_at)

@@ -19,11 +19,11 @@ def test_only_bare_continuations_with_history_skip_recall():
     assert recall_mode("继续核对发版方案", has_history=True, has_materials=False) == "turn"
 
 
-def test_recall_uses_current_authorized_binding_for_the_whole_session_identity(tmp_path):
+def test_recall_follows_the_current_binding_and_switch_for_the_whole_session_identity(tmp_path):
     first = SessionIdentity.create(tmp_path / "first", "same-id")
     second = SessionIdentity.create(tmp_path / "second", "same-id")
     channel_id = UUID(int=1)
-    bindings = {first: MemoryChannelBinding(channel_id, can_recall=True)}
+    bindings = {first: MemoryChannelBinding(channel_id)}
     lookups = []
     requests = []
 
@@ -48,7 +48,7 @@ def test_recall_uses_current_authorized_binding_for_the_whole_session_identity(t
 
             assert await recall(first, "bootstrap") == []
             assert await recall(second, "bootstrap") is None
-            bindings[first] = MemoryChannelBinding(channel_id, can_recall=False)
+            bindings[first] = MemoryChannelBinding(channel_id, auto_recall_enabled=False)
             assert await recall(first, "turn") is None
 
     asyncio.run(run())

@@ -10,7 +10,18 @@ RecallMode = Literal["bootstrap", "turn"]
 
 
 class IcarusMemReadError(ValueError):
-    """The service failed the recall or returned an invalid response."""
+    """The service failed a read or returned an invalid response."""
+
+
+class QueryEmbeddingError(IcarusMemReadError):
+    """The service could not generate the query embedding."""
+
+
+def _items(data: dict) -> list[dict[str, Any]]:
+    items = data.get("items")
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        raise IcarusMemReadError("Invalid memory items") # 不合法的记忆条目items
+    return items
 
 
 class IcarusMemClient:
@@ -20,21 +31,31 @@ class IcarusMemClient:
     async def aclose(self) -> None:
         await self._http.aclose()
 
+    async def _read(self, method: str, path: str, **kwargs) -> dict:
+        response = await self._http.request(method, "/api/app/" + path, **kwargs)
+        try:
+            envelope = response.json()
+        except ValueError as exc:
+            raise IcarusMemReadError("Invalid response") from exc
+        if not isinstance(envelope, dict):
+            raise IcarusMemReadError("Invalid response")
+        error = envelope.get("error")
+        if (envelope.get("code") in (900002, 900003)
+                and isinstance(error, dict) and error.get("stage") == "embedding"):
+            raise QueryEmbeddingError("Query embedding unavailable")
+        data = envelope.get("data")
+        code = envelope.get("code")
+        if not response.is_success or type(code) is not int or code != 0 or not isinstance(data, dict):
+            raise IcarusMemReadError("Memory read failed")
+        return data
+
     async def shallow_recall(self, channel_id: UUID, query: str, *, mode: RecallMode) -> list[dict[str, Any]]:
         """Request direct matches only, including in turn mode where the service defaults to one hop."""
         channel = str(channel_id)
-        response = await self._http.post(
-            "/api/app/memories/recall/shallow",
+        data = await self._read(
+            "POST", "memories/recall/shallow",
             json={"channel_id": channel, "query": query, "mode": mode, "expand_hops": 0},
         )
-        response.raise_for_status() # 状态码非2xx就抛异常
-        envelope = response.json()
-        if not isinstance(envelope, dict) or envelope.get("code") != 0:
-            raise IcarusMemReadError("Icarus-mem shallow recall failed")
-        data = envelope.get("data")
-        if not isinstance(data, dict) or data.get("channel_id") != channel or data.get("mode") != mode:
+        if data.get("channel_id") != channel or data.get("mode") != mode:
             raise IcarusMemReadError("Icarus-mem shallow response does not match the request scope")
-        items = data.get("items")
-        if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
-            raise IcarusMemReadError("Icarus-mem shallow response has invalid items")
-        return items
+        return _items(data)

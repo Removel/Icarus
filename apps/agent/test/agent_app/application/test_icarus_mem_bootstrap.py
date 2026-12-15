@@ -1,6 +1,5 @@
 import asyncio
 from contextlib import asynccontextmanager
-from functools import partial
 import json
 from uuid import UUID, uuid4
 
@@ -8,7 +7,6 @@ import httpx
 import pytest
 
 from agent_app.application.controllers.session_api import SessionApi
-from agent_app.application.session_runtime import SessionRuntime
 from agent_app.assembly import AgentFactory
 from agent_app.contracts.memory import MemoryChannelBinding
 from agent_app.plugins.icarus_mem import factory as memory_factory
@@ -25,8 +23,8 @@ SESSION = "release-session"
 CHANNEL = UUID(int=1)
 
 
-async def _authorized(identity):
-    return MemoryChannelBinding(CHANNEL, can_recall=True)
+async def _bound(identity):
+    return MemoryChannelBinding(CHANNEL)
 
 
 def _response(payload, items):
@@ -44,7 +42,8 @@ async def _hit(payload):
 
 @asynccontextmanager
 async def _session(
-    workspace, monkeypatch, *, resolve=_authorized, respond=_hit, endpoint="http://memory.test", **settings,
+    workspace, monkeypatch, *, resolve=_bound, respond=_hit, endpoint="http://memory.test",
+    handle_tool=None, **settings,
 ):
     config = make_config(workspace / "data")
     config.runtime.plugin_config["relationship"] = {"endpoint": "http://127.0.0.1:8767"}
@@ -60,6 +59,8 @@ async def _session(
     clients = []
 
     async def handle(request):
+        if handle_tool and not request.url.path.endswith("/recall/shallow"):
+            return handle_tool(request)
         assert request.url == "http://memory.test/api/app/memories/recall/shallow"
         payload = json.loads(request.content)
         payloads.append(payload)
@@ -71,8 +72,7 @@ async def _session(
         return http
 
     monkeypatch.setattr(memory_factory, "AsyncClient", create_http_client)
-    factory = SessionRuntime if resolve is None else partial(SessionRuntime, memory_binding_resolver=resolve)
-    api = SessionApi(config_loader=lambda: config, session_factory=factory)
+    api = SessionApi(config_loader=lambda: config, memory_binding_resolver=resolve)
     await api.start()
     try:
         await api.create_session(workspace, SESSION)
@@ -123,7 +123,7 @@ def test_default_session_loads_only_icarus_mem_and_skips_recall_without_resolver
 @pytest.mark.parametrize("case", ["no_endpoint", "unbound", "empty", "unavailable"])
 def test_session_continues_without_memory(tmp_path, monkeypatch, case):
     async def resolve(identity):
-        return None if case == "unbound" else await _authorized(identity)
+        return None if case == "unbound" else await _bound(identity)
 
     async def respond(payload):
         return httpx.Response(503) if case == "unavailable" else _response(payload, [])
@@ -136,6 +136,33 @@ def test_session_continues_without_memory(tmp_path, monkeypatch, case):
             await _submit(api, tmp_path, "plan release")
             assert len(payloads) == (0 if case in {"no_endpoint", "unbound"} else 1)
             assert "<memory_context>" not in llm.calls[0][0][-1].content[0].text
+
+    asyncio.run(run())
+
+
+def test_embedding_failure_skips_automatic_search_and_continues_the_session(tmp_path, monkeypatch):
+    searches = []
+
+    async def fail_embedding(payload):
+        return httpx.Response(503, json={"code": 900002, "error": {"stage": "embedding"}})
+
+    def record_search(request):
+        searches.append(request.url.path)
+        return httpx.Response(200, json={"code": 0, "data": {"items": []}})
+
+    async def run():
+        async with _session(
+            tmp_path, monkeypatch, respond=fail_embedding, handle_tool=record_search,
+        ) as (api, llm, payloads):
+            runtime = next(iter(api.sessions.entries.values())).runtime
+            board = runtime.runtime_host.get_plugin("blackboard")
+            for prompt in ("plan release", "check build B17"):
+                await _submit(api, tmp_path, prompt)
+                assert board.region_store.get("memory").output.data["failure_reason"] == "embedding_unavailable"
+                message = llm.calls[-1][0][-1].content[0].text
+                assert "<memory_context>" not in message and "embedding_unavailable" not in message
+            assert [p["mode"] for p in payloads] == ["bootstrap", "turn"]
+            assert searches == []
 
     asyncio.run(run())
 
@@ -184,19 +211,19 @@ def test_compaction_preserves_current_turn_recall(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
-def test_session_uses_current_channel_and_stops_recalling_after_revocation(tmp_path, monkeypatch):
+def test_session_uses_current_channel_and_stops_recalling_when_the_switch_is_off(tmp_path, monkeypatch):
     async def run():
-        binding = MemoryChannelBinding(CHANNEL, can_recall=True)
+        binding = MemoryChannelBinding(CHANNEL)
 
         async def resolve(identity):
             return binding
 
         async with _session(tmp_path, monkeypatch, resolve=resolve) as (api, llm, payloads):
             await _submit(api, tmp_path, "first")
-            binding = MemoryChannelBinding(UUID(int=2), can_recall=True)
+            binding = MemoryChannelBinding(UUID(int=2))
             await _submit(api, tmp_path, "second")
             assert "second memory" in llm.calls[1][0][-1].content[0].text
-            binding = MemoryChannelBinding(UUID(int=2), can_recall=False)
+            binding = MemoryChannelBinding(UUID(int=2), auto_recall_enabled=False)
             await _submit(api, tmp_path, "third")
             assert "<memory_context>" not in llm.calls[2][0][-1].content[0].text
             assert [p["channel_id"] for p in payloads] == [str(CHANNEL), str(UUID(int=2))]

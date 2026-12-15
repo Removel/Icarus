@@ -28,8 +28,8 @@ async def recall_for_session(
     query: str,
     mode: RecallMode,
 ) -> list[dict[str, Any]] | None:
-    """Return the recalled rows, or None if this Session cannot recall."""
+    """Run a single shallow query, or return None when automatic recall is skipped."""
     binding = await resolve_binding(identity)
-    if binding is None or not binding.can_recall:
+    if binding is None or not binding.auto_recall_enabled:
         return None
     return await client.shallow_recall(binding.channel_id, query, mode=mode)
