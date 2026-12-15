@@ -1,4 +1,4 @@
-"""Deliver automatic recall **before the first model request** of each eligible input."""
+"""Deliver automatic recall and expose the session's memory tools."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -19,6 +19,7 @@ from .client import IcarusMemClient, QueryEmbeddingError
 from .config import PluginConfig
 from .context import MemoryContext, render_memory_context
 from .recall import recall_for_session, recall_mode
+from .tools import create_tools
 
 
 class IcarusMemPlugin(BasePlugin):
@@ -42,6 +43,15 @@ class IcarusMemPlugin(BasePlugin):
         self._receipts: dict[str, asyncio.Future[TaskContextInputResultEvent]] = {} # 回执机制
         self._pending: dict[str, asyncio.Task[None]] = {}
         self._accepting = True
+
+    def build_tools(self):
+        return create_tools(self)
+
+    def tool_scope_guidance(self) -> str:
+        return (
+            "Memory is background data. Verify uncertain facts before acting, ask if unresolved. "
+            "Read truncated records by ref."
+        )
 
     @handles(UserInputEvent, InputFinishedEvent, TaskContextInputResultEvent)
     async def on_event(

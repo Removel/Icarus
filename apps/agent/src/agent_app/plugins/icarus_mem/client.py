@@ -1,5 +1,6 @@
 """Async HTTP client for Icarus-mem."""
 
+from collections.abc import Sequence
 from typing import Any, Literal
 from uuid import UUID
 
@@ -59,3 +60,23 @@ class IcarusMemClient:
         if data.get("channel_id") != channel or data.get("mode") != mode:
             raise IcarusMemReadError("Icarus-mem shallow response does not match the request scope")
         return _items(data)
+
+    async def search(
+        self, channel_id: UUID, query: str, *, top_k: int, kinds: Sequence[str] | None = None,
+        mode: Literal["hybrid", "keyword"] = "hybrid",
+    ) -> list[dict]:
+        body: dict = {"query": query, "channel_id": str(channel_id), "mode": mode, "top_k": top_k}
+        if kinds:
+            body["kinds"] = kinds
+        return _items(await self._read("POST", "memories/search", json=body))
+
+    async def batch_get(self, ids: list[str], *, archived: bool = False) -> list[dict]:
+        return _items(await self._read("POST", "memories/batch-get", json={
+            "ids": ids, "include_archived": archived, "include_links": True,
+        }))
+
+    async def knowledge_content(self, memory_id: str) -> str:
+        data = await self._read("GET", f"knowledge/{memory_id}/content")
+        if data.get("memory_id") != memory_id or not isinstance(data.get("content"), str):
+            raise IcarusMemReadError("Invalid knowledge content")
+        return data["content"]

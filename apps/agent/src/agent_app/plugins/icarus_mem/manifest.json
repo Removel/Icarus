@@ -8,7 +8,9 @@
     {"capability_id": "conversation.read", "version_spec": ">=1,<2"}
   ],
   "provided_capabilities": [],
-  "provided_tools": [],
+  "provided_tools": [
+    "memory_recall", "memory_read", "knowledge_read"
+  ],
   "published_events": ["context.region_updated", "task.context_input"],
   "consumed_events": ["input.user_input", "input.finished", "task.context_input_result"],
   "state_scopes": [],

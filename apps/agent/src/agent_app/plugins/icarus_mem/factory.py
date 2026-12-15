@@ -14,7 +14,8 @@ def create_plugin(plugin_id, workspace_path, session_id, config, required_capabi
     settings = PluginConfig.model_validate(config.get("_user_config", {}))
     client = None
     if settings.endpoint is not None:
-        client = IcarusMemClient(AsyncClient(base_url=str(settings.endpoint), timeout=settings.recall_timeout_seconds))
+        # Automatic recall and tool calls enforce their own end-to-end deadlines.
+        client = IcarusMemClient(AsyncClient(base_url=str(settings.endpoint), timeout=None))
     # 会话应用层提供可信频道绑定查询。
     return PluginRegistration(plugin=IcarusMemPlugin(
         plugin_id, identity=config["identity"], client=client,

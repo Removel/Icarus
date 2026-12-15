@@ -109,10 +109,9 @@ def test_default_session_loads_only_icarus_mem_and_skips_recall_without_resolver
             assert legacy.isdisjoint(host.graph.discovered)
             board = host.get_plugin("blackboard")
             assert board.region_registry.get("memory").owner_plugin_id == "icarus-mem"
-            assert not any(
-                name.startswith(("memory_", "knowledge_", "relationship_"))
-                for name in runtime.tool_registry.names()
-            )
+            assert {name for name, owner in host.graph_snapshot.tools if owner == "icarus-mem"} == {
+                "memory_recall", "memory_read", "knowledge_read"
+            }
             await _submit(api, tmp_path, "plan release")
             assert payloads == []
             assert "<memory_context>" not in llm.calls[0][0][-1].content[0].text
