@@ -1,0 +1,83 @@
+syntax = "v1"
+
+type (
+	PairRequest {
+		PairCode   string `json:"pair_code,optional" validate:"required,notblank"`
+		DeviceID   string `json:"device_id,optional" validate:"omitempty,uuid4_rfc4122"`
+		DeviceName string `json:"device_name,optional" validate:"omitempty,notblank,max=128"`
+	}
+	DeviceRequest {
+		DeviceID string `path:"device_id" validate:"required,uuid4_rfc4122"`
+	}
+	UpdateRequest {
+		DeviceID   string `path:"device_id" validate:"required,uuid4_rfc4122"`
+		DeviceName string `json:"device_name,optional" validate:"required,notblank,max=128"`
+	}
+	Device {
+		DeviceID        string `json:"device_id"`
+		DeviceName      string `json:"device_name"`
+		ServicePaired   bool   `json:"service_paired"`
+		UserLastLoginAt string `json:"user_last_login_at,omitempty"`
+		CreatedAt       string `json:"created_at"`
+		UpdatedAt       string `json:"updated_at"`
+	}
+	PairCode {
+		PairCode   string `json:"pair_code"`
+		ExpiresIn int32  `json:"expires_in"`
+	}
+	PairResult {
+		DeviceID string `json:"device_id"`
+	}
+	DeviceList {
+		Items []Device `json:"items"`
+	}
+	Meta {
+		Code    int32  `json:"code"`
+		Message string `json:"message"`
+	}
+	PairCodeResponse {
+		Meta
+		Data *PairCode `json:"data"`
+	}
+	PairResponse {
+		Meta
+		Data *PairResult `json:"data"`
+	}
+	DeviceResponse {
+		Meta
+		Data *Device `json:"data"`
+	}
+	ListResponse {
+		Meta
+		Data *DeviceList `json:"data"`
+	}
+	EmptyResponse {
+		Meta
+		Data interface{} `json:"data"`
+	}
+)
+
+service devicemanage-api {
+	@handler Pair
+	post /device/pair (PairRequest) returns (PairResponse)
+}
+
+@server (
+	middleware: ForwardAuth
+)
+service devicemanage-api {
+	@handler IssuePairCode
+	post /device/pair-code returns (PairCodeResponse)
+
+	@handler ListDevices
+	get /devices returns (ListResponse)
+
+	@handler GetDevice
+	get /devices/:device_id (DeviceRequest) returns (DeviceResponse)
+
+	@handler UpdateDevice
+	put /devices/:device_id (UpdateRequest) returns (EmptyResponse)
+
+	@handler UnpairDevice
+	delete /devices/:device_id/pair (DeviceRequest) returns (EmptyResponse)
+}

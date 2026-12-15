@@ -12,7 +12,6 @@ import (
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/model"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/server"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/svc"
-	"github.com/Removel/Icarus/apps/backend/services/agentmanage/rpc/agentmanage"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
@@ -50,13 +49,6 @@ func TestLogoutCurrentLogin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ticket, err := logins.BeginAgentLogin(ctx, device)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := logins.FinishAgentLogin(ctx, device, ticket, "agent-key"); err != nil || !ok {
-		t.Fatal(err)
-	}
 	logout := func(key string, beforeDelete func()) (*accesspb.EmptyResponse, error) {
 		t.Helper()
 		incoming := metadata.NewIncomingContext(ctx, metadata.Pairs("x-device-id", device, "authorization", "Bearer "+key))
@@ -81,7 +73,8 @@ func TestLogoutCurrentLogin(t *testing.T) {
 	if err != nil || res.GetCode() != 100006 {
 		t.Fatalf("旧请求不应退出新登录态：%v %v", res, err)
 	}
-	for _, key := range []string{"agent-key", "replacement"} {
+	{
+		key := "replacement"
 		res, err := logout(key, nil)
 		if err != nil || res.GetCode() != 0 || res.GetMessage() != "success" {
 			t.Fatalf("退出失败：%v %v", res, err)
@@ -90,7 +83,7 @@ func TestLogoutCurrentLogin(t *testing.T) {
 			t.Fatalf("退出后旧密钥仍然有效：%v", err)
 		}
 	}
-	if kind, err := logins.CheckLogin(ctx, other, "other-key"); err != nil || kind != "user" {
+	if valid, err := logins.CheckLogin(ctx, other, "other-key"); err != nil || !valid {
 		t.Fatal("退出影响了其他设备")
 	}
 	if err := logins.SetLogin(ctx, device, "current"); err != nil {
@@ -112,38 +105,15 @@ type rpcFixture struct {
 	client accesspb.AccessClient
 }
 
-type verifier struct {
-	agentmanage.AgentManage
-	pause func()
-}
-
-func (v verifier) VerifyAgent(ctx context.Context, in *agentmanage.VerifyRequest, _ ...grpc.CallOption) (*agentmanage.Empty, error) {
-	md, _ := metadata.FromOutgoingContext(ctx)
-	if len(md.Get("x-service-key")) != 1 || md.Get("x-service-key")[0] != "verify" {
-		return nil, status.Error(codes.PermissionDenied, "服务认证失败")
-	}
-	if in.AgentKey == "misconfigured" {
-		return nil, (common.ServiceKeys{Access: "changed", Manager: "different"}).Check(metadata.NewIncomingContext(ctx, md), "changed")
-	}
-	if v.pause != nil {
-		v.pause()
-	}
-	if in.AgentKey != "valid" {
-		return nil, status.Error(codes.Unauthenticated, "凭据无效")
-	}
-	return &agentmanage.Empty{}, nil
-}
-
-func newRPCFixture(t *testing.T) *rpcFixture { return newFixture(t, verifier{}) }
-func newFixture(t *testing.T, v verifier) *rpcFixture {
+func newRPCFixture(t *testing.T) *rpcFixture {
 	t.Helper()
 	r := miniredis.RunT(t)
 	cache := common.NewRedis(common.RedisConfig{Addr: r.Addr()})
 	t.Cleanup(func() { cache.Close() })
 	logins := model.NewLoginModel(cache)
 	listener := bufconn.Listen(1024 * 1024)
-	s := grpc.NewServer(grpc.ChainUnaryInterceptor(internalAuth(common.ServiceKeys{Manager: "manager", Access: "verify"}), common.RequireLogin(logins.CheckLogin, publicMethods...)))
-	accesspb.RegisterAccessServer(s, server.NewAccessServer(&svc.ServiceContext{LoginModel: logins, Manager: v, VerifyKey: "verify"}))
+	s := grpc.NewServer(grpc.ChainUnaryInterceptor(common.RequireLogin(logins.CheckLogin, publicMethods...)))
+	accesspb.RegisterAccessServer(s, server.NewAccessServer(&svc.ServiceContext{LoginModel: logins}))
 	go s.Serve(listener)
 	t.Cleanup(s.Stop)
 	conn, err := grpc.NewClient("passthrough:///access", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
@@ -168,38 +138,44 @@ func (f *rpcFixture) withAuth(id, auth string) context.Context {
 	return metadata.AppendToOutgoingContext(f.ctx, "x-device-id", id, "authorization", auth)
 }
 
-func (f *rpcFixture) loginAgent(t *testing.T, key, id string, want int32) string {
-	t.Helper()
-	res, err := f.client.AgentLogin(f.ctx, &accesspb.AgentLoginRequest{AgentKey: key, DeviceId: id})
-	if err != nil || res.GetCode() != want || (want != 0 && res.GetData() != nil) {
-		t.Fatalf("登录期望业务码 %d，实际 %d，错误 %v", want, res.GetCode(), err)
-	}
-	return res.GetData().GetAccessKey()
-}
-
-func TestGetIdentity(t *testing.T) {
+func TestLogoutExpired(t *testing.T) {
 	f := newRPCFixture(t)
-	agentDevice := uuid.NewString()
-	key := f.loginAgent(t, "valid", agentDevice, 0)
-	agent := f.withAuth(agentDevice, "Bearer "+key)
-	for _, tc := range []struct {
-		ctx    context.Context
-		kind   string
-		device string
-	}{
-		{f.user, "user", f.device},
-		{metadata.AppendToOutgoingContext(agent, "identity-type", "user"), "agent", agentDevice},
-	} {
-		got, err := f.client.GetIdentity(tc.ctx, &accesspb.GetIdentityRequest{})
-		if err != nil || got.GetIdentityType() != tc.kind || got.GetDeviceId() != tc.device {
-			t.Fatalf("应返回认证后的 %s 身份及设备，实际 %v，错误 %v", tc.kind, got, err)
+	check := func(ctx context.Context, want string) {
+		t.Helper()
+		_, err := f.client.Logout(ctx, &accesspb.LogoutRequest{})
+		if status.Code(err) != codes.Unauthenticated || status.Convert(err).Message() != want {
+			t.Fatalf("退出期望 %q，实际 %v", want, err)
 		}
 	}
-	if _, err := f.client.Logout(agent, &accesspb.LogoutRequest{}); err != nil {
+	check(f.withAuth(f.device, "Bearer wrong"), "未认证或凭据无效")
+	if !f.redis.Exists("auth:login:" + f.device) {
+		t.Fatal("错误密钥不能删除当前登录态")
+	}
+	f.redis.FastForward(30 * 24 * time.Hour)
+	check(f.user, "登录态已过期")
+	check(f.ctx, "未认证或凭据无效")
+	f.redis.SetError("ERR unavailable")
+	if _, err := f.client.Logout(f.user, &accesspb.LogoutRequest{}); status.Code(err) != codes.Unavailable {
+		t.Fatalf("Redis 故障不能误报为过期：%v", err)
+	}
+}
+
+func TestCheckLogin(t *testing.T) {
+	f := newRPCFixture(t)
+	f.redis.FastForward(23 * 24 * time.Hour)
+	ctx := metadata.AppendToOutgoingContext(f.user, "identity-type", "agent")
+	reply, err := f.client.CheckLogin(ctx, &accesspb.CheckLoginRequest{})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.client.GetIdentity(agent, &accesspb.GetIdentityRequest{}); status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("已退出的身份不应再被识别：%v", err)
+	if reply.ProtoReflect().Descriptor().Fields().Len() != 0 || f.redis.TTL("auth:login:"+f.device) != 30*24*time.Hour {
+		t.Fatal("登录校验应自动续期且不返回身份或设备信息")
+	}
+	if _, err := f.client.Logout(f.user, &accesspb.LogoutRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.client.CheckLogin(f.user, &accesspb.CheckLoginRequest{}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("退出后身份仍有效：%v", err)
 	}
 }
 
@@ -209,15 +185,11 @@ func TestAuthenticatedRPC(t *testing.T) {
 	if _, err := c.Login(ctx, &accesspb.LoginRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.AgentLogin(ctx, &accesspb.AgentLoginRequest{}); err != nil {
-		t.Fatal(err)
-	}
 	for _, method := range []string{
-		accesspb.Access_InvalidateAgentLogin_FullMethodName,
 		accesspb.Access_Logout_FullMethodName,
 		accesspb.Access_ListLogins_FullMethodName,
 		accesspb.Access_RevokeLogin_FullMethodName,
-		accesspb.Access_GetIdentity_FullMethodName,
+		accesspb.Access_CheckLogin_FullMethodName,
 	} {
 		err := f.conn.Invoke(ctx, method, &accesspb.LogoutRequest{}, &accesspb.EmptyResponse{})
 		if status.Code(err) != codes.Unauthenticated {
@@ -228,76 +200,15 @@ func TestAuthenticatedRPC(t *testing.T) {
 		f.withAuth(device, "secret"), f.withAuth(device, "Bearer wrong"), f.withAuth(uuid.NewString(), "Bearer secret"),
 		metadata.AppendToOutgoingContext(f.withAuth(device, "Bearer secret"), "authorization", "Bearer other"),
 	} {
-		if _, err := c.GetIdentity(invalid, &accesspb.GetIdentityRequest{}); status.Code(err) != codes.Unauthenticated {
+		if _, err := c.CheckLogin(invalid, &accesspb.CheckLoginRequest{}); status.Code(err) != codes.Unauthenticated {
 			t.Fatalf("错误凭据应被拒绝：%v", err)
 		}
-	}
-}
-
-func TestAgentLoginLifecycle(t *testing.T) {
-	f := newRPCFixture(t)
-	id := f.device
-	f.loginAgent(t, "valid", "bad", 100001)
-	key := f.loginAgent(t, "valid", id, 0)
-	if key == "" || key == "valid" {
-		t.Fatal("未签发临时凭据")
-	}
-	f.loginAgent(t, "wrong", id, 100006)
-	f.loginAgent(t, "misconfigured", id, 900002)
-	if kind, err := f.logins.CheckLogin(f.ctx, id, key); err != nil || kind != "agent" {
-		t.Fatal("错误登录影响原凭据")
-	}
-	if next := f.loginAgent(t, "valid", id, 0); next == key {
-		t.Fatal("重新登录应换发凭据")
-	}
-	if kind, _ := f.logins.CheckLogin(f.ctx, id, key); kind != "" {
-		t.Fatal("旧凭据仍然有效")
-	}
-	f.redis.FlushAll()
-	if f.loginAgent(t, "valid", id, 0) == "" {
-		t.Fatal("无法重新登录")
-	}
-}
-
-func TestInvalidateDuringLogin(t *testing.T) {
-	reached, release := make(chan struct{}), make(chan struct{})
-	f := newFixture(t, verifier{pause: func() { close(reached); <-release }})
-	done := make(chan error, 1)
-	go func() {
-		out, err := f.client.AgentLogin(f.ctx, &accesspb.AgentLoginRequest{DeviceId: f.device, AgentKey: "valid"})
-		if err == nil && (out.Code == 0 || out.Data != nil) {
-			err = status.Error(codes.Internal, "撤销后仍发放凭据")
-		}
-		done <- err
-	}()
-	select {
-	case <-reached:
-	case err := <-done:
-		t.Fatal("未验证", err)
-	case <-f.ctx.Done():
-		t.Fatal("未进入验证")
-	}
-	_, err := f.client.InvalidateAgentLogin(common.ServiceContext(f.ctx, "manager"), &accesspb.InvalidateAgentLoginRequest{DeviceId: f.device})
-	close(release)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if f.redis.Exists("auth:agent:v2:" + f.device) {
-		t.Fatal("旧请求写回了登录态")
 	}
 }
 
 func TestListLoginsRPC(t *testing.T) {
 	f := newRPCFixture(t)
 	device := f.device
-	agent := f.withAuth(device, "Bearer "+f.loginAgent(t, "valid", device, 0))
-	denied, err := f.client.ListLogins(agent, &accesspb.ListLoginsRequest{})
-	if err != nil || denied.GetCode() != 100007 || denied.GetData() != nil {
-		t.Fatalf("Agent 不应查看登录列表：%v %v", denied, err)
-	}
 	other := uuid.NewString()
 	if err := f.logins.SetLogin(f.ctx, other, "other-key"); err != nil {
 		t.Fatal(err)
@@ -306,13 +217,12 @@ func TestListLoginsRPC(t *testing.T) {
 	if err != nil || res.GetCode() != 0 {
 		t.Fatalf("查询登录列表失败：%v %v", res, err)
 	}
-	want := map[string]bool{"user:" + device: true, "agent:" + device: false, "user:" + other: false}
+	want := map[string]bool{device: true, other: false}
 	for _, item := range res.GetData().GetItems() {
-		key := item.IdentityType + ":" + item.DeviceId
-		if current, ok := want[key]; !ok || item.IsCurrent != current {
-			t.Fatalf("身份或当前设备标识错误：%v", item)
+		if current, ok := want[item.DeviceId]; !ok || item.IsCurrent != current {
+			t.Fatalf("设备 ID 或当前设备标识错误：%v", item)
 		}
-		delete(want, key)
+		delete(want, item.DeviceId)
 	}
 	if len(want) != 0 {
 		t.Fatalf("缺少登录态：%v", want)
@@ -322,67 +232,39 @@ func TestListLoginsRPC(t *testing.T) {
 func TestRevokeLoginRPC(t *testing.T) {
 	f := newRPCFixture(t)
 	device := f.device
-	agentKey := f.loginAgent(t, "valid", device, 0)
-	agent := f.withAuth(device, "Bearer "+agentKey)
 	target := uuid.NewString()
 	if err := f.logins.SetLogin(f.ctx, target, "other-user"); err != nil {
 		t.Fatal(err)
 	}
-	targetAgentKey := f.loginAgent(t, "valid", target, 0)
-	revoke := func(caller context.Context, kind, deviceID string, want int32) {
+	revoke := func(deviceID string, want int32) {
 		t.Helper()
-		res, err := f.client.RevokeLogin(caller, &accesspb.RevokeLoginRequest{IdentityType: kind, DeviceId: deviceID})
+		res, err := f.client.RevokeLogin(f.user, &accesspb.RevokeLoginRequest{DeviceId: deviceID})
 		if err != nil || res.GetCode() != want || (want == 0 && res.GetMessage() != "success") {
-			t.Fatalf("撤销目标 %s 的 %s 登录态：期望 %d，实际 %v，错误 %v", deviceID, kind, want, res, err)
+			t.Fatalf("撤销设备 %s 的登录态：期望 %d，实际 %v，错误 %v", deviceID, want, res, err)
 		}
 	}
-	check := func(id, credential, want string) {
+	check := func(id, credential string) {
 		t.Helper()
-		kind, err := f.logins.CheckLogin(f.ctx, id, credential)
-		if err != nil || kind != want {
-			t.Fatalf("登录态不符合预期：%q %v", kind, err)
+		valid, err := f.logins.CheckLogin(f.ctx, id, credential)
+		if err != nil || !valid {
+			t.Fatalf("登录态不符合预期：%t %v", valid, err)
 		}
 	}
-	revoke(agent, "user", target, 100007)
-	revoke(f.user, "unknown", target, 100001)
-	revoke(f.user, "user", "bad-device", 100001)
-	revoke(f.user, "agent", "", 100002)
-	check(target, "other-user", "user")
-	check(target, targetAgentKey, "agent")
-	revoke(f.user, "agent", target, 0)
-	revoke(f.user, "agent", target, 0)
-	check(target, targetAgentKey, "")
-	check(target, "other-user", "user")
-	revoke(f.user, "user", target, 0)
-	check(target, "other-user", "")
-	check(device, "secret", "user")
-	check(device, agentKey, "agent")
+	revoke("bad-device", 100001)
+	revoke("", 100002)
+	check(target, "other-user")
+	revoke(target, 0)
+	if _, err := f.logins.CheckLogin(f.ctx, target, "other-user"); err != common.ErrLoginExpired {
+		t.Fatalf("撤销后应无有效登录态：%v", err)
+	}
+	check(device, "secret")
+	revoke(target, 0)
 }
 
 func TestAuthStorageFailure(t *testing.T) {
 	f := newRPCFixture(t)
 	f.redis.SetError("ERR unavailable")
-	f.loginAgent(t, "valid", f.device, 900004)
-	if _, err := f.client.GetIdentity(f.user, &accesspb.GetIdentityRequest{}); status.Code(err) != codes.Unavailable {
+	if _, err := f.client.CheckLogin(f.user, &accesspb.CheckLoginRequest{}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("存储故障不应当作凭据失效：%v", err)
-	}
-}
-
-func TestInternalCaller(t *testing.T) {
-	keys := common.ServiceKeys{Manager: "manager", Access: "access"}
-	check := internalAuth(keys)
-	const method = accesspb.Access_InvalidateAgentLogin_FullMethodName
-	for _, tc := range []struct {
-		method, key string
-		want        codes.Code
-	}{
-		{method, "", codes.Unauthenticated}, {method, "invalid", codes.Unauthenticated}, {method, "access", codes.PermissionDenied}, {method, "manager", codes.OK},
-	} {
-		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("identity-type", "user", "x-service-key", tc.key))
-		called := false
-		_, err := check(ctx, nil, &grpc.UnaryServerInfo{FullMethod: tc.method}, func(context.Context, any) (any, error) { called = true; return nil, nil })
-		if status.Code(err) != tc.want || called != (tc.want == codes.OK) {
-			t.Fatalf("%s 期望 %v 实际 %v", tc.method, tc.want, err)
-		}
 	}
 }

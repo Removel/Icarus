@@ -3,20 +3,14 @@
 
 package types
 
-type AgentLoginRequest struct {
-	DeviceID string `json:"device_id,optional" validate:"required,uuid4_rfc4122"`
-	AgentKey string `json:"agent_key,optional" validate:"required,notblank"`
-}
-
 type EmptyResponse struct {
 	ResponseMeta
 	Data interface{} `json:"data"`
 }
 
 type LoginInfo struct {
-	IdentityType string `json:"identity_type"`
-	DeviceID     string `json:"device_id"`
-	IsCurrent    bool   `json:"is_current"`
+	DeviceID  string `json:"device_id"`
+	IsCurrent bool   `json:"is_current"`
 }
 
 type LoginList struct {
@@ -29,9 +23,10 @@ type LoginListResponse struct {
 }
 
 type LoginRequest struct {
-	Username string `json:"username,optional" validate:"required,notblank,max=64"`
-	Password string `json:"password,optional" validate:"required"`
-	DeviceID string `json:"device_id,optional" validate:"required,uuid4_rfc4122"`
+	Username   string `json:"username,optional" validate:"required,notblank,max=64"`
+	Password   string `json:"password,optional" validate:"required"`
+	DeviceID   string `json:"device_id,optional" validate:"omitempty,uuid4_rfc4122"`
+	DeviceName string `json:"device_name,optional" validate:"omitempty,notblank,max=128"`
 }
 
 type LoginResponse struct {
@@ -40,6 +35,7 @@ type LoginResponse struct {
 }
 
 type LoginResult struct {
+	DeviceID  string `json:"device_id"`
 	AccessKey string `json:"access_key"`
 }
 
@@ -50,6 +46,5 @@ type ResponseMeta struct {
 }
 
 type RevokeLoginRequest struct {
-	IdentityType string `path:"identity_type" validate:"required,oneof=user agent"`
-	DeviceID     string `path:"device_id" validate:"required,uuid4_rfc4122"`
+	DeviceID string `path:"device_id" validate:"required,uuid4_rfc4122"`
 }

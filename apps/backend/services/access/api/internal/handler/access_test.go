@@ -13,7 +13,8 @@ import (
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/access"
 
 	"github.com/zeromicro/go-zero/core/breaker"
-	"github.com/zeromicro/go-zero/rest/pathvar"
+	"github.com/zeromicro/go-zero/rest"
+	"github.com/zeromicro/go-zero/rest/router"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -29,6 +30,32 @@ type loginClient struct {
 
 func (c loginClient) Login(_ context.Context, in *access.LoginRequest, _ ...grpc.CallOption) (*access.LoginResponse, error) {
 	return c.login(in)
+}
+
+func TestFirstLoginHandler(t *testing.T) {
+	common.RegisterHTTP()
+	for _, body := range []string{
+		`{"username":"alice","password":"test","device_name":"工作电脑"}`,
+		`{"username":"alice","password":"test","device_id":"","device_name":"工作电脑"}`,
+	} {
+		client := loginClient{login: func(in *access.LoginRequest) (*access.LoginResponse, error) {
+			if in.DeviceId != "" || in.GetDeviceName() != "工作电脑" {
+				t.Fatal("首次登录应透传名称且不分配设备 ID")
+			}
+			return &access.LoginResponse{Data: &access.LoginResult{DeviceId: "550e8400-e29b-41d4-a716-446655440000", AccessKey: "new-key"}}, nil
+		}}
+		req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		LoginHandler(&svc.ServiceContext{Access: client})(w, req)
+		var res struct {
+			Code int               `json:"code"`
+			Data map[string]string `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.Code != 0 || res.Data["device_id"] != "550e8400-e29b-41d4-a716-446655440000" || res.Data["access_key"] != "new-key" {
+			t.Fatalf("首次登录未返回设备 ID 和凭据：%s", w.Body.String())
+		}
+	}
 }
 
 func TestLoginHandler(t *testing.T) {
@@ -67,7 +94,7 @@ func TestLoginHandler(t *testing.T) {
 				if tc.rpcCode != 0 {
 					return &access.LoginResponse{Code: tc.rpcCode, Message: "账号或密码错误"}, nil
 				}
-				return &access.LoginResponse{Message: "success", Data: &access.LoginResult{AccessKey: "new-key"}}, nil
+				return &access.LoginResponse{Message: "success", Data: &access.LoginResult{DeviceId: in.DeviceId, AccessKey: "new-key"}}, nil
 			}}
 			req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
@@ -83,48 +110,12 @@ func TestLoginHandler(t *testing.T) {
 			}
 			wantData := "null"
 			if tc.want == 0 {
-				wantData = `{"access_key":"new-key"}`
+				wantData = `{"device_id":"550e8400-e29b-41d4-a716-446655440000","access_key":"new-key"}`
 			}
 			if w.Code != 200 || body.Code != tc.want || body.Message == "" || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), "internal") || string(body.Data) != wantData {
 				t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
 			}
 		})
-	}
-}
-
-type agentLoginClient struct{ access.Access }
-
-func (agentLoginClient) AgentLogin(_ context.Context, req *access.AgentLoginRequest, _ ...grpc.CallOption) (*access.LoginResponse, error) {
-	if req.DeviceId != "550e8400-e29b-41d4-a716-446655440000" || req.AgentKey != "valid" {
-		return &access.LoginResponse{Code: 100006, Message: "实例凭据无效"}, nil
-	}
-	return &access.LoginResponse{Message: "success", Data: &access.LoginResult{AccessKey: "agent-key"}}, nil
-}
-
-func TestAgentLoginHandler(t *testing.T) {
-	common.RegisterHTTP()
-	h := AgentLoginHandler(&svc.ServiceContext{Access: agentLoginClient{}})
-	for _, tc := range []struct {
-		body string
-		code int32
-		data string
-	}{
-		{`{"agent_key":"valid","device_id":"550E8400-E29B-41D4-A716-446655440000"}`, 0, `{"access_key":"agent-key"}`},
-		{`{"agent_key":"expired","device_id":"550e8400-e29b-41d4-a716-446655440000"}`, 100006, `null`},
-		{`{"agent_key":"valid","device_id":"bad"}`, 100001, `null`},
-		{`{"device_id":"550e8400-e29b-41d4-a716-446655440000"}`, 100002, `null`},
-	} {
-		req := httptest.NewRequest(http.MethodPost, "/auth/agent/login", strings.NewReader(tc.body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		h(w, req)
-		var resp struct {
-			Code int32           `json:"code"`
-			Data json.RawMessage `json:"data"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || w.Code != 200 || resp.Code != tc.code || string(resp.Data) != tc.data {
-			t.Fatalf("期望业务码 %d，收到 HTTP %d: %s", tc.code, w.Code, w.Body.String())
-		}
 	}
 }
 
@@ -136,8 +127,8 @@ func (listLoginsClient) ListLogins(ctx context.Context, _ *access.ListLoginsRequ
 		return nil, status.Error(codes.Unauthenticated, "invalid")
 	}
 	return &access.LoginListResponse{Message: "success", Data: &access.LoginList{Items: []*access.LoginInfo{
-		{IdentityType: "user", DeviceId: "device", IsCurrent: true},
-		{IdentityType: "agent", DeviceId: "device"},
+		{DeviceId: "device", IsCurrent: true},
+		{DeviceId: "other"},
 	}}}, nil
 }
 
@@ -158,9 +149,9 @@ func TestListLoginsHandler(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 200 || body.Code != 0 || len(body.Data.Items) != 2 {
 		t.Fatal(w.Body.String())
 	}
-	for i, kind := range []string{"user", "agent"} {
+	for i, id := range []string{"device", "other"} {
 		item := body.Data.Items[i]
-		if len(item) != 3 || item["identity_type"] != kind || item["device_id"] != "device" || item["is_current"] != (i == 0) {
+		if len(item) != 2 || item["device_id"] != id || item["is_current"] != (i == 0) {
 			t.Fatalf("登录列表返回字段错误：%v", item)
 		}
 	}
@@ -173,7 +164,7 @@ func (revokeLoginClient) RevokeLogin(ctx context.Context, req *access.RevokeLogi
 	if strings.Join(md.Get("x-device-id"), ",") != "550e8400-e29b-41d4-a716-446655440000" || strings.Join(md.Get("authorization"), ",") != "Bearer current" {
 		return nil, status.Error(codes.Unauthenticated, "invalid")
 	}
-	if req.IdentityType != "agent" || req.DeviceId != "ad42d74e-ab98-44e9-9f82-1d91b7cbccb7" {
+	if req.DeviceId != "ad42d74e-ab98-44e9-9f82-1d91b7cbccb7" {
 		return nil, status.Error(codes.InvalidArgument, "unexpected target")
 	}
 	return &access.EmptyResponse{Message: "success"}, nil
@@ -181,18 +172,24 @@ func (revokeLoginClient) RevokeLogin(ctx context.Context, req *access.RevokeLogi
 
 func TestRevokeLoginHandler(t *testing.T) {
 	common.RegisterHTTP()
-	h := common.ForwardAuth(RevokeLoginHandler(&svc.ServiceContext{Access: revokeLoginClient{}}))
+	server := rest.MustNewServer(rest.RestConf{})
+	RegisterHandlers(server, &svc.ServiceContext{Access: revokeLoginClient{}, ForwardAuth: common.ForwardAuth})
+	h := router.NewRouter()
+	for _, route := range server.Routes() {
+		if err := h.Handle(route.Method, route.Path, route.Handler); err != nil {
+			t.Fatal(err)
+		}
+	}
 	const target = "ad42d74e-ab98-44e9-9f82-1d91b7cbccb7"
 	for _, tc := range []struct {
-		kind, device string
-		code         int32
-	}{{"agent", target, 0}, {"unknown", target, 100001}, {"user", "bad-device", 100001}} {
-		req := httptest.NewRequest(http.MethodDelete, "/auth/logins/"+tc.kind+"/"+tc.device, nil)
-		req = pathvar.WithVars(req, map[string]string{"identity_type": tc.kind, "device_id": tc.device})
+		device string
+		code   int32
+	}{{target, 0}, {"bad-device", 100001}} {
+		req := httptest.NewRequest(http.MethodDelete, "/auth/logins/"+tc.device, nil)
 		req.Header.Set("Authorization", "Bearer current")
 		req.Header.Set("X-Device-ID", "550e8400-e29b-41d4-a716-446655440000")
 		w := httptest.NewRecorder()
-		h(w, req)
+		h.ServeHTTP(w, req)
 		var resp struct {
 			Code int32           `json:"code"`
 			Data json.RawMessage `json:"data"`
@@ -207,6 +204,9 @@ type logoutClient struct{ access.Access }
 
 func (logoutClient) Logout(ctx context.Context, _ *access.LogoutRequest, _ ...grpc.CallOption) (*access.EmptyResponse, error) {
 	md, _ := metadata.FromOutgoingContext(ctx)
+	if strings.Join(md.Get("authorization"), ",") == "Bearer expired" {
+		return nil, status.Error(codes.Unauthenticated, "登录态已过期")
+	}
 	if strings.Join(md.Get("authorization"), ",") != "Bearer current" || strings.Join(md.Get("x-device-id"), ",") != "550e8400-e29b-41d4-a716-446655440000" {
 		return nil, status.Error(codes.Unauthenticated, "invalid")
 	}
@@ -217,9 +217,14 @@ func TestLogoutHandler(t *testing.T) {
 	common.RegisterHTTP()
 	h := common.ForwardAuth(LogoutHandler(&svc.ServiceContext{Access: logoutClient{}}))
 	for _, tc := range []struct {
-		key  string
-		code int32
-	}{{"current", 0}, {"expired", 100006}} {
+		key     string
+		code    int32
+		message string
+	}{
+		{"current", 0, "success"},
+		{"expired", 100006, "登录态已过期"},
+		{"wrong", 100006, "未认证或凭据无效"},
+	} {
 		req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 		req.Header.Set("Authorization", "Bearer "+tc.key)
 		req.Header.Set("X-Device-ID", "550e8400-e29b-41d4-a716-446655440000")
@@ -230,7 +235,7 @@ func TestLogoutHandler(t *testing.T) {
 			Message string          `json:"message"`
 			Data    json.RawMessage `json:"data"`
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || w.Code != http.StatusOK || resp.Code != tc.code || resp.Message == "" || string(resp.Data) != "null" {
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || w.Code != http.StatusOK || resp.Code != tc.code || resp.Message != tc.message || string(resp.Data) != "null" {
 			t.Fatalf("退出响应错误：HTTP %d %s", w.Code, w.Body.String())
 		}
 	}

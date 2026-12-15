@@ -26,20 +26,14 @@ func TestRevokeLogin(t *testing.T) {
 	if err := logins.SetLogin(ctx, device, "key"); err != nil {
 		t.Fatal(err)
 	}
-	if err := logins.RevokeLogin(ctx, "unknown", device); err == nil {
-		t.Fatal("不应接受未知身份")
-	}
-	if !r.Exists("auth:login:" + device) {
-		t.Fatal("无效目标不应修改登录态")
-	}
-	if err := logins.RevokeLogin(ctx, "user", strings.ToUpper(device)); err != nil {
+	if err := logins.RevokeLogin(ctx, strings.ToUpper(device)); err != nil {
 		t.Fatal(err)
 	}
 	if r.Exists("auth:login:" + device) {
 		t.Fatal("未清除相同 UUID 的登录态")
 	}
 	r.SetError("ERR unavailable")
-	if err := logins.RevokeLogin(ctx, "user", device); err == nil {
+	if err := logins.RevokeLogin(ctx, device); err == nil {
 		t.Fatal("Redis 故障不应返回成功")
 	}
 }
@@ -51,7 +45,7 @@ func TestListLogins(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.FastForward(30 * 24 * time.Hour)
-	if err := r.Set("agentmanage:pair:unused", "1"); err != nil {
+	if err := r.Set("devicemanage:pair:unused", "1"); err != nil {
 		t.Fatal(err)
 	}
 	if rows, err := logins.ListLogins(ctx); err != nil || len(rows) != 0 {
@@ -70,10 +64,10 @@ func TestListLogins(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range rows {
-		if row.IdentityType != "user" || !want[row.DeviceID] {
-			t.Fatalf("出现重复或意外的设备：%s", row.DeviceID)
+		if !want[row] {
+			t.Fatalf("出现重复或意外的设备：%s", row)
 		}
-		delete(want, row.DeviceID)
+		delete(want, row)
 	}
 	if len(want) != 0 {
 		t.Fatalf("未读取全部 SCAN 结果，缺少 %d 条", len(want))
@@ -84,7 +78,7 @@ func TestListLogins(t *testing.T) {
 	}
 }
 
-func TestListLoginsGroupsIdentitiesAndPreservesTTL(t *testing.T) {
+func TestListLoginsOnlyUsersAndPreservesTTL(t *testing.T) {
 	r, logins := newTestLogins(t)
 	ctx := t.Context()
 	first := "10000000-0000-4000-8000-000000000001"
@@ -94,7 +88,9 @@ func TestListLoginsGroupsIdentitiesAndPreservesTTL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	setAgent(t, logins, first, "agent-key")
+	if err := r.Set("auth:agent:v2:"+first, "agent-key"); err != nil {
+		t.Fatal(err)
+	}
 	r.FastForward(24 * 24 * time.Hour)
 	for _, key := range []string{"auth:legacy:" + first, "auth:agent:not-a-uuid", "auth:login:" + strings.ToUpper(last)} {
 		if err := r.Set(key, "unused"); err != nil {
@@ -102,7 +98,7 @@ func TestListLoginsGroupsIdentitiesAndPreservesTTL(t *testing.T) {
 		}
 	}
 	rows, err := logins.ListLogins(ctx)
-	want := []Login{{"user", first}, {"user", last}, {"agent", first}}
+	want := []string{first, last}
 	if err != nil || !slices.Equal(rows, want) {
 		t.Fatalf("登录列表 = %v，错误 = %v", rows, err)
 	}
@@ -115,26 +111,28 @@ func TestCheckLoginAndRenew(t *testing.T) {
 	r, logins := newTestLogins(t)
 	ctx, device := t.Context(), uuid.NewString()
 	key := "auth:login:" + device
-	check := func(credential, want string, ttl time.Duration) {
+	check := func(credential string, want bool, ttl time.Duration) {
 		t.Helper()
-		identity, err := logins.CheckLogin(ctx, device, credential)
-		if err != nil || identity != want || r.TTL(key) != ttl {
-			t.Fatalf("身份=%q，TTL=%s，错误=%v", identity, r.TTL(key), err)
+		valid, err := logins.CheckLogin(ctx, device, credential)
+		if err != nil || valid != want || r.TTL(key) != ttl {
+			t.Fatalf("有效=%t，TTL=%s，错误=%v", valid, r.TTL(key), err)
 		}
 	}
 	if err := logins.SetLogin(ctx, device, "old"); err != nil {
 		t.Fatal(err)
 	}
 	r.FastForward(22 * 24 * time.Hour)
-	check("old", "user", 8*24*time.Hour)
+	check("old", true, 8*24*time.Hour)
 	if err := logins.SetLogin(ctx, device, "current"); err != nil {
 		t.Fatal(err)
 	}
 	r.FastForward(23 * 24 * time.Hour)
-	check("old", "", 7*24*time.Hour)
-	check("current", "user", 30*24*time.Hour)
+	check("old", false, 7*24*time.Hour)
+	check("current", true, 30*24*time.Hour)
 	r.FastForward(30 * 24 * time.Hour)
-	check("current", "", 0)
+	if valid, err := logins.CheckLogin(ctx, device, "current"); err != common.ErrLoginExpired || valid {
+		t.Fatalf("应识别登录态过期，实际 %t %v", valid, err)
+	}
 	if r.Exists(key) {
 		t.Fatal("不能重建已过期的登录态")
 	}
@@ -171,39 +169,13 @@ func TestSetLoginReplacesOnlyCurrentDevice(t *testing.T) {
 	}
 }
 
-func setAgent(t *testing.T, m *LoginModel, id, key string) {
-	t.Helper()
-	ticket, err := m.BeginAgentLogin(t.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := m.FinishAgentLogin(t.Context(), id, ticket, key); err != nil || !ok {
-		t.Fatal(err)
-	}
-}
-
-func TestAgentLoginAndRenew(t *testing.T) {
+func TestIgnoreAgentLogin(t *testing.T) {
 	r, m := newTestLogins(t)
-	ctx := t.Context()
 	id := uuid.NewString()
-	r.Set("auth:agent:"+id, "old")
-	if kind, _ := m.CheckLogin(ctx, id, "old"); kind != "" {
-		t.Fatal("不能接受旧凭据")
+	if err := r.Set("auth:agent:v2:"+id, "old"); err != nil {
+		t.Fatal(err)
 	}
-	if rows, err := m.ListLogins(ctx); err != nil || len(rows) != 0 {
-		t.Fatal(rows, err)
-	}
-	setAgent(t, m, id, "new")
-	key := "auth:agent:v2:" + id
-	for _, tc := range []struct {
-		days int
-		want string
-		ttl  time.Duration
-	}{{22, "agent", 8 * 24 * time.Hour}, {1, "agent", 30 * 24 * time.Hour}, {30, "", 0}} {
-		r.FastForward(time.Duration(tc.days) * 24 * time.Hour)
-		kind, err := m.CheckLogin(ctx, id, "new")
-		if err != nil || kind != tc.want || r.TTL(key) != tc.ttl {
-			t.Fatalf("身份=%s 有效期=%s 错误=%v", kind, r.TTL(key), err)
-		}
+	if valid, err := m.CheckLogin(t.Context(), id, "old"); err != common.ErrLoginExpired || valid {
+		t.Fatal("旧 Agent 登录态不应通过认证")
 	}
 }

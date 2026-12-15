@@ -41,12 +41,11 @@ func (l *ResolveLogic) Resolve(in *proxypb.ResolveRequest) (*proxypb.ResolveResp
 	if (r.Protocol == "websocket") != in.Websocket {
 		return &proxypb.ResolveResponse{Code: 200006}, nil
 	}
-	kind, err := identity(l.ctx, l.svcCtx.Access)
-	if err != nil {
+	if err := requireUser(l.ctx, l.svcCtx.Access); err != nil {
 		return nil, err
 	}
-	if !r.Allows(kind) {
+	if !r.Allows("user") {
 		return nil, status.Error(codes.PermissionDenied, "权限不足")
 	}
-	return &proxypb.ResolveResponse{Upstream: upstream, Protocol: r.Protocol, IdentityType: kind}, nil
+	return &proxypb.ResolveResponse{Upstream: upstream, Protocol: r.Protocol, IdentityType: "user"}, nil
 }

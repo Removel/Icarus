@@ -1,0 +1,42 @@
+syntax = "proto3";
+package devicemanage;
+option go_package = "./devicemanagepb";
+
+service DeviceManage {
+  rpc IssuePairCode(Empty) returns (PairCode);
+  rpc Pair(PairRequest) returns (PairResult);
+  rpc ListDevices(Empty) returns (DeviceList);
+  rpc GetDevice(DeviceRequest) returns (Device);
+  rpc UpdateDevice(UpdateRequest) returns (Empty);
+  rpc UnpairDevice(DeviceRequest) returns (Empty);
+  // 仅 Access 在用户通过账号校验后调用，登记设备不建立服务配对。
+  rpc RegisterDevice(RegisterDeviceRequest) returns (RegisterDeviceResponse);
+  // 仅 Access 可清理首次登录写入失败后未再使用的设备。
+  rpc DeleteDevice(DeviceRequest) returns (Empty);
+}
+message Empty {}
+message DeviceRequest { string device_id = 1; }
+message PairCode { string pair_code = 1; int32 expires_in = 2; }
+message PairRequest {
+  string pair_code = 1;
+  string device_id = 2;
+  string device_name = 3;
+  reserved 4;
+}
+message PairResult { string device_id = 2; reserved 1; }
+message UpdateRequest { string device_id = 1; string device_name = 2; reserved 3; }
+message Device {
+  string device_id = 1;
+  string device_name = 2;
+  reserved 3, 4;
+  string created_at = 5;
+  string updated_at = 6;
+  bool service_paired = 7;
+  string user_last_login_at = 8;
+}
+message DeviceList { repeated Device items = 1; }
+message RegisterDeviceRequest {
+  string device_id = 1; // 为空时由服务端分配，否则仅复用已登记设备。
+  string device_name = 2; // 仅首次登记使用。
+}
+message RegisterDeviceResponse { string device_id = 1; }

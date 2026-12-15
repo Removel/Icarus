@@ -21,8 +21,9 @@ func NewLoginLogic(ctx context.Context, svcCtx *svc.ServiceContext) *LoginLogic 
 
 func (l *LoginLogic) Login(req *types.LoginRequest) (*types.LoginResponse, error) {
 	return utils.LoginResponse(l.svcCtx.Access.Login(l.ctx, &access.LoginRequest{
-		Username: req.Username,
-		Password: req.Password,
-		DeviceId: strings.ToLower(req.DeviceID),
+		Username:   req.Username,
+		Password:   req.Password,
+		DeviceId:   strings.ToLower(req.DeviceID),
+		DeviceName: req.DeviceName,
 	}))
 }

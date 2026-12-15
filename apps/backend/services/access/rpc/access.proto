@@ -5,18 +5,17 @@ option go_package = "./accesspb";
 
 service Access {
   rpc Login(LoginRequest) returns (LoginResponse);
-  rpc AgentLogin(AgentLoginRequest) returns (LoginResponse);
-  rpc InvalidateAgentLogin(InvalidateAgentLoginRequest) returns (EmptyResponse);
   rpc Logout(LogoutRequest) returns (EmptyResponse);
   rpc ListLogins(ListLoginsRequest) returns (LoginListResponse);
   rpc RevokeLogin(RevokeLoginRequest) returns (EmptyResponse);
-  rpc GetIdentity(GetIdentityRequest) returns (GetIdentityResponse);
+  rpc CheckLogin(CheckLoginRequest) returns (CheckLoginResponse);
 }
 
 message LoginRequest {
   string username = 1;
   string password = 2;
   string device_id = 3;
+  string device_name = 4;
 }
 
 // 认证凭据仅通过 gRPC Metadata 传递。
@@ -30,19 +29,18 @@ message ListLoginsRequest {
 
 // 操作者由认证拦截器确定，以下字段仅用于指定下线目标。
 message RevokeLoginRequest {
-  reserved 1, 2;
-  string identity_type = 3;
+  reserved 1, 2, 3;
   string device_id = 4;
 }
 
 message LoginResult {
   string access_key = 1;
   reserved 2;
+  string device_id = 3; // 仅 User 登录返回。
 }
 
 message LoginInfo {
-  reserved 1, 4;
-  string identity_type = 2;
+  reserved 1, 2, 4;
   string device_id = 3;
   bool is_current = 5;
 }
@@ -68,16 +66,6 @@ message EmptyResponse {
   string message = 2;
 }
 
-// 调用者身份由认证拦截器确定，不从请求体读取。
-message GetIdentityRequest {}
-
-message GetIdentityResponse {
-  string identity_type = 1;
-  string device_id = 2;
-}
-
-message AgentLoginRequest {
-  string device_id = 1;
-  string agent_key = 2;
-}
-message InvalidateAgentLoginRequest { string device_id = 1; }
+// 凭据仅通过 Metadata 传递，校验结果由 gRPC 状态表示。
+message CheckLoginRequest {}
+message CheckLoginResponse {}

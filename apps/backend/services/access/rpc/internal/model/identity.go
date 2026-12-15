@@ -1,59 +1,35 @@
 package model
 
 import (
-	"context"
 	"errors"
-	"time"
+	"strings"
+	"unicode/utf8"
 
-	"github.com/google/uuid"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"golang.org/x/crypto/bcrypt"
 )
 
-const identityTypeUser = "user"
-
-type Identity struct {
-	ID           uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()"`
-	IdentityType string    `gorm:"size:16;uniqueIndex;not null"`
-	Username     *string   `gorm:"size:64;uniqueIndex"`
-	PasswordHash *string   `gorm:"type:text" json:"-"`
-	Enabled      bool      `gorm:"not null;default:true"`
-	CreatedAt    time.Time `gorm:"not null;default:now()"`
-	UpdatedAt    time.Time `gorm:"not null;default:now()"`
+// User 在 Access 启动时创建，不保存明文密码。
+type User struct {
+	username     string
+	passwordHash []byte
 }
 
-func (Identity) TableName() string {
-	return "identity"
-}
-
-type IdentityModel struct {
-	db *gorm.DB
-}
-
-func NewIdentityModel(db *gorm.DB) *IdentityModel {
-	return &IdentityModel{db: db}
-}
-
-// FindUserByUsername 未找到用户时返回 (nil, nil)，查询失败时返回存储错误。
-func (m *IdentityModel) FindUserByUsername(ctx context.Context, username string) (*Identity, error) {
-	var user Identity
-	err := m.db.WithContext(ctx).
-		Where(&Identity{IdentityType: identityTypeUser, Username: &username}).
-		Take(&user).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
+func NewUser(username, password string) (*User, error) {
+	username = strings.TrimSpace(username)
+	if username == "" || utf8.RuneCountInString(username) > 64 {
+		return nil, errors.New("ICARUS_BACKEND_USERNAME 不能为空或超过 64 个字符")
 	}
+	if password == "" || len(password) > 72 {
+		return nil, errors.New("ICARUS_BACKEND_PASSWORD 不能为空或超过 72 字节")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
 	}
-	return &user, nil
+	return &User{username: username, passwordHash: hash}, nil
 }
 
-// InitIdentity 只创建缺失的用户，不覆盖已有账号或密码。
-func (m *IdentityModel) InitIdentity(ctx context.Context, username, passwordHash string) error {
-	user := Identity{IdentityType: identityTypeUser, Username: &username, PasswordHash: &passwordHash}
-	return m.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "identity_type"}},
-		DoNothing: true,
-	}).Create(&user).Error
+func (u *User) CheckPassword(username, password string) bool {
+	return strings.TrimSpace(username) == u.username && len(password) <= 72 &&
+		bcrypt.CompareHashAndPassword(u.passwordHash, []byte(password)) == nil
 }

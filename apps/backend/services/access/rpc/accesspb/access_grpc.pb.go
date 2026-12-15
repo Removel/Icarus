@@ -19,13 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Access_Login_FullMethodName                = "/access.Access/Login"
-	Access_AgentLogin_FullMethodName           = "/access.Access/AgentLogin"
-	Access_InvalidateAgentLogin_FullMethodName = "/access.Access/InvalidateAgentLogin"
-	Access_Logout_FullMethodName               = "/access.Access/Logout"
-	Access_ListLogins_FullMethodName           = "/access.Access/ListLogins"
-	Access_RevokeLogin_FullMethodName          = "/access.Access/RevokeLogin"
-	Access_GetIdentity_FullMethodName          = "/access.Access/GetIdentity"
+	Access_Login_FullMethodName       = "/access.Access/Login"
+	Access_Logout_FullMethodName      = "/access.Access/Logout"
+	Access_ListLogins_FullMethodName  = "/access.Access/ListLogins"
+	Access_RevokeLogin_FullMethodName = "/access.Access/RevokeLogin"
+	Access_CheckLogin_FullMethodName  = "/access.Access/CheckLogin"
 )
 
 // AccessClient is the client API for Access service.
@@ -33,12 +31,10 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type AccessClient interface {
 	Login(ctx context.Context, in *LoginRequest, opts ...grpc.CallOption) (*LoginResponse, error)
-	AgentLogin(ctx context.Context, in *AgentLoginRequest, opts ...grpc.CallOption) (*LoginResponse, error)
-	InvalidateAgentLogin(ctx context.Context, in *InvalidateAgentLoginRequest, opts ...grpc.CallOption) (*EmptyResponse, error)
 	Logout(ctx context.Context, in *LogoutRequest, opts ...grpc.CallOption) (*EmptyResponse, error)
 	ListLogins(ctx context.Context, in *ListLoginsRequest, opts ...grpc.CallOption) (*LoginListResponse, error)
 	RevokeLogin(ctx context.Context, in *RevokeLoginRequest, opts ...grpc.CallOption) (*EmptyResponse, error)
-	GetIdentity(ctx context.Context, in *GetIdentityRequest, opts ...grpc.CallOption) (*GetIdentityResponse, error)
+	CheckLogin(ctx context.Context, in *CheckLoginRequest, opts ...grpc.CallOption) (*CheckLoginResponse, error)
 }
 
 type accessClient struct {
@@ -53,26 +49,6 @@ func (c *accessClient) Login(ctx context.Context, in *LoginRequest, opts ...grpc
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(LoginResponse)
 	err := c.cc.Invoke(ctx, Access_Login_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *accessClient) AgentLogin(ctx context.Context, in *AgentLoginRequest, opts ...grpc.CallOption) (*LoginResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(LoginResponse)
-	err := c.cc.Invoke(ctx, Access_AgentLogin_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *accessClient) InvalidateAgentLogin(ctx context.Context, in *InvalidateAgentLoginRequest, opts ...grpc.CallOption) (*EmptyResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(EmptyResponse)
-	err := c.cc.Invoke(ctx, Access_InvalidateAgentLogin_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -109,10 +85,10 @@ func (c *accessClient) RevokeLogin(ctx context.Context, in *RevokeLoginRequest, 
 	return out, nil
 }
 
-func (c *accessClient) GetIdentity(ctx context.Context, in *GetIdentityRequest, opts ...grpc.CallOption) (*GetIdentityResponse, error) {
+func (c *accessClient) CheckLogin(ctx context.Context, in *CheckLoginRequest, opts ...grpc.CallOption) (*CheckLoginResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetIdentityResponse)
-	err := c.cc.Invoke(ctx, Access_GetIdentity_FullMethodName, in, out, cOpts...)
+	out := new(CheckLoginResponse)
+	err := c.cc.Invoke(ctx, Access_CheckLogin_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -124,12 +100,10 @@ func (c *accessClient) GetIdentity(ctx context.Context, in *GetIdentityRequest, 
 // for forward compatibility.
 type AccessServer interface {
 	Login(context.Context, *LoginRequest) (*LoginResponse, error)
-	AgentLogin(context.Context, *AgentLoginRequest) (*LoginResponse, error)
-	InvalidateAgentLogin(context.Context, *InvalidateAgentLoginRequest) (*EmptyResponse, error)
 	Logout(context.Context, *LogoutRequest) (*EmptyResponse, error)
 	ListLogins(context.Context, *ListLoginsRequest) (*LoginListResponse, error)
 	RevokeLogin(context.Context, *RevokeLoginRequest) (*EmptyResponse, error)
-	GetIdentity(context.Context, *GetIdentityRequest) (*GetIdentityResponse, error)
+	CheckLogin(context.Context, *CheckLoginRequest) (*CheckLoginResponse, error)
 	mustEmbedUnimplementedAccessServer()
 }
 
@@ -143,12 +117,6 @@ type UnimplementedAccessServer struct{}
 func (UnimplementedAccessServer) Login(context.Context, *LoginRequest) (*LoginResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Login not implemented")
 }
-func (UnimplementedAccessServer) AgentLogin(context.Context, *AgentLoginRequest) (*LoginResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method AgentLogin not implemented")
-}
-func (UnimplementedAccessServer) InvalidateAgentLogin(context.Context, *InvalidateAgentLoginRequest) (*EmptyResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method InvalidateAgentLogin not implemented")
-}
 func (UnimplementedAccessServer) Logout(context.Context, *LogoutRequest) (*EmptyResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Logout not implemented")
 }
@@ -158,8 +126,8 @@ func (UnimplementedAccessServer) ListLogins(context.Context, *ListLoginsRequest)
 func (UnimplementedAccessServer) RevokeLogin(context.Context, *RevokeLoginRequest) (*EmptyResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RevokeLogin not implemented")
 }
-func (UnimplementedAccessServer) GetIdentity(context.Context, *GetIdentityRequest) (*GetIdentityResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetIdentity not implemented")
+func (UnimplementedAccessServer) CheckLogin(context.Context, *CheckLoginRequest) (*CheckLoginResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CheckLogin not implemented")
 }
 func (UnimplementedAccessServer) mustEmbedUnimplementedAccessServer() {}
 func (UnimplementedAccessServer) testEmbeddedByValue()                {}
@@ -196,42 +164,6 @@ func _Access_Login_Handler(srv interface{}, ctx context.Context, dec func(interf
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AccessServer).Login(ctx, req.(*LoginRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _Access_AgentLogin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AgentLoginRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AccessServer).AgentLogin(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Access_AgentLogin_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AccessServer).AgentLogin(ctx, req.(*AgentLoginRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _Access_InvalidateAgentLogin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(InvalidateAgentLoginRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AccessServer).InvalidateAgentLogin(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Access_InvalidateAgentLogin_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AccessServer).InvalidateAgentLogin(ctx, req.(*InvalidateAgentLoginRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -290,20 +222,20 @@ func _Access_RevokeLogin_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Access_GetIdentity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetIdentityRequest)
+func _Access_CheckLogin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckLoginRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AccessServer).GetIdentity(ctx, in)
+		return srv.(AccessServer).CheckLogin(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Access_GetIdentity_FullMethodName,
+		FullMethod: Access_CheckLogin_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AccessServer).GetIdentity(ctx, req.(*GetIdentityRequest))
+		return srv.(AccessServer).CheckLogin(ctx, req.(*CheckLoginRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -320,14 +252,6 @@ var Access_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Access_Login_Handler,
 		},
 		{
-			MethodName: "AgentLogin",
-			Handler:    _Access_AgentLogin_Handler,
-		},
-		{
-			MethodName: "InvalidateAgentLogin",
-			Handler:    _Access_InvalidateAgentLogin_Handler,
-		},
-		{
 			MethodName: "Logout",
 			Handler:    _Access_Logout_Handler,
 		},
@@ -340,8 +264,8 @@ var Access_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Access_RevokeLogin_Handler,
 		},
 		{
-			MethodName: "GetIdentity",
-			Handler:    _Access_GetIdentity_Handler,
+			MethodName: "CheckLogin",
+			Handler:    _Access_CheckLogin_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

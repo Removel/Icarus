@@ -2,25 +2,21 @@ syntax = "v1"
 
 type (
 	LoginRequest {
-		Username string `json:"username,optional" validate:"required,notblank,max=64"`
-		Password string `json:"password,optional" validate:"required"`
-		DeviceID string `json:"device_id,optional" validate:"required,uuid4_rfc4122"`
-	}
-	AgentLoginRequest {
-		DeviceID string `json:"device_id,optional" validate:"required,uuid4_rfc4122"`
-		AgentKey string `json:"agent_key,optional" validate:"required,notblank"`
+		Username   string `json:"username,optional" validate:"required,notblank,max=64"`
+		Password   string `json:"password,optional" validate:"required"`
+		DeviceID   string `json:"device_id,optional" validate:"omitempty,uuid4_rfc4122"`
+		DeviceName string `json:"device_name,optional" validate:"omitempty,notblank,max=128"`
 	}
 	RevokeLoginRequest {
-		IdentityType string `path:"identity_type" validate:"required,oneof=user agent"`
-		DeviceID     string `path:"device_id" validate:"required,uuid4_rfc4122"`
+		DeviceID string `path:"device_id" validate:"required,uuid4_rfc4122"`
 	}
 	LoginResult {
+		DeviceID  string `json:"device_id"`
 		AccessKey string `json:"access_key"`
 	}
 	LoginInfo {
-		IdentityType string `json:"identity_type"`
-		DeviceID     string `json:"device_id"`
-		IsCurrent    bool   `json:"is_current"`
+		DeviceID  string `json:"device_id"`
+		IsCurrent bool   `json:"is_current"`
 	}
 	LoginList {
 		Items []LoginInfo `json:"items"`
@@ -47,9 +43,6 @@ type (
 service access-api {
 	@handler Login
 	post /auth/login (LoginRequest) returns (LoginResponse)
-
-	@handler AgentLogin
-	post /auth/agent/login (AgentLoginRequest) returns (LoginResponse)
 }
 
 @server (
@@ -63,5 +56,5 @@ service access-api {
 	get /auth/logins returns (LoginListResponse)
 
 	@handler RevokeLogin
-	delete /auth/logins/:identity_type/:device_id (RevokeLoginRequest) returns (EmptyResponse)
+	delete /auth/logins/:device_id (RevokeLoginRequest) returns (EmptyResponse)
 }

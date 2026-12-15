@@ -20,7 +20,6 @@ func NewRevokeLoginLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Revok
 
 func (l *RevokeLoginLogic) RevokeLogin(req *types.RevokeLoginRequest) (*types.EmptyResponse, error) {
 	return utils.EmptyResponse(l.svcCtx.Access.RevokeLogin(l.ctx, &access.RevokeLoginRequest{
-		IdentityType: req.IdentityType,
-		DeviceId:     req.DeviceID,
+		DeviceId: req.DeviceID,
 	}))
 }

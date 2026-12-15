@@ -21,16 +21,16 @@ import (
 
 type loginClient struct{ access.Access }
 
-func (loginClient) GetIdentity(ctx context.Context, _ *access.GetIdentityRequest, _ ...grpc.CallOption) (*access.GetIdentityResponse, error) {
+func (loginClient) CheckLogin(ctx context.Context, _ *access.CheckLoginRequest, _ ...grpc.CallOption) (*access.CheckLoginResponse, error) {
 	md, _ := metadata.FromOutgoingContext(ctx)
 	if len(md.Get("x-device-id")) != 1 || len(md.Get("authorization")) != 1 {
 		return nil, status.Error(codes.Unauthenticated, "缺少身份")
 	}
 	switch md.Get("authorization")[0] {
 	case "Bearer user":
-		return &access.GetIdentityResponse{IdentityType: "user"}, nil
-	case "Bearer agent":
-		return &access.GetIdentityResponse{IdentityType: "agent"}, nil
+		return &access.CheckLoginResponse{}, nil
+	case "Bearer invalid":
+		return nil, status.Error(codes.Unauthenticated, "登录态无效")
 	default:
 		return nil, status.Error(codes.Unavailable, "服务不可用")
 	}
@@ -53,12 +53,12 @@ func TestRulesRPC(t *testing.T) {
 	t.Cleanup(func() { conn.Close() })
 	client := proxypb.NewProxyClient(conn)
 	user := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer user", "x-device-id", "device")
-	agent := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer agent", "x-device-id", "device")
+	invalid := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer invalid", "x-device-id", "device")
 	if _, err := client.ListRules(t.Context(), &proxypb.Empty{}); status.Code(err) != codes.Unauthenticated {
 		t.Fatal(err)
 	}
 	id := &proxypb.RuleKey{Action: "mem.search"}
-	if _, err := client.DeleteRule(agent, id); status.Code(err) != codes.PermissionDenied {
+	if _, err := client.DeleteRule(invalid, id); status.Code(err) != codes.Unauthenticated {
 		t.Fatal(err)
 	}
 	r := &proxypb.Rule{Action: id.Action, Target: "mem", Method: "POST", Path: "/v1/search", AllowAgent: true}
@@ -68,8 +68,8 @@ func TestRulesRPC(t *testing.T) {
 	query := &proxypb.ResolveRequest{Target: "mem", Method: "POST", Path: "/v1/search"}
 	want := func(code int32) {
 		t.Helper()
-		got, err := client.Resolve(agent, query)
-		if err != nil || got.Code != code || (code == 0 && (got.IdentityType != "agent" || got.Upstream != "http://localhost:8080")) || (code != 0 && got.Upstream != "") {
+		got, err := client.Resolve(user, query)
+		if err != nil || got.Code != code || (code == 0 && (got.IdentityType != "user" || got.Upstream != "http://localhost:8080")) || (code != 0 && got.Upstream != "") {
 			t.Fatalf("期望 %d，实际 %v %v", code, got, err)
 		}
 	}
@@ -77,10 +77,15 @@ func TestRulesRPC(t *testing.T) {
 	if _, err := client.SetRuleEnabled(user, &proxypb.EnabledRequest{Action: id.Action, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	want(0)
-	if _, err := client.Resolve(user, query); status.Code(err) != codes.PermissionDenied {
+	// 仅开放给 Agent 的规则不能被已登录用户使用，自报身份也不能改变权限。
+	if _, err := client.Resolve(metadata.AppendToOutgoingContext(user, "identity-type", "agent"), query); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("用户不能使用仅对 Agent 开放的能力：%v", err)
+	}
+	r.Enabled, r.AllowUser = true, true
+	if _, err := client.UpdateRule(user, r); err != nil {
 		t.Fatal(err)
 	}
+	want(0)
 	query.Websocket = true
 	want(200006)
 	query.Websocket = false

@@ -7,11 +7,10 @@ Etcd:
   Key: icarus.backend.access
 Middlewares:
   StatConf:
-    IgnoreContentMethods: [/access.Access/Login, /access.Access/AgentLogin]
-PostgresDSN: host=127.0.0.1 port=25432 dbname=icarus_backend user=icarus_admin sslmode=disable
+    IgnoreContentMethods: [/access.Access/Login]
 LoginRedis:
   Addr: 127.0.0.1:26379
-AgentManageRPC:
+DeviceManageRPC:
   Endpoints: [127.0.0.1:18082]
   NonBlock: true
   Timeout: 1500

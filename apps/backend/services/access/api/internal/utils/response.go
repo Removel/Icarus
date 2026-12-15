@@ -5,7 +5,7 @@ import (
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/access"
 )
 
-// LoginResponse 将用户或 Agent 登录的 RPC 结果转换为 HTTP 响应。
+// LoginResponse 将用户登录的 RPC 结果转换为 HTTP 响应。
 func LoginResponse(res *access.LoginResponse, err error) (*types.LoginResponse, error) {
 	if err != nil {
 		return nil, err
@@ -14,12 +14,12 @@ func LoginResponse(res *access.LoginResponse, err error) (*types.LoginResponse, 
 		return &types.LoginResponse{ResponseMeta: types.ResponseMeta{Code: res.Code, Message: res.Message}}, nil
 	}
 	key := res.GetData().GetAccessKey()
-	if key == "" {
+	if key == "" || res.GetData().GetDeviceId() == "" {
 		return &types.LoginResponse{ResponseMeta: types.ResponseMeta{Code: 900001, Message: "服务内部错误"}}, nil
 	}
 	return &types.LoginResponse{
 		ResponseMeta: types.ResponseMeta{Message: "success"},
-		Data:         &types.LoginResult{AccessKey: key},
+		Data:         &types.LoginResult{DeviceID: res.GetData().GetDeviceId(), AccessKey: key},
 	}, nil
 }
 

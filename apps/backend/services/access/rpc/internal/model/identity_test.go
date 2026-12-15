@@ -1,47 +1,32 @@
 package model
 
 import (
-	"log"
 	"strings"
 	"testing"
-
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
-// 不连接数据库，检查 PostgreSQL 方言生成的表名、查询条件和冲突策略。
-func TestIdentityPostgresStatements(t *testing.T) {
-	var sql strings.Builder
-	db, err := gorm.Open(postgres.Open(""), &gorm.Config{
-		DryRun:                 true,
-		DisableAutomaticPing:   true,
-		SkipDefaultTransaction: true,
-		Logger:                 logger.New(log.New(&sql, "", 0), logger.Config{LogLevel: logger.Info}),
-	})
+func TestUserCredentials(t *testing.T) {
+	user, err := NewUser(" alice ", " test ")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
+	if !user.CheckPassword("alice", " test ") || user.CheckPassword("alice", "test") || user.CheckPassword("other", " test ") {
+		t.Fatal("应匹配配置的账号并保留密码首尾空格")
 	}
-	defer pool.Close()
-	identities := NewIdentityModel(db)
-	if err := identities.InitIdentity(t.Context(), "alice", "test-hash"); err != nil {
-		t.Fatal(err)
+	long := strings.Repeat("a", 72)
+	user, err = NewUser("alice", long)
+	if err != nil || user.CheckPassword("alice", long+"b") {
+		t.Fatal("不能只比较密码前 72 字节")
 	}
-	if !strings.Contains(sql.String(), `INSERT INTO "identity"`) || !strings.Contains(sql.String(), `ON CONFLICT ("identity_type") DO NOTHING`) {
-		t.Fatalf("初始化不应覆盖已有用户：%s", sql.String())
-	}
+}
 
-	sql.Reset()
-	if _, err := identities.FindUserByUsername(t.Context(), "alice"); err != nil {
-		t.Fatal(err)
-	}
-	for _, part := range []string{`FROM "identity"`, `"identity_type" = 'user'`, `"username" = 'alice'`} {
-		if !strings.Contains(sql.String(), part) {
-			t.Fatalf("查询缺少 %s：%s", part, sql.String())
+func TestInvalidUserConfig(t *testing.T) {
+	for _, tc := range []struct{ username, password string }{
+		{"", "test"}, {"  ", "test"}, {strings.Repeat("名", 65), "test"},
+		{"alice", ""}, {"alice", strings.Repeat("密", 25)},
+	} {
+		if _, err := NewUser(tc.username, tc.password); err == nil {
+			t.Fatal("启动时应拒绝无法使用的账号配置")
 		}
 	}
 }

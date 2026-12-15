@@ -21,9 +21,21 @@ type ServiceKeys struct {
 
 func ManagerKey() string { return os.Getenv("ICARUS_BACKEND_MANAGER_KEY") }
 
+func LoadAccessRPCKey() (string, error) {
+	key := os.Getenv("ICARUS_BACKEND_ACCESS_RPC_KEY")
+	if strings.TrimSpace(key) == "" {
+		return "", errors.New("请设置 ICARUS_BACKEND_ACCESS_RPC_KEY")
+	}
+	return key, nil
+}
+
 func LoadServiceKeys() (ServiceKeys, error) {
-	keys := ServiceKeys{Manager: ManagerKey(), Access: os.Getenv("ICARUS_BACKEND_ACCESS_RPC_KEY")}
-	if strings.TrimSpace(keys.Manager) == "" || strings.TrimSpace(keys.Access) == "" || keys.Manager == keys.Access {
+	access, err := LoadAccessRPCKey()
+	if err != nil {
+		return ServiceKeys{}, err
+	}
+	keys := ServiceKeys{Manager: ManagerKey(), Access: access}
+	if strings.TrimSpace(keys.Manager) == "" || keys.Manager == keys.Access {
 		return ServiceKeys{}, errors.New("请设置不同且非空的 ICARUS_BACKEND_MANAGER_KEY 和 ICARUS_BACKEND_ACCESS_RPC_KEY")
 	}
 	return keys, nil

@@ -18,8 +18,8 @@ func IsHealthMethod(method string) bool {
 	return method == grpc_health_v1.Health_Check_FullMethodName || method == grpc_health_v1.Health_List_FullMethodName
 }
 
-// RequireLogin 默认保护所有业务方法。只有校验通过后才向业务层提供身份。
-func RequireLogin(check func(context.Context, string, string) (string, error), public ...string) grpc.UnaryServerInterceptor {
+// RequireLogin 默认保护所有业务方法。只有校验通过后才向业务层提供登录设备信息。
+func RequireLogin(check func(context.Context, string, string) (bool, error), public ...string) grpc.UnaryServerInterceptor {
 	validate := NewValidator()
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		if IsHealthMethod(info.FullMethod) || slices.Contains(public, info.FullMethod) {
@@ -36,17 +36,20 @@ func RequireLogin(check func(context.Context, string, string) (string, error), p
 			return nil, denied
 		}
 		deviceID := strings.ToLower(devices[0])
-		kind, err := check(ctx, deviceID, key)
+		valid, err := check(ctx, deviceID, key)
+		if errors.Is(err, ErrLoginExpired) {
+			return nil, status.Error(codes.Unauthenticated, ErrLoginExpired.Error())
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, status.Error(codes.DeadlineExceeded, "操作超时")
 		}
 		if err != nil {
 			return nil, status.Error(codes.Unavailable, "认证服务暂不可用")
 		}
-		if kind == "" {
+		if !valid {
 			return nil, denied
 		}
-		identity := LoginIdentity{IdentityType: kind, DeviceID: deviceID, accessKey: key}
+		identity := LoginIdentity{DeviceID: deviceID, accessKey: key}
 		return next(context.WithValue(ctx, loginIdentityKey{}, identity), req)
 	}
 }

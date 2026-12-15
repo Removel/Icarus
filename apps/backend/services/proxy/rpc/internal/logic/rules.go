@@ -12,31 +12,23 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// 只转交 Access 需要的凭据，身份以 GetIdentity 的响应为准。
-func identity(ctx context.Context, client access.Access) (string, error) {
+// 只转交用户登录凭据，不采信外部声明的身份。
+func requireUser(ctx context.Context, client access.Access) error {
 	md := metadata.MD{}
 	for _, key := range []string{"authorization", "x-device-id"} {
 		md.Set(key, metadata.ValueFromIncomingContext(ctx, key)...)
 	}
-	id, err := client.GetIdentity(metadata.NewOutgoingContext(ctx, md), &access.GetIdentityRequest{})
-	if err != nil {
-		if status.Code(err) == codes.Unauthenticated {
-			return "", status.Error(codes.Unauthenticated, "身份认证失败")
-		}
-		return "", status.Error(codes.Unavailable, "认证服务不可用")
+	_, err := client.CheckLogin(metadata.NewOutgoingContext(ctx, md), &access.CheckLoginRequest{})
+	switch status.Code(err) {
+	case codes.OK:
+		return nil
+	case codes.Unauthenticated:
+		return status.Error(codes.Unauthenticated, "身份认证失败")
+	case codes.DeadlineExceeded:
+		return status.Error(codes.DeadlineExceeded, "认证超时")
+	default:
+		return status.Error(codes.Unavailable, "认证服务不可用")
 	}
-	return id.GetIdentityType(), nil
-}
-
-func requireUser(ctx context.Context, client access.Access) error {
-	kind, err := identity(ctx, client)
-	if err != nil {
-		return err
-	}
-	if kind != "user" {
-		return status.Error(codes.PermissionDenied, "权限不足")
-	}
-	return nil
 }
 
 func result(err error) (*proxypb.Empty, error) {

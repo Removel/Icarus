@@ -16,11 +16,6 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		[]rest.Route{
 			{
 				Method:  http.MethodPost,
-				Path:    "/auth/agent/login",
-				Handler: AgentLoginHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
 				Path:    "/auth/login",
 				Handler: LoginHandler(serverCtx),
 			},
@@ -38,7 +33,7 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				},
 				{
 					Method:  http.MethodDelete,
-					Path:    "/auth/logins/:identity_type/:device_id",
+					Path:    "/auth/logins/:device_id",
 					Handler: RevokeLoginHandler(serverCtx),
 				},
 				{
