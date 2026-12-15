@@ -44,7 +44,7 @@ class ObservableLLM(BaseLLM):
         messages: list[Message],
         tools: list[ToolDefinition] | None,
     ) -> None:
-        """Read-only notice of the dispatched request; never changes the call."""
+        """Notify once when a response confirms the request reached the model provider."""
 
         if self._on_request is None:
             return
@@ -63,7 +63,6 @@ class ObservableLLM(BaseLLM):
         data = self._input_data(llm_call_id, messages, tools)
         value = self._dispatcher.trigger("llm.invoke", "before", LLMCallValue(messages, tools), data=data)
         messages, tools = value.messages, value.tools
-        self._notify_request(messages, tools)
         try:
             response = self._llm.invoke(messages, tools)
         except Exception as error:
@@ -73,6 +72,7 @@ class ObservableLLM(BaseLLM):
                 self._error_data(llm_call_id, error),
             )
             raise
+        self._notify_request(messages, tools)
         response = self._dispatcher.trigger(
             "llm.invoke", "after", response,
             data={"llm_call_id": llm_call_id, "usage": response.usage,
@@ -91,7 +91,6 @@ class ObservableLLM(BaseLLM):
         data = self._input_data(llm_call_id, messages, tools)
         value = await self._dispatcher.atrigger("llm.invoke", "before", LLMCallValue(messages, tools), data=data)
         messages, tools = value.messages, value.tools
-        self._notify_request(messages, tools)
         try:
             response = await self._llm.ainvoke(messages, tools)
         except Exception as error:
@@ -101,6 +100,7 @@ class ObservableLLM(BaseLLM):
                 self._error_data(llm_call_id, error),
             )
             raise
+        self._notify_request(messages, tools)
         response = await self._dispatcher.atrigger(
             "llm.invoke", "after", response,
             data={"llm_call_id": llm_call_id, "usage": response.usage,
@@ -122,9 +122,10 @@ class ObservableLLM(BaseLLM):
         )
         messages, tools = value.messages, value.tools
         chunks: list[LLMStreamChunk] = []
-        self._notify_request(messages, tools)
         try:
             for chunk in self._llm.stream(messages, tools):
+                if not chunks:
+                    self._notify_request(messages, tools)
                 chunks.append(chunk)
                 yield chunk
         except BaseException as error:
@@ -158,9 +159,10 @@ class ObservableLLM(BaseLLM):
         )
         messages, tools = value.messages, value.tools
         chunks: list[LLMStreamChunk] = []
-        self._notify_request(messages, tools)
         try:
             async for chunk in self._llm.astream(messages, tools):
+                if not chunks:
+                    self._notify_request(messages, tools)
                 chunks.append(chunk)
                 yield chunk
         except BaseException as error:

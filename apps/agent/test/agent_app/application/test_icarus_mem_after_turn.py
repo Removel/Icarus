@@ -467,17 +467,20 @@ def test_cancelled_turn_reports_only_the_confirmed_part_and_skips_extraction(tmp
         records={},
     )
     gate = asyncio.Event()
-    main = Script(streams=[GatedStream(_text_stream("late answer"), gate)])
+    main = Script(streams=[
+        _result_stream("search", "memory_recall", {"query": "release"}),
+        GatedStream(_text_stream("late answer"), gate),
+    ])
     fork = Script()
     api, clients, hooks = _session(tmp_path, monkeypatch, backend, main, fork, Binding())
 
     async def case() -> None:
         await _start(api, tmp_path, hooks)
         accepted = await api.submit(tmp_path, SESSION, "plan release", submission_id="cancel-me")
-        await _wait_until(lambda: len(main.calls) == 1)
+        await _wait_until(lambda: len(main.calls) == 2)
         assert (await api.cancel_task(tmp_path, SESSION, accepted.task_id)).status == "accepted"
-        gate.set()
         await _wait_for_task(api, tmp_path, accepted.task_id, "cancelled")
+        gate.set()
         await _wait_until(lambda: len(backend.usage_batches) == 1)
         assert backend.usage_batches == [[str(A)]]
         await asyncio.sleep(0.05)
