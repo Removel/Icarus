@@ -94,7 +94,6 @@ class MemoryTool(BaseTool):
         if plugin.client is None:
             raise MemoryDenied("memory_unavailable")
         evidence = session.evidence if session is not None else None
-        inputs = list(evidence.inputs) if evidence is not None else plugin.inputs[task_id]
         access = Access(
             plugin.identity, plugin.resolve_binding, plugin.client,
             channel_id=evidence.channel_id if evidence is not None else None,
@@ -105,10 +104,14 @@ class MemoryTool(BaseTool):
         elif isinstance(args, Read):
             result = await operations.read(access, args.ref)
         elif isinstance(args, Evidence):
+            if evidence is not None:
+                inputs, messages = list(evidence.inputs), evidence.messages
+            else:
+                inputs = plugin.inputs[task_id]
             source = operations.verify_source(task_id, args, inputs, messages)
             if isinstance(args, Remember):
                 if session is not None:
-                    return await self._fork_write(session, access, args, task_id)
+                    return await self._fork_write(session, access, args, source)
                 envelope = await operations.remember(access, args, source)
             elif isinstance(args, Archive):
                 envelope = await operations.archive(access, args)
@@ -126,7 +129,7 @@ class MemoryTool(BaseTool):
         return result
 
     async def _fork_write(
-        self, session: MemoryForkSession, access: Access, args: Remember, task_id: str,
+        self, session: MemoryForkSession, access: Access, args: Remember, source: operations.Source,
     ) -> ToolExecutionResult:
         """Serialize fork writes, stop after an unconfirmed receipt, never repeat one write."""
 
@@ -140,10 +143,12 @@ class MemoryTool(BaseTool):
             if fingerprint in session.write_attempts:
                 return ToolExecutionResult(False, error="duplicate_write")
             session.write_attempts.add(fingerprint)
-            source = operations.verify_source(
-                task_id, args, list(session.evidence.inputs), session.evidence.messages,
-            )
-            envelope = await operations.remember(access, args, source)
+            try:
+                envelope = await operations.remember(access, args, source)
+            except (TimeoutError, asyncio.CancelledError):
+                # The server may have committed. Block waiting writes before releasing the lock.
+                session.writes_closed = True
+                raise
             result = operations.receipt(envelope)
             output = result.output if isinstance(result.output, dict) else {}
             if not (

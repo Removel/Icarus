@@ -15,6 +15,7 @@ from agent_app.plugins.icarus_mem.client import IcarusMemClient
 from agent_app.plugins.icarus_mem.config import PluginConfig
 from agent_app.plugins.icarus_mem.plugin import IcarusMemPlugin
 from icarus.core.identity import SessionIdentity
+from icarus.core.models.messages import Message, TextPart
 
 
 CHANNEL, RULE, DOC, LINK = (str(UUID(int=i)) for i in range(1, 5))
@@ -176,11 +177,49 @@ def test_search_and_read_keep_delivered_ids_in_metadata_only(memory):
     assert read.metadata["delivered_memory_ids"] == [RULE]
 
 
-def _fork_session() -> MemoryForkSession:
+def _fork_session(*messages: Message) -> MemoryForkSession:
     return MemoryForkSession(evidence=MemoryEvidence(
         task_id="original-task", channel_id=UUID(CHANNEL),
-        inputs=(("event-1", "use C21"),), messages=(),
+        inputs=(("event-1", "use C21"),), messages=messages,
     ))
+
+
+def test_fork_write_uses_only_original_tool_evidence(memory):
+    plugin, _, requests, replies = memory
+    original = Message("tool", [TextPart('{"success":true,"output":"build passed"}')], tool_call_id="build")
+    lookup = Message("tool", [TextPart('{"success":true,"output":"fork lookup"}')], tool_call_id="search")
+    tools = {tool.definition.name: tool for tool in plugin.fork_tools(_fork_session(original))}
+    save = tools["memory_remember"]
+    args = {"evidence": "fork lookup", "records": [{"key": "e", "kind": "event", "content": "build passed"}]}
+    assert asyncio.run(save.ainvoke(args, task_messages=(lookup,))).error == "evidence_unverified"
+
+    args["evidence"] = "build passed"
+    replies.append({"events": [{"ref": "e", "memory_id": RULE}]})
+    assert asyncio.run(save.ainvoke(args, task_messages=(lookup,))).success
+    request, = requests
+    body = json.loads(request.content)
+    assert body["source_ref"] == "agent:original-task:tool:build"
+    assert body["events"][0]["source"] == "observed"
+
+
+def test_fork_write_timeout_blocks_a_different_write(memory, monkeypatch):
+    plugin, _, _, _ = memory
+    tools = {tool.definition.name: tool for tool in plugin.fork_tools(_fork_session())}
+    save = tools["memory_remember"]
+    attempts = []
+
+    async def write(method, path, body):
+        attempts.append(body)
+        await asyncio.sleep(0)  # Let the tool deadline interrupt the pending write.
+        return {}
+
+    monkeypatch.setattr(plugin.client, "write", write)
+    args = {"evidence": "use C21", "records": [{"key": "r", "kind": "rule", "content": "use C21"}]}
+    result = asyncio.run(save.ainvoke(args, timeout_seconds=0))
+    assert result.output["pg_outcome"] == "unknown"
+    args["records"] = [{"key": "e", "kind": "event", "content": "use C21"}]
+    assert asyncio.run(save.ainvoke(args)).error == "write_closed"
+    assert len(attempts) == 1
 
 
 def test_fork_write_closes_after_an_unknown_receipt_and_never_replays(memory):
