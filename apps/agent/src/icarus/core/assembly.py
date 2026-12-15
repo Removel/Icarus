@@ -5,7 +5,7 @@ from collections.abc import Callable
 from icarus.core.agents import BaseAgent, ReActAgent
 from icarus.core.hooks import HookDispatcher, HookRegistry
 from icarus.core.hooks.wrappers import ObservableAgent, ObservableLLM, ObservableToolExecutor
-from icarus.core.llm import BaseLLM, LLMFactory
+from icarus.core.llm import BaseLLM, LLMFactory, RequestObserver
 from icarus.core.tools import ToolExecutionPolicy, ToolExecutor, ToolRegistry
 from icarus.core.tools.result_store import ToolResultStore
 
@@ -19,6 +19,7 @@ class AgentAssembly:
         hook_registry: HookRegistry,
         policy_for_role: Callable[[str], ToolExecutionPolicy],
         tool_result_store: ToolResultStore | None = None,
+        request_observer: RequestObserver | None = None,
     ) -> None:
         self.llm_factory = llm_factory
         self.tool_registry = tool_registry
@@ -26,6 +27,7 @@ class AgentAssembly:
         self.hook_dispatcher = HookDispatcher(hook_registry)
         self.policy_for_role = policy_for_role
         self.tool_result_store = tool_result_store
+        self.request_observer = request_observer
         self._agents: dict[str, BaseAgent] = {}
         self._llms: dict[str, BaseLLM] = {}
 
@@ -42,7 +44,9 @@ class AgentAssembly:
             )
             agent = ReActAgent(
                 model_role=model_role,
-                llm=ObservableLLM(llm, self.hook_dispatcher),
+                llm=ObservableLLM(
+                    llm, self.hook_dispatcher, on_request=self.request_observer,
+                ),
                 tool_executor=ObservableToolExecutor(executor, self.hook_dispatcher),
             )
             observable = ObservableAgent(agent, self.hook_dispatcher)

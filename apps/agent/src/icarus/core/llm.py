@@ -9,6 +9,10 @@ from icarus.core.models.messages import (
 )
 
 
+# 模型适配器实际收到的请求的只读通知；不得修改参数或等待网络。
+RequestObserver = Callable[[list[Message], list[ToolDefinition] | None], None]
+
+
 class InvalidToolCallArgumentsError(ValueError):
     """模型返回的 tool call arguments 不是合法的 JSON 对象。"""
 

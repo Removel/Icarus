@@ -594,21 +594,18 @@ class ReActAgent(BaseAgent):
         tool_calls: list[ToolCall],
         finalized: dict[str, ToolExecutionResult],
     ) -> None:
-        executable_names: set[str] | None = None
+        loadable_names: set[str] | None = None
         for tool_call in tool_calls:
             loaded = finalized[tool_call.id].metadata.get("tools_loaded", [])
             if not isinstance(loaded, list):
                 continue
-            if loaded and executable_names is None:
-                executable_names = {
-                    definition.name
-                    for definition in self._tool_executor.definitions()
-                }
+            if loaded and loadable_names is None:
+                loadable_names = self._tool_executor.loadable_tool_names()
             for name in loaded:
                 if (
                     isinstance(name, str)
-                    and executable_names is not None
-                    and name in executable_names
+                    and loadable_names is not None
+                    and name in loadable_names
                     and name not in state.loaded_tools
                 ):
                     state.loaded_tools.append(name)
