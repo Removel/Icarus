@@ -1,6 +1,6 @@
 # Agent 如何在会话中读取记忆
 
-`icarus-mem` 插件根据已有对话和本次输入决定是否触发自动召回。查到的内容放在本次发送给模型的用户消息中，排在用户原话前。默认会话入口尚未接入频道绑定查询（`MemoryBindingResolver`, 需调用方/会话应用层提供），因此目前会跳过记忆读取，直接处理用户消息。 [会话创建](../../../src/agent_app/application/services/session_registry.py) · [记忆插件](../../../src/agent_app/plugins/icarus_mem/plugin.py)
+`icarus-mem` 插件根据已有对话和本次输入决定是否触发自动召回。查到的内容放在本次发送给模型的用户消息中，排在用户原话前。会话应用层**可以在创建 `SessionApi` 时提供频道绑定查询函数**，绑定里带频道 ID (`channel_id`)和本会话的自动召回开关(`auto_recall_enabled`)，开关默认开启。默认没有绑定来源，会跳过自动召回，直接处理用户消息。 [会话创建](../../../src/agent_app/application/controllers/session_api.py) · [记忆插件](../../../src/agent_app/plugins/icarus_mem/plugin.py)
 
 ## 会话启动时
 
@@ -14,7 +14,7 @@
 
 插件工厂从 `runtime.plugin_config.icarus-mem.endpoint` 读取服务地址，有地址时创建 HTTP 客户端。插件停止时关闭客户端。 [配置](../../../src/agent_app/plugins/icarus_mem/config.py) · [插件工厂](../../../src/agent_app/plugins/icarus_mem/factory.py)
 
-频道决定这次可以查找哪一批记忆。插件用工作区和会话 ID 向会话应用层查询当前频道和读取许可。查询函数通过 `SessionRuntime` 传给插件，目前由测试提供。缺少服务地址、查询函数、频道绑定或读取许可时，本次输入跳过记忆读取。 [绑定定义](../../../src/agent_app/contracts/memory.py) · [读取前的权限检查](../../../src/agent_app/plugins/icarus_mem/recall.py)
+频道决定这次可以查找哪一批记忆。插件用工作区和会话 ID 向会话应用层查询当前频道和本会话的自动召回开关。开关随绑定一起返回，不放进全局插件配置，也不需要逐次授权。查询函数通过 `SessionRuntime` 传给插件，目前由测试提供。缺少服务地址、查询函数或频道绑定时，本次输入跳过记忆读取。 [绑定定义](../../../src/agent_app/contracts/memory.py) · [读取前的绑定检查](../../../src/agent_app/plugins/icarus_mem/recall.py)
 
 ## 哪些输入会读取记忆
 
@@ -30,6 +30,8 @@
 | 通过 `steer_task` 给执行中的任务补充信息 | 沿用当前任务的记忆，不再发起查询 |
 
 判断用户是否只要求继续时，插件去掉首尾空白和末尾的 `。．.!！?？`，再看整句是否为“继续”“继续吧”“接着做”“接着做吧”“接着”或“继续做”。
+
+以上查询都先看会话开关。开关关闭时，插件跳过浅召回，用户消息照常处理。已有历史保留，主动搜索、按引用读取和显式写入仍然可用，见 [记忆工具](../2026-12-15-memory-tools/arch.md)。
 
 ### 为什么“继续”附图时会查询
 
@@ -53,6 +55,13 @@
 
 读取和等待确认共用一个期限，从用户输入事件的时间起算，默认 5 秒，可通过 `runtime.plugin_config.icarus-mem.recall_timeout_seconds` 调整。到期后，模型可以先处理当前消息。任务取消时，插件收到 `InputFinishedEvent` 后取消对应的读取。迟到的响应会被丢弃。 [集成测试](../../../test/agent_app/application/test_icarus_mem_bootstrap.py)
 
+### 查询向量生成失败时
+> 这里指的是在`/api/app/memories/recall/shallow` 请求中, 向量生成失败（返回 `9xxxxxx`的状态码）
+
+开场和后续轮次都最多发一次浅召回请求。后端明确报告查询向量生成失败时，插件在 `memory` 区域的 `output.data.failure_reason` 记录 `embedding_unavailable`。Blackboard 发给模型的区域摘要不包含 `data`，因此模型看不到这条报错。**本轮跳过记忆注入，其他必需的上下文就绪后照常处理用户消息/发送模型请求**。 [失败处理](../../../src/agent_app/plugins/icarus_mem/plugin.py) · [区域摘要](../../../src/agent_app/plugins/blackboard/regions.py)
+
+用户原话里常有“之前”“那个方案”之类的泛指。直接拿整句做关键词搜索容易带入无关记录，还会延长首次模型请求前的等待。需要核实事实时，模型可以自行选词，调用 [`memory_recall`](../2026-12-15-memory-tools/arch.md) 补查。
+
 ## 怎样调整自动召回的记忆长度
 
 
@@ -67,4 +76,4 @@
 
 两个值都按估算的 token 数计算，必须是正整数，单条上限不能超过总上限。例如，把总上限调到 1000 时，也要把单条上限调到 1000 以内。如果总预算连说明文字和第一条记忆都放不下，本轮会省略整个记忆块。 [裁剪测试](../../../test/agent_app/plugins/icarus_mem/test_context.py)
 
-后续的主动补查、写入、使用反馈和后台提取见 [开发计划](plan.md)。
+模型执行任务期间的主动补查和写入见 [记忆工具](../2026-12-15-memory-tools/arch.md)。使用反馈和后台提取见 [开发计划](plan.md)。

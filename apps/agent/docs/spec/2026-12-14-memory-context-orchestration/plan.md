@@ -2,7 +2,7 @@
 
 ## 目标与依据
 
-从正常的 `SessionApi.submit` 入口跑通可信 Channel 的只读召回，确认记忆进入本轮主模型请求，再逐步加入主动补查、显式写入、使用反馈和 Turn 后台抽取。行为与验收以飞书文档《Agent 记忆上下文编排：编排细节与场景》版本 1088 为第一依据，组件职责参考父节点版本 1554。[编排细节与场景](https://tcnyvm7vds2s.feishu.cn/wiki/XgPfwZldwiFjOnki6a3cMnJKnZc) · [架构父节点](https://tcnyvm7vds2s.feishu.cn/wiki/KqRvwlA8xiEUrZkTR4mckgaEnOd)
+从正常的 `SessionApi.submit` 入口跑通可信 Channel 的只读召回，确认记忆进入本轮主模型请求，再逐步加入主动补查、显式写入、使用反馈和 Turn 后台抽取。行为与验收以飞书 [编排细节与场景（版本 1152）](https://tcnyvm7vds2s.feishu.cn/wiki/XgPfwZldwiFjOnki6a3cMnJKnZc) 为第一依据，组件职责参考 [架构父节点（版本 1564）](https://tcnyvm7vds2s.feishu.cn/wiki/KqRvwlA8xiEUrZkTR4mckgaEnOd)。
 
 ## 基线与约束
 
@@ -14,17 +14,17 @@
 
 | 阶段 | 可验收结果 |
 | --- | --- |
-| 1. 会话范围与只读召回 | 先用测试提供可信 Session 绑定，从 `SessionApi.submit` 验证一次 `bootstrap` 召回进入主模型请求。无绑定、无权限、空结果和超时均结束召回阶段，普通对话照常执行。再覆盖 `turn`、纯续接、带材料输入、`steer_task` 和取消后迟到结果。 |
-| 2. 补查与显式写入 | 验证关键词降级、按引用读取、范围核验和关键事实不足时暂停相关行动。再接入显式保存、知识与关系操作，分别呈现 PG 提交与图同步结果，结果未确认时结束本次写入尝试。图读取通过 Channel 范围验收后再开放。 |
+| 1. 会话范围与只读召回 | 从 `SessionApi.submit` 验证 `bootstrap` 和 `turn` 召回进入主模型请求。无绑定、开关关闭、空结果、向量生成失败和超时都不触发自动补查，普通对话照常执行。再覆盖纯续接、带材料输入、`steer_task` 和取消后迟到结果。 |
+| 2. [补查与显式写入](../2026-12-15-memory-tools/plan.md) | 验证只有 `memory_recall` 可以回退到关键词搜索。验证按引用读取、范围核验和关键事实不足时暂停相关行动。再接入显式保存、知识与关系操作，分别呈现 PG 提交与图同步结果，结果未确认时结束本次写入尝试。图读取通过 Channel 范围验收后再开放。 |
 | 3. 使用反馈 | 以最终送给主模型的条目为准，同一 ID 每 Turn 计一次。裁剪、历史回放、未送达结果和 fork 自己的读写均排除。Turn 到达终态后按服务上限分批尝试提交，每批一次。 |
-| 4. 后台抽取 | 正常结束的 Turn 用自己的快照启动临时 fork。同一 Session 按轮次串行，主会话可同时续聊。验收请求前缀、实际工具派发限制、权限复核，以及复用、补录、追加演化和零写入。 |
+| 4. 后台抽取 | 正常结束的 Turn 用自己的快照启动临时 fork。同一 Session 按轮次串行，主会话可同时续聊。验收请求前缀、实际工具派发限制、原会话绑定复核，以及复用、补录、追加演化和零写入。 |
 | 5. 首版验收 | 用同组样本走完读、写、反馈和抽取，按飞书细节稿 S1–S8 记录通过的保证和需要降级的能力。涉及 Gateway 入口时加跑 Gateway 回归。 |
 
 ### 阶段 1 进展
 
 在 `plugins/icarus_mem` 下验证了 `bootstrap` 和 `turn` 的 HTTP 契约。客户端接收 Channel 与原始查询，显式发送 `expand_hops=0`，并核对响应中的 Channel 和召回模式。
 
-随后接入可信绑定查询。每次召回用包含工作区的 `SessionIdentity` 查当前 Channel 和召回许可，未绑定或未获许可直接跳过。
+随后接入可信绑定查询。每次召回用包含工作区的 `SessionIdentity` 查当前 Channel 和本会话的自动召回开关，未绑定或开关关闭直接跳过。开关默认开启，随绑定返回，不放进全局插件配置。关闭自动召回不影响主动搜索、按引用读取和显式写入。
 
 Icarus-mem 通过标准 `manifest.json` 注册为 `icarus-mem`，拥有 Blackboard 的 `memory` 区域。Agent 在装配时跳过 `memory`、`knowledge` 和 `relationship` 三个内置插件，原有源码和清单保留。会话应用层提供可信绑定解析器。插件工厂按 `runtime.plugin_config.icarus-mem.endpoint` 创建 HTTP 客户端，插件停止时关闭。缺少服务地址或绑定解析器时跳过召回。
 
@@ -45,7 +45,8 @@ Agent 契约 143 项、Runtime 发现与 Host 定向用例 13 项、Gateway 提�
 
 ### 服务启用条件
 
-- 浅召回保留原输入、Channel 和层级语义，`expand_hops=0`。查询向量不可用且还有查询预算时，以相同范围和筛选条件做 `keyword` 搜索并标记 `keyword_only`。
+- 自动召回保留原输入、Channel 和层级，`expand_hops=0`。在同一会话的首轮和后续轮次模拟查询向量生成失败。每轮只发一次浅召回请求，*首次模型请求前无 `/memories/search`*。插件内部记录 `embedding_unavailable`，模型消息里既没有这个错误码，**也没有本轮记忆块**，对话正常完成。 [飞书验收场景](https://tcnyvm7vds2s.feishu.cn/wiki/XgPfwZldwiFjOnki6a3cMnJKnZc#doxcnyTHEFVpLU4oW9ZXHrN3P5g)
+- 主动调用 `memory_recall` 时再模拟同样的失败，按 [阶段二验收](../2026-12-15-memory-tools/plan.md) 检查关键词请求、工具结果和失败后的停止条件。
 - 普通按引用读取用 `batch-get(include_links=true)` 核验活跃 membership。`aa62d20` 的关系与演化查询契约尚未声明 Channel 约束，面向模型启用前需与后端确认范围保证并通过隔离验收。基础召回、普通读写和反馈可独立推进。
 - `/records` 验收部分提交回执，`/usage` 验收批量与计数。知识正文、实际交付 ID、终态快照和 fork 工具派发分别达到细节稿所列条件后启用对应能力。
 
