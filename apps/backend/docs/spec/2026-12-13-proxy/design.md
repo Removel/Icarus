@@ -2,7 +2,7 @@
 
 [HTTP 接口与示例](../../../API.md#proxy-http-api) · [RPC 契约与错误处理](../../../RPC.md#proxy-rpc) · [部署与密钥配置](../../../README.md#本地部署-proxy) · [Access 设计](../2026-12-12-access/design.md)
 
-Proxy 解决两个问题：**谁能调用哪项能力，以及获准的请求应该发到哪里**。子系统指 Agent、Memory、前端等相对独立的应用。Backend 内部 RPC 不必经过代理，登录直连 Access API，配对直连 Agent Manage API。Proxy 没有独立的健康检查接口。
+Proxy 解决两个问题：**谁能调用哪项能力，以及获准的请求应该发到哪里**。子系统指 Agent、Memory、前端等相对独立的应用。Backend 内部 RPC 不必经过代理，登录直连 Access API，配对直连 Device Manage API。Proxy 没有独立的健康检查接口。
 
 ## 进程分工
 
@@ -10,7 +10,7 @@ Proxy 解决两个问题：**谁能调用哪项能力，以及获准的请求应
 |---|---:|---|
 | [Proxy API](../../../services/proxy/api/proxy.go) | 18080 | 接收管理请求和业务请求，保留原始请求体，按鉴权结果连接上游 |
 | [Proxy RPC](../../../services/proxy/rpc/proxy.go) | 18087 | 管理规则和内存快照，匹配路由，调用 Access 后判断是否放行 |
-| [Access RPC](../../../services/access/rpc/access.go) | 18085 | 校验登录态，返回当前调用者的身份和设备 |
+| [Access RPC](../../../services/access/rpc/access.go) | 18085 | 校验用户登录态并按需续期，结果由 gRPC 状态表示 |
 
 [proxy.api](../../../services/proxy/api/proxy.api) 声明六个固定管理接口，[proxy.proto](../../../services/proxy/rpc/proxy.proto) 声明对应的六个管理方法和 `Resolve`。goctl 生成固定路由、消息和客户端。目标应用的每个业务接口不需要新增 `.api` 声明或 RPC 方法。
 
@@ -18,33 +18,31 @@ Proxy 解决两个问题：**谁能调用哪项能力，以及获准的请求应
 
 ## 一次请求中的三次判断
 
-以 Agent 检索 Memory 为例。调用方把 BaseURL 配成 `http://127.0.0.1:18080/mem`，请求 `POST /mem/v1/search?limit=5`。其中 `mem` 是目标名，`agent` 是调用者身份，`mem.search` 是匹配出的能力。三者含义不同。
+以用户检索 Memory 为例。调用方把 BaseURL 配成 `http://127.0.0.1:18080/mem`，请求 `POST /mem/v1/search?limit=5`。其中 `mem` 是目标名，`user` 是调用者身份，`mem.search` 是匹配出的能力。三者含义不同。
 
 | 判断 | 谁负责 | 依据 |
 |---|---|---|
-| 调用者是谁？ | Access RPC | `Authorization` 中的 Access Key 和 `X-Device-ID` 对应的登录态 |
-| 能否检索记忆？ | Proxy RPC | `mem + POST + /v1/search` 命中的规则已启用，且 `allow_agent=true` |
+| 用户是否已登录？ | Access RPC | `Authorization` 中的 Access Key 和 `X-Device-ID` 对应的登录态 |
+| 能否检索记忆？ | Proxy RPC | `mem + POST + /v1/search` 命中的规则已启用，且 `allow_user=true` |
 | 请求来自持有内部密钥的代理吗？ | 目标应用 | 用本地配置校验 `X-I-Key`，通过后才按需读取 `X-I-Type` |
 
 ### 匹配与转发顺序
 
 1. [动态入口](../../../services/proxy/api/internal/handler/proxy.go) 拆分目标和路径。`common.ForwardAuth` 将两个外部凭据头放入 gRPC Metadata。`Resolve` 只接收目标名、方法、实际路径和 WebSocket 升级标记，不接收查询参数、业务请求体或消息流。
 2. [Resolve](../../../services/proxy/rpc/internal/logic/resolvelogic.go) 依次检查目标配置、路由匹配、启用状态和 WebSocket 升级标记。这些条件不满足时直接返回规则错误，不调用 Access。因此，未登录访问未注册的路径也可能先得到 `404`。
-3. 规则匹配后，Proxy RPC 调用 `Access.GetIdentity`，按返回的 `user` 或 `agent` 检查同一条规则的授权字段。认证失败、认证服务不可用或身份未获授权均不放行。只有放行时才返回上游根地址、协议和身份类型。
+3. 规则匹配后，Proxy RPC 调用 `Access.CheckLogin`，成功后检查同一条规则的 `allow_user`。认证失败、认证服务不可用或身份未获授权均不放行。只有放行时才返回上游根地址、协议和身份类型。
 4. Proxy API 复核协议，按 `mem` 取出本地密钥，去掉目标前缀。[转发层](../../../services/proxy/api/internal/forward/forward.go) 使用 `httputil.ReverseProxy` 向 Memory 发送 `POST /v1/search?limit=5`，不解析业务请求体，不包装上游响应。上游自己返回的 `404` 与 Proxy 在路由阶段返回的 `404 / 200002` 含义不同。
 
 ### 两种密钥不能互换
 
-- **Access Key** 由登录产生，代表某个设备上的 User 或 Agent 登录态。Proxy API 不把 `Authorization`、`X-Device-ID` 和旧的 `X-Icarus-Identity-Type` 传给上游。
-- **Internal Key** 由部署方为每个目标分别提供，只有 Proxy API 和对应目标需要持有。API 覆盖外部请求中的同名头，写入 `X-I-Key` 和认证结果 `X-I-Type: user` 或 `agent`。内部密钥不进入 `proxy_rule`、管理接口或 `Resolve` 响应。
+- **Access Key** 由登录产生，代表某个设备上的 用户登录态。Proxy API 不把 `Authorization`、`X-Device-ID` 和旧的 `X-Icarus-Identity-Type` 传给上游。
+- **Internal Key** 由部署方为每个目标分别提供，只有 Proxy API 和对应目标需要持有。API 覆盖外部请求中的同名头，写入 `X-I-Key` 和认证结果 `X-I-Type: user`。内部密钥不进入 `proxy_rule`、管理接口或 `Resolve` 响应。
 
 目标应用只需在受保护入口校验自己的密钥，不必读取 Backend 数据库或调用 Access。**写入请求头是 Backend 已实现的行为，校验请求头是目标应用的接入责任。** 未接入校验的应用仍可能接受直连请求。跨主机通信使用 HTTPS，内部密钥不应交给浏览器端代码。
 
-### 与 Agent Manage 的关系
+### 与 Device Manage 的关系
 
-[Agent Manage 设计](../2026-12-13-agent-manage/design.md) 把实例配对和 Agent 登录拆开，Proxy 的认证入口仍是 `Access.GetIdentity`。`agent_key` 仅供实例登录，不是转发凭据，也不能替代 `X-I-Key`。实例 `device_id` 标识调用者，`target` 标识请求要到达的应用，不能互换。
-
-本轮不把用户提交的实例 `endpoint` 自动写入 `Targets`，也不自动创建路由或分发密钥。完成配对只建立实例身份，并不授予任何未在 `proxy_rule` 中开放的能力。停用实例与停用 Action 也不同：前者针对一个实例的登录授权，后者针对所有调用者对该路由的访问。
+[设备配对](../2026-12-13-agent-manage/design.md) 不建立用户登录态，也不创建 Proxy 规则。通过 Access 校验的请求只按 `user` 授权。`allow_agent` 不会授予用户权限，外部请求不能通过指定身份将自己变为内部服务。
 
 ## 规则存储与匹配
 

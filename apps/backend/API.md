@@ -5,25 +5,24 @@
 | 调用目的 | 默认入口 | 如何判断结果 |
 |---|---|---|
 | [登录与登录态管理](#access-接口一览) | `http://127.0.0.1:18086/auth/...` | Access 的统一响应使用 HTTP 200，再看 `code` |
-| [配对与管理实例](#agent-manage) | `http://127.0.0.1:18088` | 与 Access 相同，检查 `code` |
+| [配对与管理设备](#device-manage) | `http://127.0.0.1:18088` | 与 Access 相同，检查 `code` |
 | [管理代理规则](#proxy-http-api) | `http://127.0.0.1:18080/proxy/rules` | 成功为 HTTP 200、`code=0`；失败看 HTTP 状态和 Proxy 错误码 |
 | [调用目标应用](#动态转发) | `http://127.0.0.1:18080/{target}/...` | 放行后按目标应用的接口约定处理，不假定响应有 `code` 或 `data` |
 
-User 直接登录 Access。Agent 先在 Agent Manage 配对，再用长期凭据登录 Access。之后使用同一组调用者凭据访问 Proxy，不需要取得或传递目标应用的内部密钥。
+用户登录 Access 后使用同一组调用者凭据访问 Proxy。设备配对不签发用户登录凭据。
 
 ## Access 接口一览
 
 | 方法与路径 | 调用者 | 用途 |
 |---|---|---|
 | `POST /auth/login` | 无需登录 | 用户用账号密码登录 |
-| `POST /auth/agent/login` | 已配对实例 | 使用 Agent Key 换取短期 Access Key |
 | `GET /auth/logins` | User | 查看全部有效登录态 |
-| `POST /auth/logout` | User、Agent | 退出自己的当前登录态 |
-| `DELETE /auth/logins/:identity_type/:device_id` | User | 强制指定身份在指定设备上下线 |
+| `POST /auth/logout` | User | 退出自己的当前登录态 |
+| `DELETE /auth/logins/:device_id` | User | 撤销目标设备的用户登录态 |
 
 ### 请求与响应约定
 
-- 客户端首次启动时生成 UUID v4 并持久化为 `device_id`。它标识客户端实例，不是物理设备或认证凭据。
+- 用户首次登录没有 `device_id` 时由服务端分配 UUID v4，客户端保存并复用。`device_id` 不代替登录凭据。
 - 有请求体的接口使用 `Content-Type: application/json`。需要登录的接口必须各携带一次以下两个请求头，值取自**调用者**，不是操作目标：
 
 ```http
@@ -39,88 +38,56 @@ Access 能生成统一 JSON 响应时，业务成功和失败均返回 HTTP `200
 
 ## 登录
 
-以下示例中，User 和 Agent 分别使用自己的设备 ID。尖括号中的值为占位符。
+尖括号中的值为占位符。
 
 ### 用户登录 · `POST /auth/login`
 
-`username` 必填，不能全为空白，最多 64 个字符。`password` 必填，按原值验证，不去除首尾空格。`device_id` 必填。
+`username` 必填，不能全为空白，最多 64 个字符。`password` 必填，按原值验证，不去除首尾空格，最多 72 字节。跨主机登录使用 HTTPS。
+
+首次登录可省略 `device_id` 或传空字符串。`device_name` 可选，非空时不能全为空白，最多 128 个字符。省略名称时新设备使用「未命名设备」。
 
 ```json
-{"username":"alice","password":"<password>","device_id":"550e8400-e29b-41d4-a716-446655440000"}
+{"username":"alice","password":"<password>","device_name":"工作电脑"}
 ```
 
 ```json
-{"code":0,"message":"success","data":{"access_key":"<user_access_key>"}}
+{"code":0,"message":"success","data":{"device_id":"550e8400-e29b-41d4-a716-446655440000","access_key":"<user_access_key>"}}
 ```
+
+已有设备须传本机保存的 `device_id`，登录不会覆盖名称或改变配对关系。若返回 `300001`，表示该 ID 未登记，确认后清除本地旧 ID 并重新登录。依赖故障时保留本地 ID。
 
 同一客户端重新登录成功后，旧密钥失效。User 登录态有效期 30 天，认证通过时若剩余不超过 7 天，自动续至 30 天，密钥不变。
 
-### Agent 登录 · `POST /auth/agent/login`
+## Device Manage
 
-无需旧登录态。首次登录前先[配对](#agent-manage)。两个字段必填，`device_id` 为配对时的 UUID v4。
+[HTTP 契约](services/devicemanage/api/devicemanage.api) · [设备表](docs/spec/2026-12-13-agent-manage/design.md) · [部署](README.md#本地部署-device-manage)
 
-```json
-{"device_id":"ad42d74e-ab98-44e9-9f82-1d91b7cbccb7","agent_key":"<agent_key>"}
-```
+管理 API 监听 `18088`。除 `POST /device/pair` 外，均须携带用户的 [Access 请求头](#请求与响应约定)。路径中的 ID 指定目标设备。
 
-```json
-{"code":0,"message":"success","data":{"access_key":"<agent_access_key>"}}
-```
-
-同一实例再次登录会替换旧 Access Key，不影响同 ID 的 User。两类登录态均有 30 天有效期，剩余不超过 7 天时认证成功续至 30 天。重启后可复用有效凭据；临时凭据过期或退出后用 `agent_key` 再登录，不必重新配对。`100007` 表示禁用，不能靠重试恢复。
-
-## Agent Manage
-
-[HTTP 契约](services/agentmanage/api/agentmanage.api) · [实例设计](docs/spec/2026-12-13-agent-manage/design.md) · [部署](README.md#本地部署-agent-manage)
-
-`18088` 接收实例配对和管理请求。除 `POST /agent/pair` 外，必须使用 **User** 的两个 [Access 请求头](#请求与响应约定)。路径里的 `device_id` 是目标实例，不是 User 的设备 ID。响应使用 Access 风格的 `code/message/data`，有请求体时设 `Content-Type: application/json`。原 `/auth/pair-key` 和 `/auth/pair` 已移除。
-
-| 路径 | 输入 → 成功 `data` |
+| 方法与路径 | 请求及成功结果 |
 |---|---|
-| `POST /agent/pair-key` | 无请求体 → `{"pair_key":"<pair_key>","expires_in":300}` |
-| `POST /agent/pair` | 配对码与实例资料 → `{"agent_key":"<agent_key>"}`，不是登录凭据 |
-| `GET /agents` | 无请求体 → `items`，按设备 ID 排序，包括禁用实例，不触发探测 |
-| `GET /agents/:device_id` | 无请求体 → 实例详情，不返回密钥或摘要 |
-| `PUT /agents/:device_id` | `name`、`endpoint` 同时必填 → `null`，不变更密钥或启用状态 |
-| `PATCH /agents/:device_id/enabled` | `{"enabled":false}` 或 `{"enabled":true}` → `null` |
-| `DELETE /agents/:device_id` | 无请求体 → `null`，删除配对关系并撤销该实例登录态 |
-| `GET /agents/:device_id/status` | 无请求体 → 该实例本次探测结果 |
+| `POST /device/pair-code` | 无请求体，返回一次性 `pair_code`（6 位数字字符串，如 `"003821"`，保留前导零）和 `expires_in=300` |
+| `POST /device/pair` | 传 `pair_code` 和可选的 `device_id`、`device_name`，返回 `device_id` |
+| `GET /devices` | 列出所有登记设备，按 ID 排序，包含未配对设备 |
+| `GET /devices/:device_id` | 查询设备详情 |
+| `PUT /devices/:device_id` | 传 `device_name` 修改名称，不改变配对或用户登录记录。同名更新和重复解绑不会刷新 `updated_at` |
+| `DELETE /devices/:device_id/pair` | 仅解除配对，保留设备和用户登录态 |
 
-**配对示例**：User 先申请配对码，只将该码交给目标实例。实例提交下列请求，名称最多 128 个字符，服务根地址必须已列入 `AllowedEndpoints`。每个实例独立保存自己的 ID 和返回的长期密钥。不要将长期密钥放入日常请求头。
+首次配对可省略 ID，服务端创建新设备。已有设备提供原 ID，名称不会被覆盖。未知 ID 返回 `300001`。配对不代表在线。
 
-```http
-POST /agent/pair HTTP/1.1
-Host: 127.0.0.1:18088
-Content-Type: application/json
+已配对设备提交有效的新配对码时，返回 `{"code":300002,"message":"设备已配对","data":null}`，不修改设备，也不消费或延长配对码。解除配对后可在原有效期内使用该码。无效、已过期或已被并发请求消费的码返回 `100006`「配对码无效或已过期」。
 
-{"pair_key":"<pair_key>","device_id":"ad42d74e-ab98-44e9-9f82-1d91b7cbccb7","name":"家庭助手","endpoint":"http://agent-status:8000"}
-```
+设备详情示例（从未登录时省略 `user_last_login_at`）：
 
 ```json
-{"code":0,"message":"success","data":{"agent_key":"<agent_key>"}}
+{"device_id":"ad42d74e-ab98-44e9-9f82-1d91b7cbccb7","device_name":"家庭电脑","service_paired":true,"created_at":"2026-12-13T08:00:00Z","updated_at":"2026-12-13T08:00:00Z"}
 ```
-
-配对码有效期 5 分钟，消费后不能重用。相同 ID 重配会轮换长期密钥并撤销旧登录态，不会解除禁用。成功后调用 `POST /auth/agent/login`。禁用阻止再登录，重新启用后要重新登录；解除配对后必须重新配对。仅强制下线不会删除长期凭据。
-
-**详情与状态示例**（两个接口各自的 `data`）：
-
-```json
-{"device_id":"ad42d74e-ab98-44e9-9f82-1d91b7cbccb7","name":"家庭助手","endpoint":"http://agent-status:8000","enabled":true,"created_at":"2026-12-13T08:00:00Z","updated_at":"2026-12-13T08:00:00Z"}
-```
-
-```json
-{"reachable":true,"runtime":"ready","work_state":"busy","active_tasks":2,"queued_tasks":1,"active_sessions":3,"version":"lab","platform":"linux"}
-```
-
-`reachable` 表示收到 HTTP 响应，非运行许可。`runtime` 为 `ready/stopped/unknown`，`work_state` 为 `busy/queued/idle/unknown`。缺失的计数为 `null`，不要显示为零。上游 `/status` 返回 404 时回退到 `/health`，两次请求合计最多 2 秒。探测不可达仍返回 `code=0` 和状态对象；禁用不会停止远端进程。
-
-**错误与恢复**：沿用 [Access 业务码](#access-业务码)。`300001` 表示实例不存在。`300002` 表示长期变更已提交但登录态撤销未确认，旧登录可能仍有效，不会返回密钥。先核对实例，再重试禁用或通过 `DELETE /auth/logins/agent/:device_id` 补做下线；不要自动重放删除，以免删除同 ID 的新配对。未收到新密钥时须用新码重配。
 
 ## 登录态管理
 
 ### 查看登录列表 · `GET /auth/logins`
 
-无需请求参数。`is_current` 仅在身份和设备都与调用者一致时为 `true`。列表表示登录态有效，不代表设备在线。没有记录时 `items` 为空数组。
+无需请求参数。列出所有有效的用户登录态，不要求设备服务已配对或在线。`is_current` 表示是否为当前请求的设备。需要设备名称时，前端可用 `device_id` 关联设备列表。没有记录时 `items` 为空数组。
 
 ```json
 {
@@ -128,8 +95,8 @@ Content-Type: application/json
   "message": "success",
   "data": {
     "items": [
-      {"identity_type":"user","device_id":"550e8400-e29b-41d4-a716-446655440000","is_current":true},
-      {"identity_type":"agent","device_id":"ad42d74e-ab98-44e9-9f82-1d91b7cbccb7","is_current":false}
+      {"device_id":"550e8400-e29b-41d4-a716-446655440000","is_current":true},
+      {"device_id":"ad42d74e-ab98-44e9-9f82-1d91b7cbccb7","is_current":false}
     ]
   }
 }
@@ -137,14 +104,22 @@ Content-Type: application/json
 
 ### 主动退出 · `POST /auth/logout`
 
-不传请求体。仅退出请求头对应的当前登录态。若请求期间已重新登录，旧密钥不能删除新登录态。退出成功后客户端应清除本地密钥。
+不传请求体。仅退出请求头对应的当前登录态。若请求期间已重新登录，旧密钥不能删除新登录态。退出成功后客户端清除本地 `access_key`，保留 `device_id`。
 
-### 强制下线 · `DELETE /auth/logins/:identity_type/:device_id`
+请求头格式正确，但 Redis 已无该设备的登录记录（包括自然过期、已退出或被撤销）时，返回 HTTP `200`：
 
-不传请求体。路径参数取自列表中的**目标**记录：`identity_type` 为 `user` 或 `agent`，`device_id` 为 UUID v4。请求头仍使用操作者自己的 User 凭据。
+```json
+{"code":100006,"message":"登录态已过期","data":null}
+```
+
+缺少认证头、格式错误或密钥与现有记录不匹配时仍返回 `100006`「未认证或凭据无效」。Redis 不可用不视为过期。
+
+### 强制下线 · `DELETE /auth/logins/:device_id`
+
+不传请求体。路径中的 `device_id` 取自登录列表中的目标记录。请求头仍使用操作者自己的用户凭据。撤销不删除设备，也不解除服务配对。
 
 ```http
-DELETE /auth/logins/agent/ad42d74e-ab98-44e9-9f82-1d91b7cbccb7 HTTP/1.1
+DELETE /auth/logins/ad42d74e-ab98-44e9-9f82-1d91b7cbccb7 HTTP/1.1
 Authorization: Bearer <user_access_key>
 X-Device-ID: 550e8400-e29b-41d4-a716-446655440000
 ```
@@ -160,11 +135,12 @@ X-Device-ID: 550e8400-e29b-41d4-a716-446655440000
 | `code` | 含义 |
 |---|---|
 | `0` | 成功 |
-| `100001` | 参数不合法，例如 UUID 版本或目标身份错误 |
+| `100001` | 参数不合法，例如设备 ID 不是 UUID v4 |
 | `100002` | 缺少必要参数 |
 | `100003` | 请求体格式错误或解析失败 |
-| `100006` | 账号密码错误、实例凭据失效、未登录或认证凭据无效 |
-| `100007` | 账号禁用或身份无权执行操作 |
+| `100006` | 账号密码错误、配对码失效、未登录或认证凭据无效 |
+| `100007` | 身份无权执行操作 |
+| `300001` | 设备 ID 不存在 |
 | `900001` | 服务内部错误，例如登录成功结果缺少访问密钥 |
 | `900002` | 服务暂不可用 |
 | `900003` | 操作超时 |
@@ -174,7 +150,7 @@ X-Device-ID: 550e8400-e29b-41d4-a716-446655440000
 
 ## Proxy HTTP API
 
-默认地址 `http://127.0.0.1:18080`。管理和转发请求都要带上[调用者的认证头](#请求与响应约定)。`/proxy/rules` 下的[固定接口](services/proxy/api/proxy.api) 仅允许 User 调用，不受动态规则控制。Agent 只能按规则调用业务接口。
+默认地址 `http://127.0.0.1:18080`。管理和转发请求都要带上[调用者的认证头](#请求与响应约定)。`/proxy/rules` 下的[固定接口](services/proxy/api/proxy.api) 仅允许 User 调用，不受动态规则控制。登录校验通过后，业务请求仍须命中允许用户调用的规则。
 
 ### 规则管理
 
@@ -204,7 +180,7 @@ X-Device-ID: 550e8400-e29b-41d4-a716-446655440000
 
 **PUT 是全量替换。** 省略可选字段会恢复默认值；只想停用时使用 PATCH。禁用的规则仍占用路由。相同目标和方法下，`/items/{id}` 和 `/items/{key}` 属于相同匹配范围，不能同时注册。`{id}` 只匹配一个路径段，不支持多段通配。`GET` 不自动开放 `HEAD`，`/items` 与 `/items/` 不等价。
 
-### 示例：注册后由 Agent 调用
+### 示例：注册后由用户调用
 
 假设已为 `mem` 配好地址和内部密钥，且目标应用提供 `POST /v1/search`。示例中的地址、路径和业务请求体仅用于说明转发方式。先由 User 注册规则：
 
@@ -215,7 +191,7 @@ Authorization: Bearer <user_access_key>
 X-Device-ID: 550e8400-e29b-41d4-a716-446655440000
 Content-Type: application/json
 
-{"action":"mem.search","target":"mem","method":"POST","path":"/v1/search","protocol":"http","allow_user":false,"allow_agent":true,"enabled":true,"description":"检索记忆"}
+{"action":"mem.search","target":"mem","method":"POST","path":"/v1/search","protocol":"http","allow_user":true,"allow_agent":false,"enabled":true,"description":"检索记忆"}
 ```
 
 User 可以通过 `GET /proxy/rules/mem.search` 查询已生效的配置：
@@ -226,25 +202,25 @@ User 可以通过 `GET /proxy/rules/mem.search` 查询已生效的配置：
   "message": "success",
   "data": {
     "action": "mem.search", "target": "mem", "method": "POST", "path": "/v1/search",
-    "protocol": "http", "allow_user": false, "allow_agent": true,
+    "protocol": "http", "allow_user": true, "allow_agent": false,
     "enabled": true, "description": "检索记忆"
   }
 }
 ```
 
-这条规则只允许 Agent 调用。Agent 使用登录得到的 Access Key 请求业务接口：
+这条规则允许用户调用。用户使用登录得到的 Access Key 请求业务接口：
 
 ```http
 POST /mem/v1/search?limit=5 HTTP/1.1
 Host: 127.0.0.1:18080
-Authorization: Bearer <agent_access_key>
+Authorization: Bearer <user_access_key>
 X-Device-ID: ad42d74e-ab98-44e9-9f82-1d91b7cbccb7
 Content-Type: application/json
 
 {"query":"用户的兴趣爱好"}
 ```
 
-目标收到 `POST /v1/search?limit=5` 和相同的业务请求体。换成 User 凭据调用会得到 `403 / 200005`。User 禁用这条规则后，Agent 再次请求得到 `403 / 200003`；删除后，若没有其他匹配规则，则得到 `404 / 200002`。
+目标收到 `POST /v1/search?limit=5` 和相同的业务请求体。若只开放 `allow_agent`，用户调用会得到 `403 / 200005`。禁用规则后再次请求得到 `403 / 200003`；删除后，若没有其他匹配规则，则得到 `404 / 200002`。
 
 ### 动态转发
 
@@ -258,7 +234,7 @@ Content-Type: application/json
 
 SSE 和 WebSocket 不使用普通 HTTP 的 30 秒转发超时。禁用规则或退出后，已有连接不会被主动断开，新请求和重连重新鉴权。浏览器原生 `EventSource` 和 `WebSocket` 不能直接设置这两个认证头；SSE 可用支持请求头的 `fetch` 读取流。当前没有基于查询参数的替代认证方式。
 
-外部调用方只提交 Access 凭据。转发前 Proxy API 移除 `Authorization`、`X-Device-ID` 和旧的 `X-Icarus-Identity-Type`，覆盖 `X-I-Key`（目标独享的内部密钥）与 `X-I-Type`（认证后的 `user` 或 `agent`）。目标应用须先校验密钥，再信任身份。配置见 [Proxy 部署说明](README.md#本地部署-proxy)。
+外部调用方只提交 Access 凭据。转发前 Proxy API 移除 `Authorization`、`X-Device-ID` 和旧的 `X-Icarus-Identity-Type`，覆盖 `X-I-Key`（目标独享的内部密钥）与 `X-I-Type`（用户请求为 `user`）。目标应用须先校验密钥，再信任身份。配置见 [Proxy 部署说明](README.md#本地部署-proxy)。
 
 ### Proxy 错误响应
 
@@ -273,7 +249,7 @@ Proxy 自身在响应开始前出错时返回 HTTP 错误状态和 JSON，例如
 | 404 | `200001` | 目标子系统不存在 | 检查前缀是否在 RPC `Targets` 中 |
 | 404 | `200002` | 接口未注册 | 检查方法、原始路径、尾斜杠，或管理请求中的 Action |
 | 403 | `200003` | 接口已禁用 | 由 User 确认是否启用此规则 |
-| 401 | `200004` | 身份认证失败 | 核对调用者设备与凭据，必要时重新登录或配对 |
+| 401 | `200004` | 身份认证失败 | 核对调用者设备与凭据，必要时重新登录 |
 | 403 | `200005` | 权限不足 | 检查调用身份和授权字段；管理接口只允许 User |
 | 400 | `200006` | 请求协议不匹配 | 检查 WebSocket 握手与路由协议 |
 | 503 | `200007` | 认证服务不可用 | 检查 Proxy RPC、Access RPC 连接及超时；不代表登录失效 |
