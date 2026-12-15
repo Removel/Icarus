@@ -1,31 +1,31 @@
 # Icarus Backend
 
-Backend 使用 Go 和 go-zero。[Access](docs/spec/2026-12-12-access/design.md) 管理用户登录态；[Device Manage](docs/spec/2026-12-13-agent-manage/design.md) 负责设备登记和服务配对；[Proxy](docs/spec/2026-12-13-proxy/design.md) 管理跨应用调用权限，转发 HTTP、SSE 和 WebSocket 请求。其他 RPC 服务目前提供启动和健康检查能力。
+Backend 使用 Go 和 go-zero。[Access](docs/spec/2026-12-12-access/design.md) 管理统一设备登录态与控制权限；[Device Manage](docs/spec/2026-12-13-agent-manage/design.md) 持有 SQL 设备记录、会话摘要和权限；[Proxy](docs/spec/2026-12-13-proxy/design.md) 管理跨应用调用权限，转发 HTTP、SSE 和 WebSocket 请求。其他 RPC 服务目前提供启动和健康检查能力。
 
-客户端接入见 [HTTP API](API.md)，服务间调用见 [RPC](RPC.md)。用户登录需[启动 Device Manage RPC](#本地部署-device-manage)，配对还需启动管理 API；需要跨应用转发时再按[本地部署 Proxy](#本地部署-proxy)启动两个 Proxy 进程。
+客户端接入见 [HTTP API](API.md)，服务间调用见 [RPC](RPC.md)。用户登录需[启动 Device Manage RPC](#本地部署-device-manage)，设备资料与权限管理还需启动管理 API；需要跨应用转发时再按[本地部署 Proxy](#本地部署-proxy)启动两个 Proxy 进程。
 
 ## 本地部署 Access
 
 需要 Go 1.27.4、Docker Compose v2 和 OpenSSL。以下 Bash 命令均在 `apps/backend` 目录执行。默认只监听 `127.0.0.1`，适用于本机开发。
 
-### 1. 启动 PostgreSQL 和 Redis
+### 1. 启动 PostgreSQL
 
 ```bash
 go mod download
 if [ ! -e .env ]; then
   (umask 077; printf 'ICARUS_BACKEND_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env)
 fi
-docker compose up -d --wait postgres redis
+docker compose up -d --wait postgres
 ```
 
-PostgreSQL 监听 `25432`，Redis 监听 `26379`。已有 `.env` 时保留原密码，修改文件不会重置已有数据卷中的数据库密码。Go 依赖下载超时时，可设置 `export GOPROXY=https://goproxy.cn` 后重试。
+PostgreSQL 监听 `25432`。已有 `.env` 时保留原密码，修改文件不会重置已有数据卷中的数据库密码。Go 依赖下载超时时，可设置 `export GOPROXY=https://goproxy.cn` 后重试。
 
 ### 2. 首次建表
 
-服务启动时不会自动迁移。**仅在首次初始化空库时**执行以下命令，使用容器内的 `psql` 依次创建 `permission`、将其迁移为 `proxy_rule`，再创建 `device`。Access 不需要用户表。
+服务启动时不会自动迁移。**仅在首次初始化空库时**执行以下命令，使用容器内的 `psql` 依次创建 `permission`、将其迁移为 `proxy_rule`，再创建并升级 `device`。Access 不需要用户表。
 
 ```bash
-for sql in migrations/00002_proxy.sql migrations/00003_proxy_rule.sql migrations/00005_device.sql; do
+for sql in migrations/00002_proxy.sql migrations/00003_proxy_rule.sql migrations/00005_device.sql migrations/00006_device_auth.sql; do
   docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 \
     -U icarus_admin -d icarus_backend -1 -f - < "$sql" || break
 done
@@ -33,7 +33,7 @@ done
 
 如果已用 Goose 管理该库，请继续使用 Goose 执行迁移，不要重复运行上述命令。
 
-`00005_device.sql` 面向新建库，不提供旧 Agent 实例表的迁移或数据兼容。
+已有 `00005_device.sql` 设备表时，只需增量执行 `00006_device_auth.sql`。它保留设备资料，以原 `service_paired` 回填 `local_agent`，并将现有设备的 `allow_control` 设为 `true`。原 Redis 登录会话不迁移，升级后所有设备需要重新登录。
 
 ### 3. 启动 Access RPC 和 API
 
@@ -56,7 +56,7 @@ export ICARUS_BACKEND_USERNAME ICARUS_BACKEND_PASSWORD
 go -C services/access/rpc run .
 ```
 
-Access 每次启动将密码转为内存中的 bcrypt 哈希，不再读取 `identity` 表或 `ICARUS_BACKEND_INITIAL_*`，也不需要 PostgreSQL 密码。更改账号配置后重启 Access RPC，已签发的 Redis 登录态不会自动撤销。用户登录还需要[启动管理 RPC](#本地部署-device-manage)以登记设备，不需要先配对。
+Access 每次启动将密码转为内存中的 bcrypt 哈希，不读取用户表，也不直接连接 PostgreSQL。更改账号配置后重启 Access RPC 不会主动撤销 SQL 中仍有效的设备会话；如需强制失效，使用登录态管理接口撤销。用户登录需要[启动管理 RPC](#本地部署-device-manage)，登录请求必须显式携带 `local_agent`。
 
 **终端二**：启动 HTTP API。默认直连 `127.0.0.1:18085`，无需启动 Proxy、etcd 或 NATS。
 
@@ -78,7 +78,7 @@ curl -sS http://127.0.0.1:18086/auth/logins
 
 ## 本地部署 Device Manage
 
-管理 RPC 连接 PostgreSQL 和配对码 Redis。请先完成建表，跨主机调用使用受保护通道。
+管理 RPC 连接 PostgreSQL。请先完成建表，跨主机调用使用受保护通道。
 
 ```bash
 # 终端三：管理 RPC，复用原 Device 的 18082
@@ -94,13 +94,13 @@ export ICARUS_BACKEND_MANAGER_KEY
 go -C services/devicemanage/api run .
 ```
 
-按 [HTTP 示例](API.md#device-manage) 申请配对码和登记设备。设备配对不会产生登录态。
+按 [HTTP 示例](API.md#device-manage) 查询设备及修改 `allow_control`、`local_agent`。权限修改不会影响设备名称或登录会话。
 
 重新生成骨架：
 
 ```bash
 (cd services/devicemanage/api && goctl api go -api devicemanage.api -dir .)
-(cd services/devicemanage/rpc && goctl rpc protoc devicemanage.proto --go_out=. --go-grpc_out=. --zrpc_out=.)
+(cd services/devicemanage/rpc && goctl rpc protoc devicemanage.proto --go_out=./devicemanagepb --go-grpc_out=./devicemanagepb --zrpc_out=.)
 ```
 
 ## 本地部署 Proxy
@@ -155,11 +155,11 @@ go -C services/proxy/api run .
 | `proxy/api` | 18080 | 规则管理 HTTP 接口及跨应用透明代理 |
 | `proxy/rpc` | 18087 | 规则存储、热更新与能力鉴权 |
 | `interaction` | 18081 | 事件与交互 |
-| `devicemanage/rpc` | 18082 | 设备登记、资料管理与配对 |
-| `devicemanage/api` | 18088 | 设备管理和配对 HTTP 入口 |
+| `devicemanage/rpc` | 18082 | 统一设备记录、SQL 会话与权限 |
+| `devicemanage/api` | 18088 | 设备资料和权限管理 HTTP 入口 |
 | `conversation` | 18083 | 对话与资源 |
 | `configuration` | 18084 | 配置聚合 |
 
 按需运行 `go -C services/<进程> run .`，各进程从自身的 `etc/` 读取 YAML。修改 RPC 端口时，同步调整 [API 配置](services/access/api/etc/access-api.yaml) 中的 `AccessRPC.Endpoints` 和 [RPC 配置](services/access/rpc/etc/access.yaml) 中的 `ListenOn`。
 
-需要完整中间件环境时运行 `docker compose up -d --wait`。如需启用 etcd 注册，在启动 RPC 的终端设置 `export ICARUS_BACKEND_ETCD_ENDPOINT=127.0.0.1:22379`。本地 Redis、NATS 和 etcd 未启用认证，请勿直接暴露到公网。
+需要完整中间件环境时运行 `docker compose up -d --wait`。如需启用 etcd 注册，在启动 RPC 的终端设置 `export ICARUS_BACKEND_ETCD_ENDPOINT=127.0.0.1:22379`。本地 NATS 和 etcd 未启用认证，请勿直接暴露到公网。鉴权与设备权限仅使用 PostgreSQL，不再需要 Redis。
