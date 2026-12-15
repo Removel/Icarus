@@ -17,7 +17,7 @@ from icarus.core.run_control import TaskContextInputEvent, TaskContextInputResul
 
 from .client import IcarusMemClient
 from .config import PluginConfig
-from .context import render_memory_context
+from .context import MemoryContext, render_memory_context
 from .recall import recall_for_session, recall_mode
 
 
@@ -98,18 +98,20 @@ class IcarusMemPlugin(BasePlugin):
             await asyncio.gather(read, return_exceptions=True)
 
     async def _await_recall(
-        self, event: UserInputEvent, read: asyncio.Task[str], expires_at: datetime,
+        self, event: UserInputEvent, read: asyncio.Task[MemoryContext], expires_at: datetime,
     ) -> RegionOutput:
         try:
             async with asyncio.timeout((expires_at - datetime.now(UTC)).total_seconds()):
                 # Release Blackboard before waiting for a slow HTTP cancellation.
-                content = await asyncio.shield(read)
+                context = await asyncio.shield(read)
                 if datetime.now(UTC) >= expires_at:
                     raise TimeoutError
                 error = None
-                if content and not await self._deliver(event, content, expires_at):
+                if context.content and not await self._deliver(event, context.content, expires_at):
                     error = "context_rejected"
-                return RegionOutput(error=error)
+                return RegionOutput(error=error, data={
+                    "truncated": context.omitted_count > 0, "omitted_count": context.omitted_count,
+                })
         except TimeoutError:
             return RegionOutput(error="timeout")
         except Exception as exc:
@@ -122,14 +124,14 @@ class IcarusMemPlugin(BasePlugin):
             input=None, output=output, state=RegionState("idle"), complete_for_input=True,
         ))
 
-    async def _read(self, event: UserInputEvent) -> str:
+    async def _read(self, event: UserInputEvent) -> MemoryContext:
         assert self.client is not None and self.resolve_binding is not None
         history = (await self.request(ConversationReadRequest(task_id=event.task_id))).unwrap()
         if not isinstance(history, ConversationReadResponse):
             raise ValueError("Unexpected conversation response")
         mode = recall_mode(event.prompt, has_history=bool(history.messages), has_materials=bool(event.input_images))
         if mode is None:
-            return ""
+            return MemoryContext()
         await self.publish(BlackboardRegionUpdatedEvent(
             task_id=event.task_id, region="memory", input_id=event.event_id,
             input=None, output=None, state=RegionState("recalling"), complete_for_input=False,
@@ -137,7 +139,7 @@ class IcarusMemPlugin(BasePlugin):
         rows = await recall_for_session(
             self.client, identity=self.identity, resolve_binding=self.resolve_binding, query=event.prompt, mode=mode,
         )
-        return render_memory_context(rows) if rows else ""
+        return render_memory_context(rows, config=self.config) if rows else MemoryContext()
 
     async def _deliver(self, event: UserInputEvent, content: str, expires_at: datetime) -> bool:
         request = TaskContextInputEvent(task_id=event.task_id, content=content, expires_at=expires_at)

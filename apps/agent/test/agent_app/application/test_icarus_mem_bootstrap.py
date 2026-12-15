@@ -204,6 +204,30 @@ def test_session_uses_current_channel_and_stops_recalling_after_revocation(tmp_p
     asyncio.run(run())
 
 
+def test_session_applies_configured_item_and_context_budgets(tmp_path, monkeypatch):
+    async def respond(payload):
+        return _response(payload, [
+            {"memory": {"kind": "rule", "id": key}, "detail": {"content": key * 1000}}
+            for key in ("first", "second")
+        ])
+
+    async def run():
+        async with _session(
+            tmp_path, monkeypatch, respond=respond, recall_context_tokens=600, recall_item_tokens=250,
+        ) as (api, llm, _):
+            await _submit(api, tmp_path, "plan release")
+            await _submit(api, tmp_path, "check release")
+        assert len(llm.calls) == 2
+        for messages, _ in llm.calls:
+            prompt = messages[-1].content[0].text
+            block = prompt.split("<memory_context>")[1].split("</memory_context>")[0]
+            item, = json.loads(block.splitlines()[-1])["items"]
+            assert item["ref"] == "rule:first" and item["truncated"]
+            assert len(json.dumps(item)) <= 250
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("case", ["steer", "cancel", "timeout"])
 def test_inflight_recall_stays_with_its_task(tmp_path, monkeypatch, case):
     started = asyncio.Event()
