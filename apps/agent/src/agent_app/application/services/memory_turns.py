@@ -73,7 +73,7 @@ class _Turn:
     run_id: str | None = None
     deliveries: list[_Delivery] = field(default_factory=list)
     scopes: dict[str, UUID] = field(default_factory=dict)
-    tool_targets: dict[str, str] = field(default_factory=dict)
+    evidence_call_ids: set[str] = field(default_factory=set)
     confirmed: tuple[str, ...] = ()
     contaminated: bool = False
     observed_start: int | None = None
@@ -187,7 +187,8 @@ class MemoryTurns(MemoryTurnObserver):
         state = self._turns.get(task_id)
         if state is None:
             return
-        state.tool_targets[tool_call.id] = target.name
+        if result.success and target.name not in _NON_EVIDENCE_TOOLS:
+            state.evidence_call_ids.add(tool_call.id)
         if not result.success or target.name not in _MEMORY_READ_TOOLS:
             return
         raw = result.metadata.get("delivered_memory_ids")
@@ -417,10 +418,7 @@ class MemoryTurns(MemoryTurnObserver):
         evidence = tuple(
             message
             for message in messages[start:]
-            if not (
-                message.role == "tool"
-                and state.tool_targets.get(message.tool_call_id or "") in _NON_EVIDENCE_TOOLS
-            )
+            if message.role == "tool" and message.tool_call_id in state.evidence_call_ids
         )
         return MemorySnapshot(
             channel_id=state.channel_id,
@@ -442,7 +440,8 @@ class MemoryTurns(MemoryTurnObserver):
         start = state.observed_start if state.observed_start is not None else len(messages)
         # Never match a reused call ID or an old block from earlier turns.
         current = messages[start:]
-        confirmed: list[str] = []
+        # A later request may omit a memory the model already received this turn.
+        confirmed = dict.fromkeys(state.confirmed)
         contaminated = False
         for delivery in state.deliveries:
             if delivery.kind == "context":
@@ -450,7 +449,7 @@ class MemoryTurns(MemoryTurnObserver):
             else:
                 visible = _tool_visible(current, delivery.key, delivery.ids)
             for value in delivery.ids:
-                if value not in visible or value in confirmed:
+                if value not in visible:
                     continue
                 scope = state.scopes.get(value)
                 if scope is None:
@@ -458,7 +457,7 @@ class MemoryTurns(MemoryTurnObserver):
                 if scope != state.channel_id:
                     contaminated = True
                     continue
-                confirmed.append(value)
+                confirmed[value] = None
         return tuple(confirmed), contaminated
 
 

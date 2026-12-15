@@ -47,7 +47,7 @@ def _tool_message(call_id: str, ids: tuple[UUID, ...]) -> Message:
     )
 
 
-def test_confirmation_keeps_only_references_still_visible_in_the_final_request():
+def test_confirmation_accumulates_visible_references_in_first_seen_order():
     turns = _turns()
     turns.begin_turn(task_id=TASK, input_event_id="input-1", prompt="plan", channel_id=CHANNEL)
     turns.record_delivery(
@@ -71,6 +71,13 @@ def test_confirmation_keeps_only_references_still_visible_in_the_final_request()
     state = turns._turns[TASK]
     assert state.confirmed == (str(A), str(B))
     assert state.contaminated is False
+
+    # A later request drops A, and the last one also drops B.
+    call = ToolCall("call-2", "memory_recall", {})
+    turns.on_tool_completed(TASK, call, call, _result((B, C)))
+    for visible in ((B, C), (C,)):
+        _observe(turns, [Message("user", [TextPart("plan")]), _tool_message(call.id, visible)])
+    assert state.confirmed == (str(A), str(B), str(C))
 
 
 def test_confirmation_marks_a_mixed_channel_turn_and_drops_foreign_ids():
@@ -159,6 +166,24 @@ def test_failed_or_discovered_tools_do_not_add_candidates():
         _result((A,)),
     )
     assert turns._turns[TASK].deliveries == []
+
+
+def test_snapshot_only_accepts_successful_tool_calls_from_this_turn():
+    turns = _turns()
+    turns.begin_turn(task_id=TASK, input_event_id="input-1", prompt="plan", channel_id=CHANNEL)
+    for name, success in (("build", True), ("check", False), ("memory_recall", True)):
+        call = ToolCall(name, name, {})
+        turns.on_tool_completed(TASK, call, call, ToolExecutionResult(success))
+    _observe(turns, [
+        Message("user", [TextPart("plan")]),
+        *(_tool_message(name, (A,)) for name in ("build", "check", "memory_recall", "unknown")),
+    ])
+    turns.on_run_completed(
+        TASK, run_id=RUN, model_role="main", message=Message("assistant", [TextPart("done")]),
+        task_message_start=0,
+    )
+    snapshot = turns._snapshot(turns._turns[TASK])
+    assert [message.tool_call_id for message in snapshot.evidence_messages] == ["build"]
 
 
 def test_observation_without_a_trusted_turn_context_is_ignored():
