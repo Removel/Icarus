@@ -222,6 +222,22 @@ def test_fork_write_timeout_blocks_a_different_write(memory, monkeypatch):
     assert len(attempts) == 1
 
 
+def test_fork_validation_failure_allows_an_independent_write(memory):
+    plugin, _, requests, replies = memory
+    tool = next(t for t in plugin.fork_tools(_fork_session()) if t.definition.name == "memory_remember")
+    replies.extend([
+        {"code": 100001, "error": {"stage": "validate", "outcome": "not_applied"}},
+        {"rules": [{"ref": "r", "memory_id": RULE}]},
+    ])
+    bad = {"evidence": "use C21", "records": [{"key": "e", "kind": "event", "content": "use C21",
+                                              "time_range": "invalid"}]}
+    rule = {"evidence": "use C21", "records": [{"key": "r", "kind": "rule", "content": "use C21"}]}
+    assert asyncio.run(tool.ainvoke(bad)).output["pg_outcome"] == "not_applied"
+    assert asyncio.run(tool.ainvoke(bad)).error == "duplicate_write"
+    assert asyncio.run(tool.ainvoke(rule)).success
+    assert len(requests) == 2
+
+
 def test_fork_write_closes_after_an_unknown_receipt_and_never_replays(memory):
     plugin, _, requests, replies = memory
     session = _fork_session()

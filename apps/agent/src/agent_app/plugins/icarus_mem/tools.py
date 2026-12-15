@@ -151,11 +151,11 @@ class MemoryTool(BaseTool):
                 raise
             result = operations.receipt(envelope)
             output = result.output if isinstance(result.output, dict) else {}
-            if not (
-                result.success
-                and output.get("pg_outcome") == "committed"
-                and output.get("graph_outcome") == "synced"
-            ):
+            # A rejected record stays in write_attempts, but other records may still be saved.
+            pg, graph = output.get("pg_outcome"), output.get("graph_outcome")
+            saved = result.success and pg == "committed" and graph == "synced"
+            rejected = pg in ("not_applied", "rolled_back") and graph == "not_applied"
+            if not (saved or rejected):
                 session.writes_closed = True
             return result
 
