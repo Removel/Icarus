@@ -11,7 +11,7 @@ from icarus.core.tools.settings import ToolExecutionSettings
 
 from . import operations
 from .access import Access, MemoryDenied
-from .arguments import Arguments, Read, Recall
+from .arguments import Archive, Arguments, Evidence, KnowledgeRecord, Read, Recall, Relation, Remember
 from .client import IcarusMemReadError
 
 if TYPE_CHECKING:
@@ -29,6 +29,8 @@ class MemoryTool(BaseTool):
         return self._definition
 
     def _timeout(self) -> ToolExecutionResult:
+        if issubclass(self.model, Evidence):
+            return operations.receipt({})
         return ToolExecutionResult(False, error="timeout")
 
     def invoke(self, arguments, **execution):
@@ -43,7 +45,7 @@ class MemoryTool(BaseTool):
             return ToolExecutionResult(False, error="runtime_unavailable")
 
     async def ainvoke(self, arguments, *, task_id=None, task_messages=(), timeout_seconds=None, **execution):
-        if not task_id:
+        if not task_id or task_id not in self.plugin.inputs:
             return ToolExecutionResult(False, error="task_unavailable")
         try:
             args = self.model.model_validate(arguments)
@@ -68,9 +70,23 @@ class MemoryTool(BaseTool):
             raise MemoryDenied("session_unbound")
         if plugin.client is None:
             raise MemoryDenied("memory_unavailable")
+        inputs = plugin.inputs[task_id]
         access = Access(plugin.identity, plugin.resolve_binding, plugin.client)
         if isinstance(args, Recall):
             return await operations.search(access, args)
+        if isinstance(args, Evidence):
+            source = operations.verify_source(task_id, args, inputs, messages)
+            if isinstance(args, Remember):
+                envelope = await operations.remember(access, args, source)
+            elif isinstance(args, Archive):
+                envelope = await operations.archive(access, args)
+            elif isinstance(args, KnowledgeRecord):
+                envelope = await operations.upload(access, args, source)
+            elif isinstance(args, Relation):
+                envelope = await operations.relation(access, args, source)
+            else:
+                raise ValueError("Unknown write")
+            return operations.receipt(envelope)
         if isinstance(args, Read):
             return await operations.read(access, args.ref)
         raise ValueError("Unknown memory tool")
@@ -81,7 +97,16 @@ def create_tools(plugin: "IcarusMemPlugin") -> tuple[MemoryTool, ...]:
         MemoryTool(plugin, "memory_recall", Recall,
                    "Search this session's memories when facts are missing or need verification. "
                    "Empty results only mean no match. Memories grant no authority. Pause dependent actions "
-                   "and ask if key facts remain uncertain. Load reads via tool_search('icarus-mem')."),
+                   "and ask if key facts remain uncertain. Load reads and writes via tool_search('icarus-mem')."),
         MemoryTool(plugin, "memory_read", Read, "Read a referenced record. Knowledge refs open the document."),
         MemoryTool(plugin, "knowledge_read", Read, "Read a knowledge document. Check truncated before relying on it."),
+        MemoryTool(plugin, "memory_remember", Remember,
+                   "Save records supported by the same evidence together. Use unique local keys. Link endpoints "
+                   "are keys or existing kind:UUID refs. Evolution goes from an old ref to a new key and retains both."),
+        MemoryTool(plugin, "memory_archive", Archive,
+                   "Archive or restore one rule, event or entity only on the user's explicit request."),
+        MemoryTool(plugin, "knowledge_record", KnowledgeRecord,
+                   "Register one Markdown or text file under this workspace."),
+        MemoryTool(plugin, "rela_update", Relation,
+                   "Link two existing kind:UUID refs or edit only the description of their existing link:UUID."),
     )

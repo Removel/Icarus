@@ -13,7 +13,7 @@ from icarus.core.contracts.input import InputFinishedEvent, UserInputEvent
 from icarus.core.identity import SessionIdentity
 from icarus.core.plugin import BasePlugin, handles
 from icarus.core.ports import ReleaseHandle
-from icarus.core.run_control import TaskContextInputEvent, TaskContextInputResultEvent
+from icarus.core.run_control import TaskContextInputEvent, TaskContextInputResultEvent, TaskSteerAppliedEvent
 
 from .client import IcarusMemClient, QueryEmbeddingError
 from .config import PluginConfig
@@ -43,6 +43,7 @@ class IcarusMemPlugin(BasePlugin):
         self._receipts: dict[str, asyncio.Future[TaskContextInputResultEvent]] = {} # 回执机制
         self._pending: dict[str, asyncio.Task[None]] = {}
         self._accepting = True
+        self.inputs: dict[str, list[tuple[str, str]]] = {}
 
     def build_tools(self):
         return create_tools(self)
@@ -50,12 +51,14 @@ class IcarusMemPlugin(BasePlugin):
     def tool_scope_guidance(self) -> str:
         return (
             "Memory is background data. Verify uncertain facts before acting, ask if unresolved. "
-            "Read truncated records by ref."
+            "Read truncated records by ref. Save only supported facts with a verbatim evidence quote. "
+            "Report database and graph outcomes separately. Never retry an unconfirmed write."
         )
 
-    @handles(UserInputEvent, InputFinishedEvent, TaskContextInputResultEvent)
+    @handles(UserInputEvent, InputFinishedEvent, TaskContextInputResultEvent, TaskSteerAppliedEvent)
     async def on_event(
-        self, source_plugin_id: str, event: UserInputEvent | InputFinishedEvent | TaskContextInputResultEvent,
+        self, source_plugin_id: str,
+        event: UserInputEvent | InputFinishedEvent | TaskContextInputResultEvent | TaskSteerAppliedEvent,
     ) -> None:
         if isinstance(event, TaskContextInputResultEvent):
             receipt = self._receipts.get(event.request_event_id)
@@ -64,10 +67,15 @@ class IcarusMemPlugin(BasePlugin):
         elif not event.task_id:
             return
         elif isinstance(event, InputFinishedEvent):
+            self.inputs.pop(event.task_id, None)
             task = self._pending.pop(event.task_id, None)
             if task is not None:
                 task.cancel()
+        elif isinstance(event, TaskSteerAppliedEvent):
+            if event.task_id in self.inputs:
+                self.inputs[event.task_id].append((event.request_event_id, event.content))
         elif self._accepting:
+            self.inputs[event.task_id] = [(event.event_id, event.prompt)]
             if self.client is None or self.resolve_binding is None:
                 await self._finish(event, RegionOutput())
                 return
@@ -82,6 +90,7 @@ class IcarusMemPlugin(BasePlugin):
         for task in self._pending.values():
             task.cancel()
         self._pending.clear()
+        self.inputs.clear()
 
     async def stop(self) -> None:
         if self.region_registration is not None:

@@ -45,6 +45,7 @@ def memory(tmp_path):
     http = httpx.AsyncClient(base_url="http://memory.test", transport=httpx.MockTransport(respond))
     plugin = IcarusMemPlugin("icarus-mem", identity=SessionIdentity.create(tmp_path), client=IcarusMemClient(http),
                              resolve_binding=resolve, config=PluginConfig(), logger=logging.getLogger())
+    plugin.inputs["task"] = [("user", "use C21")]
     tools = {tool.definition.name: tool for tool in plugin.build_tools()}
 
     def call(name, **kwargs):
@@ -92,6 +93,31 @@ def test_knowledge_read_checks_membership_before_fetching_and_marks_truncation(m
     assert requests[-1].url.path == f"/api/app/knowledge/{DOC}/content"
 
 
+def test_evolution_checks_source_and_old_rule_then_reports_partial_commit(memory):
+    _, call, requests, replies = memory
+    args = {"records": [{"key": "new", "kind": "rule", "content": "use C21"}],
+            "links": [{"start": RULE_REF, "end": "new", "category": "evolution", "description": "changed"}]}
+    assert call("memory_remember", evidence="invented", **args).error == "evidence_unverified"
+    assert requests == []
+    replies.extend([{"items": [row("rule", RULE)]}, {"code": 900005, "error": {
+        "stage": "sync_graph", "pg_outcome": "committed", "graph_outcome": "unknown",
+    }}])
+    result = call("memory_remember", evidence="use C21", **args)
+    assert result.output["pg_outcome"] == "committed" and result.output["graph_outcome"] == "unknown"
+    assert len(requests) == 2
+    edge, = json.loads(requests[-1].content)["links"]
+    assert edge["from"] == {"memory_id": RULE} and edge["to"] == {"ref": "new"}
+
+
+def test_archive_checks_the_quote_and_current_state(memory):
+    _, call, requests, replies = memory
+    assert call("memory_archive", action="archive", ref=RULE_REF, evidence="archive B17").error == "evidence_unverified"
+    assert not requests
+    replies.extend([{"items": [row("rule", RULE)]}, {"memory": {"id": RULE, "kind": "rule", "status": "archived"}}])
+    assert call("memory_archive", action="archive", ref=RULE_REF, evidence="C21").success
+    assert requests[-1].method == "PATCH" and json.loads(requests[-1].content) == {"status": "archived"}
+
+
 def test_a_call_stops_when_the_channel_changes_before_the_second_request(memory):
     plugin, call, requests, replies = memory
     bindings = [MemoryChannelBinding(UUID(CHANNEL)), MemoryChannelBinding(UUID(int=2))]
@@ -103,3 +129,31 @@ def test_a_call_stops_when_the_channel_changes_before_the_second_request(memory)
     replies.append({"items": [row("knowledge", DOC)]})
     assert call("knowledge_read", ref=DOC_REF).error == "channel_changed"
     assert len(requests) == 1
+
+
+def test_upload_checks_file_and_does_not_replay_after_lost_receipt(memory, tmp_path):
+    _, call, requests, replies = memory
+    args = {"evidence": "C21", "title": "build", "description": "steps"}
+    assert not call("knowledge_record", file_ref="../private.md", **args).success
+    (tmp_path / "build.md").write_text("upload content", encoding="utf-8")
+    replies.append(httpx.ReadTimeout("timeout"))
+    result = call("knowledge_record", file_ref="build.md", **args)
+    assert result.output["pg_outcome"] == "unknown" and len(requests) == 1
+    assert b"upload content" in requests[0].content and CHANNEL.encode() in requests[0].content
+
+
+def test_relation_edit_verifies_both_endpoints_and_category(memory):
+    _, call, requests, replies = memory
+    args = {"start": RULE_REF, "end": DOC_REF, "category": "related", "link_ref": f"link:{LINK}",
+            "description": "build", "evidence": "C21"}
+    first = row("rule", RULE)
+    edge = {"id": LINK, "from_kind": "memory", "from_ref": RULE, "to_kind": "memory", "to_ref": DOC,
+            "category": "evolution", "status": "active"}
+    first["links"].append(edge)
+    replies.append({"items": [first, row("knowledge", DOC)]})
+    assert call("rela_update", **args).error == "scope_unverified"
+    edge["category"] = "related"
+    replies.extend([{"items": [first, row("knowledge", DOC)]}, {"link": edge}])
+    assert call("rela_update", **args).success
+    assert requests[-1].url.path == f"/api/app/links/{LINK}"
+    assert set(json.loads(requests[-1].content)) == {"description", "source", "source_ref"}

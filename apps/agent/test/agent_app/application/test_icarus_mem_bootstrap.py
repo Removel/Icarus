@@ -16,7 +16,7 @@ from icarus.core.tools import ToolExecutor
 
 from apps.agent.test.agent_app.application.test_agent_runtime import make_config
 from apps.agent.test.agent_app.plugins.blackboard.test_plugin import CompactorStub
-from apps.agent.test.icarus.core.agents.test_react_agent_stream import StreamQueueLLM, final_stream
+from apps.agent.test.icarus.core.agents.test_react_agent_stream import StreamQueueLLM, final_stream, surface_stream
 
 
 SESSION = "release-session"
@@ -98,6 +98,44 @@ async def _submit(api, workspace, prompt, resources=()):
     await _wait_for_task(api, workspace, accepted.task_id)
 
 
+def test_search_after_empty_recall_and_save_from_current_input(tmp_path, monkeypatch):
+    requests = []
+    record_id = str(UUID(int=3))
+
+    async def empty(payload):
+        return _response(payload, [])
+
+    def handle(request):
+        body = json.loads(request.content)
+        requests.append((request.url.path, body))
+        if request.url.path.endswith("/search"):
+            return _response(body, [{"memory": {"kind": "rule", "id": record_id}, "detail": {"content": "B17"}}])
+        return httpx.Response(200, json={"code": 0, "data": {"rules": [{"ref": "r", "memory_id": str(UUID(int=4))}]}})
+
+    async def run():
+        async with _session(tmp_path, monkeypatch, respond=empty, handle_tool=handle) as (api, llm, auto):
+            llm.streams = [
+                surface_stream("a", "memory_recall", {"query": "build"}),
+                surface_stream("b", "tool_search", {"query": "icarus-mem"}),
+                surface_stream("c", "tool_execute", {"name": "memory_remember", "arguments": {
+                    "evidence": "use C21", "records": [{"key": "r", "kind": "rule", "content": "use C21"}],
+                }}),
+                final_stream(),
+            ]
+            await _submit(api, tmp_path, "Check the build and remember to use C21")
+            assert len(auto) == 1
+            names = {tool.name for tool in llm.calls[0][1]}
+            assert "memory_recall" in names and "memory_remember" not in names
+            assert "B17" in llm.calls[1][0][-1].content[0].text
+            receipt = json.loads(llm.calls[-1][0][-1].content[0].text)["output"]
+            assert receipt["pg_outcome"] == "committed" and receipt["refs"]["r"] == f"rule:{UUID(int=4)}"
+            assert [path for path, _ in requests] == ["/api/app/memories/search", "/api/app/records"]
+            assert all(body["channel_id"] == str(CHANNEL) for _, body in requests)
+            assert requests[1][1]["rules"][0]["source"] == "user_stated"
+
+    asyncio.run(run())
+
+
 def test_default_session_loads_only_icarus_mem_and_skips_recall_without_resolver(tmp_path, monkeypatch):
     async def run():
         async with _session(tmp_path, monkeypatch, resolve=None) as (api, llm, payloads):
@@ -110,7 +148,8 @@ def test_default_session_loads_only_icarus_mem_and_skips_recall_without_resolver
             board = host.get_plugin("blackboard")
             assert board.region_registry.get("memory").owner_plugin_id == "icarus-mem"
             assert {name for name, owner in host.graph_snapshot.tools if owner == "icarus-mem"} == {
-                "memory_recall", "memory_read", "knowledge_read"
+                "memory_recall", "memory_read", "knowledge_read", "memory_remember", "memory_archive",
+                "knowledge_record", "rela_update",
             }
             await _submit(api, tmp_path, "plan release")
             assert payloads == []
@@ -226,6 +265,41 @@ def test_session_uses_current_channel_and_stops_recalling_when_the_switch_is_off
             await _submit(api, tmp_path, "third")
             assert "<memory_context>" not in llm.calls[2][0][-1].content[0].text
             assert [p["channel_id"] for p in payloads] == [str(CHANNEL), str(UUID(int=2))]
+
+    asyncio.run(run())
+
+
+def test_switch_off_skips_recall_but_keeps_search_and_save_available(tmp_path, monkeypatch):
+    requests = []
+    record_id = str(UUID(int=3))
+
+    async def resolve(identity):
+        return MemoryChannelBinding(CHANNEL, auto_recall_enabled=False)
+
+    def handle(request):
+        body = json.loads(request.content)
+        requests.append((request.url.path, body))
+        if request.url.path.endswith("/search"):
+            return _response(body, [{"memory": {"kind": "rule", "id": record_id}, "detail": {"content": "B17"}}])
+        return httpx.Response(200, json={"code": 0, "data": {"rules": [{"ref": "r", "memory_id": str(UUID(int=4))}]}})
+
+    async def run():
+        async with _session(tmp_path, monkeypatch, resolve=resolve, handle_tool=handle) as (api, llm, auto):
+            llm.streams = [
+                surface_stream("a", "memory_recall", {"query": "build"}),
+                surface_stream("b", "tool_search", {"query": "icarus-mem"}),
+                surface_stream("c", "tool_execute", {"name": "memory_remember", "arguments": {
+                    "evidence": "use C21", "records": [{"key": "r", "kind": "rule", "content": "use C21"}],
+                }}),
+                final_stream(),
+            ]
+            await _submit(api, tmp_path, "Check the build and remember to use C21")
+            assert auto == []
+            assert "B17" in llm.calls[1][0][-1].content[0].text
+            receipt = json.loads(llm.calls[-1][0][-1].content[0].text)["output"]
+            assert receipt["pg_outcome"] == "committed" and receipt["refs"]["r"] == f"rule:{UUID(int=4)}"
+            assert [path for path, _ in requests] == ["/api/app/memories/search", "/api/app/records"]
+            assert all(body["channel_id"] == str(CHANNEL) for _, body in requests)
 
     asyncio.run(run())
 

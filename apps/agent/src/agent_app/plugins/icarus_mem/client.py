@@ -1,6 +1,7 @@
 """Async HTTP client for Icarus-mem."""
 
 from collections.abc import Sequence
+import json
 from typing import Any, Literal
 from uuid import UUID
 
@@ -80,3 +81,18 @@ class IcarusMemClient:
         if data.get("memory_id") != memory_id or not isinstance(data.get("content"), str):
             raise IcarusMemReadError("Invalid knowledge content")
         return data["content"]
+
+    async def write(self, method: str, path: str, body: dict, *, files: dict | None = None) -> dict:
+        # A non-2xx response can still confirm a database commit. Never replay a write.
+        url = "/api/app/" + path
+        try:
+            if files:
+                response = await self._http.post(url, data={"metadata": json.dumps(body)}, files=files)
+            else:
+                response = await self._http.request(method, url, json=body)
+            envelope = response.json()
+            if isinstance(envelope, dict) and (response.is_success or envelope.get("code")):
+                return envelope
+        except (httpx.HTTPError, ValueError):
+            pass
+        return {}
