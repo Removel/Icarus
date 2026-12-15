@@ -20,15 +20,19 @@
 | 4. 后台抽取 | 正常结束的 Turn 用自己的快照启动临时 fork。同一 Session 按轮次串行，主会话可同时续聊。验收请求前缀、实际工具派发限制、权限复核，以及复用、补录、追加演化和零写入。 |
 | 5. 首版验收 | 用同组样本走完读、写、反馈和抽取，按飞书细节稿 S1–S8 记录通过的保证和需要降级的能力。涉及 Gateway 入口时加跑 Gateway 回归。 |
 
-### 阶段 1 当前小步
+### 阶段 1 进展
 
-在 `plugins/icarus_mem` 下验证了 `bootstrap` 的 HTTP 契约。客户端接收 Channel 与原始查询，显式发送 `expand_hops=0`，并核对响应中的 Channel 和召回模式。
+在 `plugins/icarus_mem` 下验证了 `bootstrap` 和 `turn` 的 HTTP 契约。客户端接收 Channel 与原始查询，显式发送 `expand_hops=0`，并核对响应中的 Channel 和召回模式。
 
 随后接入可信绑定查询。每次召回用包含工作区的 `SessionIdentity` 查当前 Channel 和召回许可，未绑定或未获许可直接跳过。
 
 Icarus-mem 通过标准 `manifest.json` 注册为 `icarus-mem`，拥有 Blackboard 的 `memory` 区域。Agent 在装配时跳过 `memory`、`knowledge` 和 `relationship` 三个内置插件，原有源码和清单保留。会话应用层提供可信绑定解析器。插件工厂按 `runtime.plugin_config.icarus-mem.endpoint` 创建 HTTP 客户端，插件停止时关闭。缺少服务地址或绑定解析器时跳过召回。
 
-已从 `SessionApi.submit` 验证首次 `bootstrap` 通过 TaskChannel 进入主模型请求。Blackboard 在收到投递回执、跳过或失败后放行。当前使用 5 秒截止时间和 6000 保守 token 的整包上限。后续补 `turn`、取消场景和单条裁剪。
+已从 `SessionApi.submit` 验证首次 `bootstrap` 和后续 `turn` 通过 TaskChannel 进入主模型请求。恢复会话后只说“继续”会跳过召回，带图或补充具体要求时按原文查询。`steer_task` 沿用已有任务。任务取消或超过等待期限后，迟到的结果会被丢弃。默认等待 **5 秒**，可通过 `recall_timeout_seconds` 调整。 [会话测试](../../../test/agent_app/application/test_icarus_mem_bootstrap.py)
+
+**历史压缩本身不会触发自动召回。** 新消息出队后，插件先完成或跳过召回，Blackboard 再判断是否需要压缩旧对话。两者在同一轮发生时，摘要进入历史消息，本轮查到的记忆进入当前用户消息。 [触发条件与执行顺序](arch.md#自动召回和历史压缩的先后顺序)
+
+**记忆块总预算 `recall_context_tokens` 默认 6000，单条预算 `recall_item_tokens` 默认 1200。** 两项均可在插件配置中调整。超长条目保留开头和引用，整条省略的数量记在本轮的 `memory` 区域。后续用实际样本校准两个默认值。默认会话入口还需接入可信频道绑定查询，再与真实服务联调。 [配置说明](arch.md#怎样调整自动召回的记忆长度) · [裁剪测试](../../../test/agent_app/plugins/icarus_mem/test_context.py)
 
 Agent 契约 143 项、Runtime 发现与 Host 定向用例 13 项、Gateway 提示词端到端用例 2 项通过。干净 wheel 验证三个旧清单和新清单都在包内。
 
