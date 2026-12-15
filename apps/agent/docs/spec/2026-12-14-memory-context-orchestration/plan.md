@@ -39,7 +39,7 @@ Agent 契约 143 项、Runtime 发现与 Host 定向用例 13 项、Gateway 提�
 
 ## 阶段三与四进展
 
-**使用反馈**：每轮结束时，**把主模型真正看到的记忆**报给记忆服务，每条算一次使用。判断依据是最后一次模型请求里仍然存在的内容（需要增加一个*只读观察点*）：自动召回注入记忆上下文包的条目、记忆工具返回的条目分开登记，最后统一核对。完成、失败、取消都会提交已经确认的部分；失败和取消不启动后台补记。每批最多 100 条，每批之前重新确认记忆绑定（channel），并且只在终态确认、会话保存成功之后移交一次。 [交付核对](../../../src/agent_app/application/services/memory_turns.py) · [请求观察](../../../src/icarus/core/hooks/wrappers/observable_llm.py) · [服务调用](../../../src/agent_app/plugins/icarus_mem/client.py)
+**使用反馈**按整轮统计。每次请求主模型前，检查本轮自动召回和主动查到的条目，按首次出现在请求中的顺序去重。任务完成、失败或取消后都上报已确认的条目，每批最多 100 条，每批发送前重新确认频道。失败和取消不启动后台补记。 [统计与上报](../../../src/agent_app/application/services/memory_turns.py) · [请求检查](../../../src/icarus/core/hooks/wrappers/observable_llm.py) · [服务调用](../../../src/agent_app/plugins/icarus_mem/client.py)
 
 **后台补记**：Turn 正常完成且快照完整时，每个 Turn 按终态到达顺序排进本会话的补记队列。同一个会话同时只有一个临时模型运行（fork）在做补记：先等这一轮的使用反馈结束，重新确认记忆绑定（channel），再启动一次临时模型运行。临时运行复用主请求的前缀和工具定义，实际只能调用指定的记忆读写入口。写入只使用快照里的证据，按顺序执行，没拿到明确的写入回执不重发。 [调度](../../../src/agent_app/application/services/memory_turns.py) · [临时运行](../../../src/agent_app/application/services/memory_extraction.py)
 
@@ -50,13 +50,13 @@ Agent 契约 143 项、Runtime 发现与 Host 定向用例 13 项、Gateway 提�
 | 编号 | 证明什么 | 用例位置 |
 | --- | --- | --- |
 | A、交付去重与跨轮 | 同一轮只计一次；下一轮重放历史不重复计数，重新交付才再计 | `test_turn_feedback_and_fork_reuse_the_final_request_prefix` |
-| B、未送达 | 最后一次请求前被删掉的工具结果不计；此前已交付的保留 | `test_rewritten_request_does_not_report_removed_tool_results`；`test_memory_turns_confirmation.py` |
+| B、多次请求 | 从未进入请求的条目不计。三次请求依次含 A/B、B/C、C，最终上报 A、B、C 各一次 | `test_rewritten_request_does_not_report_removed_tool_results`、`test_confirmation_accumulates_visible_references_in_first_seen_order` |
 | C、终态 | 取消只提交已确认部分且不补记；会话保存失败只反馈不补记 | `test_cancelled_turn_reports_only_the_confirmed_part_and_skips_extraction`；`test_checkpoint_failure_reports_usage_but_never_starts_extraction` |
 | D、服务失败与分批 | 101 条拆成 100 和 1 两批；首批使用回执丢失，第二批照发且不重发首批 | `test_usage_feedback_splits_batches_and_continues_after_a_lost_receipt` |
 | E、队列与隔离 | 第一轮补记被卡住时，第二轮主任务照常完成；两轮补记顺序执行，快照互不污染 | `test_extraction_queue_is_serial_and_does_not_block_the_main_session` |
 | F、绑定与开关 | 自动召回关闭后，记忆工具仍反馈、仍补记；等待期间换绑则跳过补记 | `test_switch_off_keeps_proactive_feedback_and_extraction`；`test_channel_change_while_waiting_skips_extraction` |
 | G、派发限制 | 有副作用的非记忆工具直接调用、通过工具发现间接派发都执行不了；允许的读取真正执行 | `test_fork_limits_tool_dispatch_and_verifies_original_evidence` |
-| H、证据与写入 | 越界证据被拒绝；明确更正写成新条目并保留旧条目和演化关系 | `test_fork_limits_tool_dispatch_and_verifies_original_evidence`；`test_tools.py` 的后台写入用例 |
+| H、证据与写入 | 可引用原任务成功的工具输出，拒绝无执行记录和后台自查的结果。明确更正保留旧记录并关联新记录。写入超时后不再提交下一笔 | `test_fork_limits_tool_dispatch_and_verifies_original_evidence`、`test_snapshot_only_accepts_successful_tool_calls_from_this_turn` 和 [后台写入用例](../../../test/agent_app/plugins/icarus_mem/test_tools.py) |
 | I、清理 | 队列有等待项时卸载会话，不重放、不产生额外请求 | `test_unload_cancels_background_work_without_replaying_it` |
 
 [新集成测试](../../../test/agent_app/application/test_icarus_mem_after_turn.py) · [交付规则单测](../../../test/agent_app/application/test_memory_turns_confirmation.py)
