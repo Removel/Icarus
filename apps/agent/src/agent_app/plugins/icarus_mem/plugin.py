@@ -1,4 +1,4 @@
-"""Deliver scoped bootstrap recall to the task before its first model request."""
+"""Deliver automatic recall **before the first model request** of each eligible input."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -18,10 +18,10 @@ from icarus.core.run_control import TaskContextInputEvent, TaskContextInputResul
 from .client import IcarusMemClient
 from .config import PluginConfig
 from .context import render_memory_context
-from .recall import recall_bootstrap
+from .recall import recall_for_session, recall_mode
 
 
-_BOOTSTRAP_TIMEOUT = timedelta(seconds=5) # 5秒召回等待期
+_RECALL_TIMEOUT = timedelta(seconds=5) # 5秒召回等待期
 
 
 class IcarusMemPlugin(BasePlugin):
@@ -53,7 +53,7 @@ class IcarusMemPlugin(BasePlugin):
             if receipt is not None and not receipt.done():
                 receipt.set_result(event)
         elif self._accepting: # 开后台任务运行`self._on_input(event)`, 不阻塞当前的inbox
-            self.start_background_work(lambda: self._on_input(event), name=f"bootstrap:{event.task_id}")
+            self.start_background_work(lambda: self._on_input(event), name=f"recall:{event.task_id}")
 
     async def quiesce(self) -> None:
         self._accepting = False
@@ -65,39 +65,40 @@ class IcarusMemPlugin(BasePlugin):
             await self.client.aclose()
 
     async def _on_input(self, event: UserInputEvent) -> None:
-        expires_at = event.occurred_at + _BOOTSTRAP_TIMEOUT
+        expires_at = event.occurred_at + _RECALL_TIMEOUT
         remaining = (expires_at - datetime.now(UTC)).total_seconds()
         error = None
         try:
             if remaining <= 0:
                 raise TimeoutError
             async with asyncio.timeout(remaining):
-                if not await self._deliver_bootstrap(event, expires_at):
+                if not await self._recall_and_deliver(event, expires_at):
                     error = "context_rejected"
         except TimeoutError:
             error = "timeout"
         except Exception as exc:
-            self.logger.debug("Bootstrap recall failed: %s", type(exc).__name__)
+            self.logger.debug("Automatic recall failed: %s", type(exc).__name__)
             error = "backend_unavailable"
         await self.publish(BlackboardRegionUpdatedEvent(
             task_id=event.task_id, region="memory", input_id=event.event_id,
             input=None, output=RegionOutput(error=error), state=RegionState("idle"), complete_for_input=True,
         ))
 
-    async def _deliver_bootstrap(self, event: UserInputEvent, expires_at: datetime) -> bool:
+    async def _recall_and_deliver(self, event: UserInputEvent, expires_at: datetime) -> bool:
         if self.client is None or self.resolve_binding is None:
             return True
         history = (await self.request(ConversationReadRequest(task_id=event.task_id))).unwrap()
         if not isinstance(history, ConversationReadResponse):
             raise ValueError("Unexpected conversation response")
-        if history.messages:
+        mode = recall_mode(event.prompt, has_history=bool(history.messages), has_materials=bool(event.input_images))
+        if mode is None:
             return True
         await self.publish(BlackboardRegionUpdatedEvent(
             task_id=event.task_id, region="memory", input_id=event.event_id,
             input=None, output=None, state=RegionState("recalling"), complete_for_input=False,
         ))
-        rows = await recall_bootstrap(
-            self.client, identity=self.identity, resolve_binding=self.resolve_binding, query=event.prompt,
+        rows = await recall_for_session(
+            self.client, identity=self.identity, resolve_binding=self.resolve_binding, query=event.prompt, mode=mode,
         )
         content = render_memory_context(rows) if rows else ""
         if not content:

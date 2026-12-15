@@ -6,11 +6,20 @@ import httpx
 
 from agent_app.contracts.memory import MemoryChannelBinding
 from agent_app.plugins.icarus_mem.client import IcarusMemClient
-from agent_app.plugins.icarus_mem.recall import recall_bootstrap
+from agent_app.plugins.icarus_mem.recall import recall_for_session, recall_mode
 from icarus.core.identity import SessionIdentity
 
 
-def test_bootstrap_uses_current_authorized_binding_for_the_whole_session_identity(tmp_path):
+def test_only_bare_continuations_with_history_skip_recall():
+    for phrase in ("继续", "继续吧", "接着做", "接着做吧", "接着", "继续做"):
+        assert recall_mode(phrase, has_history=True, has_materials=False) is None
+    assert recall_mode("  继续。．.!！?？  ", has_history=True, has_materials=False) is None
+    assert recall_mode("继续", has_history=False, has_materials=False) == "bootstrap"
+    assert recall_mode("继续", has_history=True, has_materials=True) == "turn"
+    assert recall_mode("继续核对发版方案", has_history=True, has_materials=False) == "turn"
+
+
+def test_recall_uses_current_authorized_binding_for_the_whole_session_identity(tmp_path):
     first = SessionIdentity.create(tmp_path / "first", "same-id")
     second = SessionIdentity.create(tmp_path / "second", "same-id")
     channel_id = UUID(int=1)
@@ -34,10 +43,13 @@ def test_bootstrap_uses_current_authorized_binding_for_the_whole_session_identit
             base_url="http://memory.test", transport=httpx.MockTransport(respond)
         ) as http:
             client = IcarusMemClient(http)
-            assert await recall_bootstrap(client, identity=first, resolve_binding=resolve, query=" plan ") == []
-            assert await recall_bootstrap(client, identity=second, resolve_binding=resolve, query=" plan ") is None
+            async def recall(identity, mode):
+                return await recall_for_session(client, identity=identity, resolve_binding=resolve, query=" plan ", mode=mode)
+
+            assert await recall(first, "bootstrap") == []
+            assert await recall(second, "bootstrap") is None
             bindings[first] = MemoryChannelBinding(channel_id, can_recall=False)
-            assert await recall_bootstrap(client, identity=first, resolve_binding=resolve, query=" plan ") is None
+            assert await recall(first, "turn") is None
 
     asyncio.run(run())
     assert lookups == [first, second, first]
