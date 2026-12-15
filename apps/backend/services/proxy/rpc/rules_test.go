@@ -28,7 +28,9 @@ func (loginClient) CheckLogin(ctx context.Context, _ *access.CheckLoginRequest, 
 	}
 	switch md.Get("authorization")[0] {
 	case "Bearer user":
-		return &access.CheckLoginResponse{}, nil
+		return &access.CheckLoginResponse{AllowControl: true, LocalAgent: true}, nil
+	case "Bearer blocked":
+		return &access.CheckLoginResponse{AllowControl: false, LocalAgent: true}, nil
 	case "Bearer invalid":
 		return nil, status.Error(codes.Unauthenticated, "登录态无效")
 	default:
@@ -54,6 +56,7 @@ func TestRulesRPC(t *testing.T) {
 	client := proxypb.NewProxyClient(conn)
 	user := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer user", "x-device-id", "device")
 	invalid := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer invalid", "x-device-id", "device")
+	blocked := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer blocked", "x-device-id", "device")
 	if _, err := client.ListRules(t.Context(), &proxypb.Empty{}); status.Code(err) != codes.Unauthenticated {
 		t.Fatal(err)
 	}
@@ -86,6 +89,12 @@ func TestRulesRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(0)
+	if _, err := client.ListRules(blocked, &proxypb.Empty{}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("禁止控制的设备不能管理规则：%v", err)
+	}
+	if _, err := client.Resolve(blocked, query); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("禁止控制的设备不能调用能力：%v", err)
+	}
 	query.Websocket = true
 	want(200006)
 	query.Websocket = false

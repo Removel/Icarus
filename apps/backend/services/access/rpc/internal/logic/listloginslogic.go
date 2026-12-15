@@ -19,19 +19,19 @@ func NewListLoginsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ListLo
 
 func (l *ListLoginsLogic) ListLogins(_ *accesspb.ListLoginsRequest) (*accesspb.LoginListResponse, error) {
 	current, ok := common.LoginFromContext(l.ctx)
-	if !ok {
+	if !ok || !current.AllowControl {
 		return &accesspb.LoginListResponse{Code: 100007, Message: "无权执行此操作"}, nil
 	}
-	logins, err := l.svcCtx.LoginModel.ListLogins(l.ctx)
+	sessions, err := l.svcCtx.Sessions.ListSessions(l.ctx)
 	if err != nil {
 		code, message := storageFailure(err)
 		return &accesspb.LoginListResponse{Code: code, Message: message}, nil
 	}
-	items := make([]*accesspb.LoginInfo, len(logins))
-	for i, id := range logins {
+	items := make([]*accesspb.LoginInfo, len(sessions))
+	for i, session := range sessions {
 		items[i] = &accesspb.LoginInfo{
-			DeviceId:  id,
-			IsCurrent: id == current.DeviceID,
+			DeviceId: session.DeviceId, IsCurrent: session.DeviceId == current.DeviceID,
+			AllowControl: session.AllowControl, LocalAgent: session.LocalAgent,
 		}
 	}
 	return &accesspb.LoginListResponse{Message: "success", Data: &accesspb.LoginList{Items: items}}, nil

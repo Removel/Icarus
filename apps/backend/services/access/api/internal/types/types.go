@@ -9,8 +9,10 @@ type EmptyResponse struct {
 }
 
 type LoginInfo struct {
-	DeviceID  string `json:"device_id"`
-	IsCurrent bool   `json:"is_current"`
+	DeviceID     string `json:"device_id"`
+	IsCurrent    bool   `json:"is_current"`
+	AllowControl bool   `json:"allow_control"`
+	LocalAgent   bool   `json:"local_agent"`
 }
 
 type LoginList struct {
@@ -27,6 +29,7 @@ type LoginRequest struct {
 	Password   string `json:"password,optional" validate:"required"`
 	DeviceID   string `json:"device_id,optional" validate:"omitempty,uuid4_rfc4122"`
 	DeviceName string `json:"device_name,optional" validate:"omitempty,notblank,max=128"`
+	LocalAgent *bool  `json:"local_agent,optional" validate:"required"`
 }
 
 type LoginResponse struct {
@@ -35,8 +38,10 @@ type LoginResponse struct {
 }
 
 type LoginResult struct {
-	DeviceID  string `json:"device_id"`
-	AccessKey string `json:"access_key"`
+	DeviceID     string `json:"device_id"`
+	AccessKey    string `json:"access_key"`
+	AllowControl bool   `json:"allow_control"`
+	LocalAgent   bool   `json:"local_agent"`
 }
 
 type ResponseMeta struct {

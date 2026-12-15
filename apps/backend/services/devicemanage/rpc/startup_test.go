@@ -32,7 +32,7 @@ func TestDeviceManageStartup(t *testing.T) {
 	addr := l.Addr().String()
 	l.Close()
 	path := filepath.Join(t.TempDir(), "devicemanage.yaml")
-	cfg := "Name: devicemanage.test\nListenOn: " + addr + "\nDevServer:\n  Enabled: false\nPostgresDSN: host=127.0.0.1 dbname=icarus_test\nPairRedis:\n  Addr: 127.0.0.1:6379\n"
+	cfg := "Name: devicemanage.test\nListenOn: " + addr + "\nDevServer:\n  Enabled: false\nPostgresDSN: host=127.0.0.1 dbname=icarus_test\n"
 	if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
 		t.Fatal(err)
 	}

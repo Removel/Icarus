@@ -30,8 +30,8 @@ func (l *ListLoginsLogic) ListLogins() (*types.LoginListResponse, error) {
 	resp.Data = &types.LoginList{Items: make([]types.LoginInfo, len(items))}
 	for i, item := range items {
 		resp.Data.Items[i] = types.LoginInfo{
-			DeviceID:  item.DeviceId,
-			IsCurrent: item.IsCurrent,
+			DeviceID: item.DeviceId, IsCurrent: item.IsCurrent,
+			AllowControl: item.AllowControl, LocalAgent: item.LocalAgent,
 		}
 	}
 	return resp, nil

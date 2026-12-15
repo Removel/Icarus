@@ -8,13 +8,20 @@ import (
 
 	"github.com/Removel/Icarus/apps/backend/services/devicemanage/api/internal/logic"
 	"github.com/Removel/Icarus/apps/backend/services/devicemanage/api/internal/svc"
+	"github.com/Removel/Icarus/apps/backend/services/devicemanage/api/internal/types"
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-func IssuePairCodeHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
+func UpdatePermissionsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		l := logic.NewIssuePairCodeLogic(r.Context(), svcCtx)
-		resp, err := l.IssuePairCode()
+		var req types.PermissionsRequest
+		if err := httpx.Parse(r, &req); err != nil {
+			httpx.ErrorCtx(r.Context(), w, err)
+			return
+		}
+
+		l := logic.NewUpdatePermissionsLogic(r.Context(), svcCtx)
+		resp, err := l.UpdatePermissions(&req)
 		if err != nil {
 			httpx.ErrorCtx(r.Context(), w, err)
 		} else {

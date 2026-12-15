@@ -27,16 +27,25 @@ func lookup(ctx context.Context, s *svc.ServiceContext, raw string) (*model.Devi
 
 func summary(i model.Device) *pb.Device {
 	out := &pb.Device{
-		DeviceId:      i.DeviceID,
-		DeviceName:    i.DeviceName,
-		ServicePaired: i.ServicePaired,
-		CreatedAt:     i.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt:     i.UpdatedAt.UTC().Format(time.RFC3339),
+		DeviceId: i.DeviceID, DeviceName: i.DeviceName,
+		AllowControl: i.AllowControl, LocalAgent: i.LocalAgent,
+		CreatedAt: i.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt: i.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 	if i.UserLastLoginAt != nil {
 		out.UserLastLoginAt = i.UserLastLoginAt.UTC().Format(time.RFC3339)
 	}
 	return out
+}
+
+func sessionView(i *model.Session) *pb.Session {
+	if i == nil {
+		return nil
+	}
+	return &pb.Session{
+		DeviceId: i.DeviceID, AllowControl: i.AllowControl, LocalAgent: i.LocalAgent,
+		LoginExpiresAt: i.LoginExpiresAt.UTC().Format(time.RFC3339),
+	}
 }
 
 func changed(err error) (*pb.Empty, error) {
@@ -48,10 +57,10 @@ func changed(err error) (*pb.Empty, error) {
 
 func storageError(err error) error {
 	switch {
-	case errors.Is(err, model.ErrInvalidPairCode):
-		return status.Error(codes.Unauthenticated, "配对码无效或已过期")
-	case errors.Is(err, model.ErrAlreadyPaired):
-		return status.Error(codes.AlreadyExists, "设备已配对")
+	case errors.Is(err, model.ErrSessionExpired):
+		return status.Error(codes.Unauthenticated, "登录态已过期")
+	case errors.Is(err, model.ErrSessionInvalid):
+		return status.Error(codes.Unauthenticated, "未认证或凭据无效")
 	case errors.Is(err, model.ErrDeviceNotFound):
 		return status.Error(codes.NotFound, "设备不存在")
 	case errors.Is(err, context.DeadlineExceeded):

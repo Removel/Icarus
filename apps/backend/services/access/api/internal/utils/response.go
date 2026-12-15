@@ -19,7 +19,10 @@ func LoginResponse(res *access.LoginResponse, err error) (*types.LoginResponse, 
 	}
 	return &types.LoginResponse{
 		ResponseMeta: types.ResponseMeta{Message: "success"},
-		Data:         &types.LoginResult{DeviceID: res.GetData().GetDeviceId(), AccessKey: key},
+		Data: &types.LoginResult{
+			DeviceID: res.GetData().GetDeviceId(), AccessKey: key,
+			AllowControl: res.GetData().GetAllowControl(), LocalAgent: res.GetData().GetLocalAgent(),
+		},
 	}, nil
 }
 

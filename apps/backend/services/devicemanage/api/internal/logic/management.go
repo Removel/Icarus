@@ -14,9 +14,12 @@ import (
 )
 
 func management(ctx context.Context, s *svc.ServiceContext) (context.Context, error) {
-	_, err := s.Access.CheckLogin(ctx, &access.CheckLoginRequest{})
+	identity, err := s.Access.CheckLogin(ctx, &access.CheckLoginRequest{})
 	if err != nil {
 		return nil, err
+	}
+	if !identity.GetAllowControl() {
+		return nil, status.Error(codes.PermissionDenied, "无权执行此操作")
 	}
 	return common.ServiceContext(ctx, s.ManagerKey), nil
 }
@@ -51,7 +54,8 @@ func view(a *dm.Device) types.Device {
 	return types.Device{
 		DeviceID:        a.DeviceId,
 		DeviceName:      a.DeviceName,
-		ServicePaired:   a.ServicePaired,
+		AllowControl:    a.AllowControl,
+		LocalAgent:      a.LocalAgent,
 		UserLastLoginAt: a.UserLastLoginAt,
 		CreatedAt:       a.CreatedAt,
 		UpdatedAt:       a.UpdatedAt,

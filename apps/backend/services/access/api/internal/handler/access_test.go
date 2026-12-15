@@ -21,7 +21,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const validLogin = `{"username":"alice","password":" test ","device_id":"550e8400-e29b-41d4-a716-446655440000"}`
+const validLogin = `{"username":"alice","password":" test ","device_id":"550e8400-e29b-41d4-a716-446655440000","local_agent":true}`
 
 type loginClient struct {
 	access.Access
@@ -35,24 +35,25 @@ func (c loginClient) Login(_ context.Context, in *access.LoginRequest, _ ...grpc
 func TestFirstLoginHandler(t *testing.T) {
 	common.RegisterHTTP()
 	for _, body := range []string{
-		`{"username":"alice","password":"test","device_name":"工作电脑"}`,
-		`{"username":"alice","password":"test","device_id":"","device_name":"工作电脑"}`,
+		`{"username":"alice","password":"test","device_name":"工作电脑","local_agent":false}`,
+		`{"username":"alice","password":"test","device_id":"","device_name":"工作电脑","local_agent":false}`,
 	} {
 		client := loginClient{login: func(in *access.LoginRequest) (*access.LoginResponse, error) {
-			if in.DeviceId != "" || in.GetDeviceName() != "工作电脑" {
+			if in.DeviceId != "" || in.GetDeviceName() != "工作电脑" || in.LocalAgent == nil || in.GetLocalAgent() {
 				t.Fatal("首次登录应透传名称且不分配设备 ID")
 			}
-			return &access.LoginResponse{Data: &access.LoginResult{DeviceId: "550e8400-e29b-41d4-a716-446655440000", AccessKey: "new-key"}}, nil
+			return &access.LoginResponse{Data: &access.LoginResult{DeviceId: "550e8400-e29b-41d4-a716-446655440000", AccessKey: "new-key", AllowControl: true, LocalAgent: false}}, nil
 		}}
 		req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		LoginHandler(&svc.ServiceContext{Access: client})(w, req)
 		var res struct {
-			Code int               `json:"code"`
-			Data map[string]string `json:"data"`
+			Code int             `json:"code"`
+			Data json.RawMessage `json:"data"`
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.Code != 0 || res.Data["device_id"] != "550e8400-e29b-41d4-a716-446655440000" || res.Data["access_key"] != "new-key" {
+		wantData := `{"device_id":"550e8400-e29b-41d4-a716-446655440000","access_key":"new-key","allow_control":true,"local_agent":false}`
+		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.Code != 0 || string(res.Data) != wantData {
 			t.Fatalf("首次登录未返回设备 ID 和凭据：%s", w.Body.String())
 		}
 	}
@@ -76,7 +77,7 @@ func TestLoginHandler(t *testing.T) {
 		{"用户名过长", strings.Replace(validLogin, "alice", strings.Repeat("名", 65), 1), false, 0, nil, 100001},
 		{"空密码", strings.Replace(validLogin, " test ", "", 1), false, 0, nil, 100002},
 		{"UUID 变体错误", strings.Replace(validLogin, "a716", "0716", 1), false, 0, nil, 100001},
-		{"缺少字段", `{"username":"alice"}`, false, 0, nil, 100002},
+		{"缺少 local_agent", `{"username":"alice","password":"test"}`, false, 0, nil, 100002},
 		{"非 UUID v4", strings.Replace(validLogin, "41d4", "11d4", 1), false, 0, nil, 100001},
 		{"账号错误", validLogin, true, 100006, nil, 100006},
 		{"熔断", validLogin, true, 0, breaker.ErrServiceUnavailable, 900002},
@@ -85,7 +86,7 @@ func TestLoginHandler(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := loginClient{login: func(in *access.LoginRequest) (*access.LoginResponse, error) {
-				if !tc.call || in.Username != "alice" || in.Password != " test " || in.DeviceId != "550e8400-e29b-41d4-a716-446655440000" {
+				if !tc.call || in.Username != "alice" || in.Password != " test " || in.DeviceId != "550e8400-e29b-41d4-a716-446655440000" || in.LocalAgent == nil || !in.GetLocalAgent() {
 					t.Fatal("传给 RPC 的参数或调用时机错误")
 				}
 				if tc.rpcErr != nil {
@@ -94,7 +95,7 @@ func TestLoginHandler(t *testing.T) {
 				if tc.rpcCode != 0 {
 					return &access.LoginResponse{Code: tc.rpcCode, Message: "账号或密码错误"}, nil
 				}
-				return &access.LoginResponse{Message: "success", Data: &access.LoginResult{DeviceId: in.DeviceId, AccessKey: "new-key"}}, nil
+				return &access.LoginResponse{Message: "success", Data: &access.LoginResult{DeviceId: in.DeviceId, AccessKey: "new-key", AllowControl: true, LocalAgent: true}}, nil
 			}}
 			req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
@@ -110,7 +111,7 @@ func TestLoginHandler(t *testing.T) {
 			}
 			wantData := "null"
 			if tc.want == 0 {
-				wantData = `{"device_id":"550e8400-e29b-41d4-a716-446655440000","access_key":"new-key"}`
+				wantData = `{"device_id":"550e8400-e29b-41d4-a716-446655440000","access_key":"new-key","allow_control":true,"local_agent":true}`
 			}
 			if w.Code != 200 || body.Code != tc.want || body.Message == "" || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), "internal") || string(body.Data) != wantData {
 				t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
@@ -127,8 +128,8 @@ func (listLoginsClient) ListLogins(ctx context.Context, _ *access.ListLoginsRequ
 		return nil, status.Error(codes.Unauthenticated, "invalid")
 	}
 	return &access.LoginListResponse{Message: "success", Data: &access.LoginList{Items: []*access.LoginInfo{
-		{DeviceId: "device", IsCurrent: true},
-		{DeviceId: "other"},
+		{DeviceId: "device", IsCurrent: true, AllowControl: true, LocalAgent: true},
+		{DeviceId: "other", AllowControl: false, LocalAgent: true},
 	}}}, nil
 }
 
@@ -151,7 +152,7 @@ func TestListLoginsHandler(t *testing.T) {
 	}
 	for i, id := range []string{"device", "other"} {
 		item := body.Data.Items[i]
-		if len(item) != 2 || item["device_id"] != id || item["is_current"] != (i == 0) {
+		if len(item) != 4 || item["device_id"] != id || item["is_current"] != (i == 0) || item["local_agent"] != true || item["allow_control"] != (i == 0) {
 			t.Fatalf("登录列表返回字段错误：%v", item)
 		}
 	}

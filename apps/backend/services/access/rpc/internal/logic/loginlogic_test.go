@@ -4,134 +4,108 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/Removel/Icarus/apps/backend/common"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/accesspb"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/config"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/model"
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/svc"
 	"github.com/Removel/Icarus/apps/backend/services/devicemanage/rpc/devicemanage"
 
-	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestLoginInvalidRequest(t *testing.T) {
 	l := NewLoginLogic(t.Context(), &svc.ServiceContext{})
 	for _, tc := range []struct {
-		username, password, deviceID, name string
-		code                               int32
+		name string
+		req  *accesspb.LoginRequest
+		code int32
 	}{
-		{"alice", "test", "not-uuid", "", 100001},
-		{"alice", "test", "550e8400-e29b-11d4-a716-446655440000", "", 100001},
-		{"alice", "", "", "", 100002},
-		{"   ", "test", "", "", 100002},
-		{strings.Repeat("名", 65), "test", "", "", 100001},
-		{"alice", "test", "", strings.Repeat("名", 129), 100001},
-		{"alice", "test", "", "   ", 100002},
+		{"设备 ID", &accesspb.LoginRequest{Username: "alice", Password: "test", DeviceId: "not-uuid", LocalAgent: new(bool)}, 100001},
+		{"UUID 版本", &accesspb.LoginRequest{Username: "alice", Password: "test", DeviceId: "550e8400-e29b-11d4-a716-446655440000", LocalAgent: new(bool)}, 100001},
+		{"密码", &accesspb.LoginRequest{Username: "alice", LocalAgent: new(bool)}, 100002},
+		{"用户名", &accesspb.LoginRequest{Username: "   ", Password: "test", LocalAgent: new(bool)}, 100002},
+		{"用户名长度", &accesspb.LoginRequest{Username: strings.Repeat("名", 65), Password: "test", LocalAgent: new(bool)}, 100001},
+		{"设备名称长度", &accesspb.LoginRequest{Username: "alice", Password: "test", DeviceName: strings.Repeat("名", 129), LocalAgent: new(bool)}, 100001},
+		{"设备名称空白", &accesspb.LoginRequest{Username: "alice", Password: "test", DeviceName: "   ", LocalAgent: new(bool)}, 100002},
+		{"缺少 local_agent", &accesspb.LoginRequest{Username: "alice", Password: "test"}, 100002},
 	} {
-		resp, err := l.Login(&accesspb.LoginRequest{Username: tc.username, Password: tc.password, DeviceId: tc.deviceID, DeviceName: tc.name})
-		if err != nil || resp.GetCode() != tc.code || resp.GetData() != nil {
-			t.Fatalf("参数校验失败: %v %v", resp, err)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := l.Login(tc.req)
+			if err != nil || resp.GetCode() != tc.code || resp.GetData() != nil {
+				t.Fatalf("参数校验失败: %v %v", resp, err)
+			}
+		})
 	}
 }
 
-type registrar struct {
+type sessionRegistrar struct {
 	devicemanage.DeviceManage
-	calls     int
-	deleted   []string
-	deleteErr error
-	request   *devicemanage.RegisterDeviceRequest
-	id        string
-	err       error
+	calls   int
+	request *devicemanage.OpenSessionRequest
+	id      string
+	allow   bool
+	err     error
 }
 
-func (r *registrar) RegisterDevice(ctx context.Context, in *devicemanage.RegisterDeviceRequest, _ ...grpc.CallOption) (*devicemanage.RegisterDeviceResponse, error) {
+func (r *sessionRegistrar) OpenSession(ctx context.Context, in *devicemanage.OpenSessionRequest, _ ...grpc.CallOption) (*devicemanage.Session, error) {
 	r.calls++
 	r.request = in
 	md, _ := metadata.FromOutgoingContext(ctx)
 	if keys := md.Get("x-service-key"); len(keys) != 1 || keys[0] != "access" {
 		return nil, status.Error(codes.PermissionDenied, "服务认证失败")
 	}
-	return &devicemanage.RegisterDeviceResponse{DeviceId: r.id}, r.err
-}
-
-func (r *registrar) DeleteDevice(ctx context.Context, in *devicemanage.DeviceRequest, _ ...grpc.CallOption) (*devicemanage.Empty, error) {
-	md, _ := metadata.FromOutgoingContext(ctx)
-	if keys := md.Get("x-service-key"); len(keys) != 1 || keys[0] != "access" || ctx.Err() != nil {
-		return nil, status.Error(codes.PermissionDenied, "无效的删除调用")
+	if r.err != nil {
+		return nil, r.err
 	}
-	r.deleted = append(r.deleted, in.DeviceId)
-	return &devicemanage.Empty{}, r.deleteErr
+	return &devicemanage.Session{DeviceId: r.id, AllowControl: r.allow, LocalAgent: in.LocalAgent}, nil
 }
 
-func TestLoginWithRegisteredDevice(t *testing.T) {
-	t.Setenv("ICARUS_BACKEND_MANAGER_KEY", "")
-	t.Setenv("ICARUS_BACKEND_ACCESS_RPC_KEY", "access")
-	t.Setenv("ICARUS_BACKEND_USERNAME", "alice")
-	t.Setenv("ICARUS_BACKEND_PASSWORD", " test ")
-	r := miniredis.RunT(t)
-	var c config.Config
-	c.LoginRedis.Addr = r.Addr()
-	c.DeviceManageRPC.Endpoints = []string{"127.0.0.1:18082"}
-	c.DeviceManageRPC.NonBlock = true
-	s, err := svc.NewServiceContext(c)
+func TestLoginSessions(t *testing.T) {
+	user, err := model.NewUser("alice", " test ")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	manager := &registrar{id: uuid.NewString()}
-	s.Manager = manager
-	l := NewLoginLogic(t.Context(), s)
-	login := func(user, password, id string, code int32) string {
+	manager := &sessionRegistrar{id: uuid.NewString(), allow: true}
+	sessions := model.NewSessionModel(manager, "access")
+	l := NewLoginLogic(t.Context(), &svc.ServiceContext{User: user, Sessions: sessions})
+	login := func(password, id string, local bool, code int32) string {
 		t.Helper()
-		res, err := l.Login(&accesspb.LoginRequest{Username: user, Password: password, DeviceId: id, DeviceName: " 工作电脑 "})
+		res, err := l.Login(&accesspb.LoginRequest{
+			Username: "alice", Password: password, DeviceId: id, DeviceName: " 工作电脑 ", LocalAgent: proto.Bool(local),
+		})
 		if err != nil || res == nil || res.Code != code {
-			t.Fatalf("期望业务码 %d，实际 %d, err=%v", code, res.GetCode(), err)
+			t.Fatalf("期望业务码 %d，实际 %v, err=%v", code, res, err)
 		}
-		if code != 0 && res.Data != nil {
-			t.Fatal("失败时不应返回设备或密钥")
+		if code != 0 {
+			return ""
 		}
-		if code == 0 && (res.Data.GetDeviceId() != manager.id || res.Data.GetAccessKey() == "") {
-			t.Fatal("未返回登记后的设备 ID 和登录凭据")
+		if res.Data.DeviceId != manager.id || res.Data.AccessKey == "" || res.Data.LocalAgent != local || res.Data.AllowControl != manager.allow {
+			t.Fatalf("登录结果错误：%v", res.Data)
 		}
-		return res.Data.GetAccessKey()
+		if len(manager.request.AccessKeyHash) != 64 || manager.request.AccessKeyHash == res.Data.AccessKey || manager.request.LocalAgent != local {
+			t.Fatalf("设备服务收到明文或错误权限：%v", manager.request)
+		}
+		return res.Data.AccessKey
 	}
-	key := "auth:login:" + manager.id
-	first := login("alice", " test ", "", 0)
-	if manager.request.DeviceId != "" || manager.request.DeviceName != "工作电脑" || r.TTL(key) != 30*24*time.Hour {
-		t.Fatal("首次登录应向管理服务申请 ID 并建立 30 天登录态")
+	first := login(" test ", "", true, 0)
+	if manager.request.DeviceId != "" || manager.request.DeviceName != "工作电脑" {
+		t.Fatalf("首次登录参数错误：%v", manager.request)
 	}
-	r.FastForward(time.Hour)
-	login("alice", "test", manager.id, 100006)
-	login("other", " test ", manager.id, 100006)
-	if value, _ := r.Get(key); manager.calls != 1 || value != first || r.TTL(key) != 29*24*time.Hour+23*time.Hour {
-		t.Fatal("账号校验失败不得登记设备或更改原登录态")
+	calls := manager.calls
+	login("wrong", manager.id, true, 100006)
+	if manager.calls != calls {
+		t.Fatal("账号校验失败不能修改设备会话")
 	}
-	second := login("alice", " test ", strings.ToUpper(manager.id), 0)
-	if value, _ := r.Get(key); manager.request.DeviceId != manager.id || value != second || first == second || len(r.Keys()) != 1 || r.TTL(key) != 30*24*time.Hour {
-		t.Fatal("重复登录应复用设备、覆盖原密钥并续期")
-	}
-	r.SetError("ERR unavailable")
-	login("alice", " test ", manager.id, 900004)
-	if len(manager.deleted) != 0 {
-		t.Fatal("不能清理已有设备或成功登记的设备")
-	}
-	manager.id = uuid.NewString()
-	login("alice", " test ", "", 900004)
-	if len(manager.deleted) != 1 || manager.deleted[0] != manager.id {
-		t.Fatal("首次登录写 Redis 失败后未清理本次新设备")
-	}
-	manager.deleteErr = status.Error(codes.Unavailable, "设备服务不可用")
-	login("alice", " test ", "", 900004)
-	if len(manager.deleted) != 2 {
-		t.Fatal("应尝试补偿且不能掩盖原存储错误")
+	manager.allow = false
+	second := login(" test ", strings.ToUpper(manager.id), false, 0)
+	if first == second || manager.request.DeviceId != manager.id || manager.request.DeviceName != "工作电脑" {
+		t.Fatalf("重新登录应轮换密钥并复用设备：%v", manager.request)
 	}
 }
 
@@ -140,32 +114,42 @@ func TestLoginRegistrationFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := miniredis.RunT(t)
-	cache := common.NewRedis(common.RedisConfig{Addr: r.Addr()})
-	defer cache.Close()
-	id := uuid.NewString()
-	manager := &registrar{}
-	logins := model.NewLoginModel(cache)
-	if err := logins.SetLogin(t.Context(), id, "old"); err != nil {
-		t.Fatal(err)
-	}
-	l := NewLoginLogic(t.Context(), &svc.ServiceContext{User: user, LoginModel: logins, Manager: manager, AccessRPCKey: "access"})
+	manager := &sessionRegistrar{id: uuid.NewString(), allow: true}
+	l := NewLoginLogic(t.Context(), &svc.ServiceContext{User: user, Sessions: model.NewSessionModel(manager, "access")})
 	for _, tc := range []struct {
 		failure codes.Code
 		want    int32
 	}{
 		{codes.NotFound, 300001}, {codes.InvalidArgument, 100001}, {codes.Unavailable, 900002},
 		{codes.PermissionDenied, 900002}, {codes.DeadlineExceeded, 900003}, {codes.Internal, 900004},
-		{codes.OK, 900001}, // 空登记结果不能作为 Redis 键。
+		{codes.OK, 900001},
 	} {
 		manager.err = status.Error(tc.failure, "内部错误")
-		res, err := l.Login(&accesspb.LoginRequest{Username: "alice", Password: "test", DeviceId: id})
+		manager.id = uuid.NewString()
+		if tc.failure == codes.OK {
+			manager.id = ""
+		}
+		res, err := l.Login(&accesspb.LoginRequest{Username: "alice", Password: "test", LocalAgent: new(bool)})
 		if err != nil || res.GetCode() != tc.want || res.GetData() != nil {
-			t.Fatalf("登记状态 %s 应返回 %d，实际 %v %v", tc.failure, tc.want, res, err)
+			t.Fatalf("登录状态 %s 应返回 %d，实际 %v %v", tc.failure, tc.want, res, err)
 		}
-		if value, _ := r.Get("auth:login:" + id); value != "old" || len(r.Keys()) != 1 {
-			t.Fatal("登记失败不能覆盖或新增登录态")
-		}
+	}
+}
+
+func TestAccessServiceContextWithoutRedis(t *testing.T) {
+	t.Setenv("ICARUS_BACKEND_ACCESS_RPC_KEY", "access")
+	t.Setenv("ICARUS_BACKEND_USERNAME", "alice")
+	t.Setenv("ICARUS_BACKEND_PASSWORD", "test")
+	var c config.Config
+	c.DeviceManageRPC.Endpoints = []string{"127.0.0.1:18082"}
+	c.DeviceManageRPC.NonBlock = true
+	s, err := svc.NewServiceContext(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if s.Sessions == nil {
+		t.Fatal("未初始化 SQL 会话客户端")
 	}
 }
 

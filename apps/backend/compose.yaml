@@ -20,17 +20,6 @@ services:
       <<: *health
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
 
-  redis:
-    image: redis:7.4-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "127.0.0.1:26379:6379"
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      <<: *health
-      test: ["CMD", "redis-cli", "ping"]
-
   nats:
     image: nats:2.12-alpine
     command: ["nats-server", "-js", "-sd", "/data", "-m", "8222"]
@@ -60,6 +49,5 @@ services:
 
 volumes:
   postgres-data:
-  redis-data:
   nats-data:
   etcd-data:

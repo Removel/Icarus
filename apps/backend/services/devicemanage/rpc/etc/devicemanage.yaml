@@ -8,7 +8,5 @@ Etcd:
   Key: icarus.backend.devicemanage
 Middlewares:
   StatConf:
-    IgnoreContentMethods: [/devicemanage.DeviceManage/Pair, /devicemanage.DeviceManage/IssuePairCode]
+    IgnoreContentMethods: [/devicemanage.DeviceManage/OpenSession, /devicemanage.DeviceManage/CheckSession, /devicemanage.DeviceManage/CloseSession]
 PostgresDSN: host=127.0.0.1 port=25432 dbname=icarus_backend user=icarus_admin sslmode=disable
-PairRedis:
-  Addr: 127.0.0.1:26379

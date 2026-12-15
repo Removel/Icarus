@@ -18,49 +18,41 @@ type DeviceManageServer struct {
 }
 
 func NewDeviceManageServer(svcCtx *svc.ServiceContext) *DeviceManageServer {
-	return &DeviceManageServer{
-		svcCtx: svcCtx,
-	}
-}
-
-func (s *DeviceManageServer) IssuePairCode(ctx context.Context, in *devicemanagepb.Empty) (*devicemanagepb.PairCode, error) {
-	l := logic.NewIssuePairCodeLogic(ctx, s.svcCtx)
-	return l.IssuePairCode(in)
-}
-
-func (s *DeviceManageServer) Pair(ctx context.Context, in *devicemanagepb.PairRequest) (*devicemanagepb.PairResult, error) {
-	l := logic.NewPairLogic(ctx, s.svcCtx)
-	return l.Pair(in)
+	return &DeviceManageServer{svcCtx: svcCtx}
 }
 
 func (s *DeviceManageServer) ListDevices(ctx context.Context, in *devicemanagepb.Empty) (*devicemanagepb.DeviceList, error) {
-	l := logic.NewListDevicesLogic(ctx, s.svcCtx)
-	return l.ListDevices(in)
+	return logic.NewListDevicesLogic(ctx, s.svcCtx).ListDevices(in)
 }
 
 func (s *DeviceManageServer) GetDevice(ctx context.Context, in *devicemanagepb.DeviceRequest) (*devicemanagepb.Device, error) {
-	l := logic.NewGetDeviceLogic(ctx, s.svcCtx)
-	return l.GetDevice(in)
+	return logic.NewGetDeviceLogic(ctx, s.svcCtx).GetDevice(in)
 }
 
 func (s *DeviceManageServer) UpdateDevice(ctx context.Context, in *devicemanagepb.UpdateRequest) (*devicemanagepb.Empty, error) {
-	l := logic.NewUpdateDeviceLogic(ctx, s.svcCtx)
-	return l.UpdateDevice(in)
+	return logic.NewUpdateDeviceLogic(ctx, s.svcCtx).UpdateDevice(in)
 }
 
-func (s *DeviceManageServer) UnpairDevice(ctx context.Context, in *devicemanagepb.DeviceRequest) (*devicemanagepb.Empty, error) {
-	l := logic.NewUnpairDeviceLogic(ctx, s.svcCtx)
-	return l.UnpairDevice(in)
+func (s *DeviceManageServer) UpdatePermissions(ctx context.Context, in *devicemanagepb.UpdatePermissionsRequest) (*devicemanagepb.Empty, error) {
+	return logic.NewUpdatePermissionsLogic(ctx, s.svcCtx).UpdatePermissions(in)
 }
 
-// 仅 Access 在用户通过账号校验后调用，登记设备不建立服务配对。
-func (s *DeviceManageServer) RegisterDevice(ctx context.Context, in *devicemanagepb.RegisterDeviceRequest) (*devicemanagepb.RegisterDeviceResponse, error) {
-	l := logic.NewRegisterDeviceLogic(ctx, s.svcCtx)
-	return l.RegisterDevice(in)
+func (s *DeviceManageServer) OpenSession(ctx context.Context, in *devicemanagepb.OpenSessionRequest) (*devicemanagepb.Session, error) {
+	return logic.NewOpenSessionLogic(ctx, s.svcCtx).OpenSession(in)
 }
 
-// 仅 Access 可清理首次登录写入失败后未再使用的设备。
-func (s *DeviceManageServer) DeleteDevice(ctx context.Context, in *devicemanagepb.DeviceRequest) (*devicemanagepb.Empty, error) {
-	l := logic.NewDeleteDeviceLogic(ctx, s.svcCtx)
-	return l.DeleteDevice(in)
+func (s *DeviceManageServer) CheckSession(ctx context.Context, in *devicemanagepb.CheckSessionRequest) (*devicemanagepb.Session, error) {
+	return logic.NewCheckSessionLogic(ctx, s.svcCtx).CheckSession(in)
+}
+
+func (s *DeviceManageServer) CloseSession(ctx context.Context, in *devicemanagepb.CloseSessionRequest) (*devicemanagepb.CloseSessionResponse, error) {
+	return logic.NewCloseSessionLogic(ctx, s.svcCtx).CloseSession(in)
+}
+
+func (s *DeviceManageServer) RevokeSession(ctx context.Context, in *devicemanagepb.DeviceRequest) (*devicemanagepb.Empty, error) {
+	return logic.NewRevokeSessionLogic(ctx, s.svcCtx).RevokeSession(in)
+}
+
+func (s *DeviceManageServer) ListSessions(ctx context.Context, in *devicemanagepb.Empty) (*devicemanagepb.SessionList, error) {
+	return logic.NewListSessionsLogic(ctx, s.svcCtx).ListSessions(in)
 }

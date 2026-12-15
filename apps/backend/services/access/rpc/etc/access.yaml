@@ -8,8 +8,6 @@ Etcd:
 Middlewares:
   StatConf:
     IgnoreContentMethods: [/access.Access/Login]
-LoginRedis:
-  Addr: 127.0.0.1:26379
 DeviceManageRPC:
   Endpoints: [127.0.0.1:18082]
   NonBlock: true

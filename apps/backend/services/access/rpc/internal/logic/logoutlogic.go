@@ -22,12 +22,12 @@ func (l *LogoutLogic) Logout(_ *accesspb.LogoutRequest) (*accesspb.EmptyResponse
 	if !ok {
 		return &accesspb.EmptyResponse{Code: 100006, Message: "未认证或凭据无效"}, nil
 	}
-	deleted, err := l.svcCtx.LoginModel.DeleteLogin(l.ctx, identity.DeviceID, identity.AccessKey())
+	closed, err := l.svcCtx.Sessions.CloseSession(l.ctx, identity.DeviceID, identity.AccessKey())
 	if err != nil {
 		code, message := storageFailure(err)
 		return &accesspb.EmptyResponse{Code: code, Message: message}, nil
 	}
-	if !deleted {
+	if !closed {
 		return &accesspb.EmptyResponse{Code: 100006, Message: "未认证或凭据无效"}, nil
 	}
 	return &accesspb.EmptyResponse{Message: "success"}, nil
