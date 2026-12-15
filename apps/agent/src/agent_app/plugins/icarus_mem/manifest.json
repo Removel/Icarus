@@ -10,7 +10,7 @@
   "provided_capabilities": [],
   "provided_tools": [],
   "published_events": ["context.region_updated", "task.context_input"],
-  "consumed_events": ["input.user_input", "task.context_input_result"],
+  "consumed_events": ["input.user_input", "input.finished", "task.context_input_result"],
   "state_scopes": [],
   "tier": "core",
   "required_config": []

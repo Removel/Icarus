@@ -202,3 +202,60 @@ def test_session_uses_current_channel_and_stops_recalling_after_revocation(tmp_p
             assert [p["channel_id"] for p in payloads] == [str(CHANNEL), str(UUID(int=2))]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("case", ["steer", "cancel", "timeout"])
+def test_inflight_recall_stays_with_its_task(tmp_path, monkeypatch, case):
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    release = asyncio.Event()
+
+    async def respond(payload):
+        if payload["query"] == "first":
+            started.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                # Simulate a backend that still returns data after cancellation.
+                cancelled.set()
+                await release.wait()
+        else:
+            release.set()
+        return await _hit(payload)
+
+    async def run():
+        timeout = 0.35 if case == "timeout" else 5
+        async with _session(
+            tmp_path, monkeypatch, respond=respond, recall_timeout_seconds=timeout,
+        ) as (api, llm, payloads):
+            try:
+                first = await api.submit(tmp_path, SESSION, "first", submission_id="1")
+                await asyncio.wait_for(started.wait(), 2)
+                if case == "steer":
+                    result = await api.steer_task(tmp_path, SESSION, first.task_id, "also verify version")
+                    assert result.status == "accepted"
+                    release.set()
+                elif case == "cancel":
+                    result = await api.cancel_task(tmp_path, SESSION, first.task_id)
+                    assert result.status == "accepted"
+                if case != "steer":
+                    await asyncio.wait_for(cancelled.wait(), 2)
+                expected = "cancelled" if case == "cancel" else "completed"
+                await _wait_for_task(api, tmp_path, first.task_id, expected)
+                await _submit(api, tmp_path, "second")
+            finally:
+                release.set()
+
+        assert [p["query"] for p in payloads] == ["first", "second"]
+        assert payloads[1]["mode"] == ("bootstrap" if case == "cancel" else "turn")
+        assert len(llm.calls) == (1 if case == "cancel" else 2)
+        if case == "steer":
+            prompt = llm.calls[0][0][-1].content[0].text
+            assert "also verify version" in prompt and "first memory" in prompt
+            assert prompt.count("<memory_context>") == 1
+        elif case == "timeout":
+            assert "<memory_context>" not in llm.calls[0][0][-1].content[0].text
+        prompt = llm.calls[-1][0][-1].content[0].text
+        assert "second memory" in prompt and "first memory" not in prompt
+
+    asyncio.run(run())
