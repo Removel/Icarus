@@ -4,6 +4,7 @@
 from dataclasses import dataclass
 import json
 from typing import Any
+from uuid import UUID
 
 from icarus.core.tools.result_budget import conservative_token_count
 
@@ -29,6 +30,25 @@ _END = "\n</memory_context>"
 class MemoryContext:
     content: str = ""
     omitted_count: int = 0 # 服务返回的有效召回条目中，有多少条因为上下文预算不够而没有渲染注入到上下文中
+    # 真正渲染进 selected 的条目 ID，按首次出现顺序。未进入 selected 的条目不在其中。
+    delivered_memory_ids: tuple[str, ...] = ()
+
+
+def memory_ref_id(ref: object) -> str | None:
+    """Return the canonical UUID of a valid kind:UUID reference."""
+
+    if not isinstance(ref, str):
+        return None
+    kind, separator, value = ref.partition(":")
+    if not separator or not kind:
+        return None
+    try:
+        parsed = UUID(value)
+    except (ValueError, AttributeError, TypeError):
+        return None
+    if not parsed.int or str(parsed) != value:
+        return None
+    return value
 
 
 def _serialize(value: object) -> str:
@@ -99,4 +119,13 @@ def render_memory_context(
             break
         selected.append(bounded)
         content = candidate
-    return MemoryContext(content, omitted_count=len(items) - len(selected))
+    delivered: list[str] = []
+    for item in selected:
+        value = memory_ref_id(item.get("ref"))
+        if value is not None and value not in delivered:
+            delivered.append(value)
+    return MemoryContext(
+        content,
+        omitted_count=len(items) - len(selected),
+        delivered_memory_ids=tuple(delivered),
+    )

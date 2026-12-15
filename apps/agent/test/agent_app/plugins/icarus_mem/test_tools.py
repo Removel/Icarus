@@ -6,7 +6,11 @@ from uuid import UUID
 import httpx
 import pytest
 
-from agent_app.contracts.memory import MemoryChannelBinding
+from agent_app.contracts.memory import (
+    MemoryChannelBinding,
+    MemoryEvidence,
+    MemoryForkSession,
+)
 from agent_app.plugins.icarus_mem.client import IcarusMemClient
 from agent_app.plugins.icarus_mem.config import PluginConfig
 from agent_app.plugins.icarus_mem.plugin import IcarusMemPlugin
@@ -157,3 +161,64 @@ def test_relation_edit_verifies_both_endpoints_and_category(memory):
     assert call("rela_update", **args).success
     assert requests[-1].url.path == f"/api/app/links/{LINK}"
     assert set(json.loads(requests[-1].content)) == {"description", "source", "source_ref"}
+
+
+def test_search_and_read_keep_delivered_ids_in_metadata_only(memory):
+    _, call, _, replies = memory
+    replies.extend([
+        {"items": [row("rule", RULE), row("rule", DOC)]},
+        {"items": [row("rule", RULE)]},
+    ])
+    search = call("memory_recall", query="C21")
+    assert search.metadata["delivered_memory_ids"] == [RULE, DOC]
+    assert "channel" not in json.dumps(search.output)
+    read = call("memory_read", ref=RULE_REF)
+    assert read.metadata["delivered_memory_ids"] == [RULE]
+
+
+def _fork_session() -> MemoryForkSession:
+    return MemoryForkSession(evidence=MemoryEvidence(
+        task_id="original-task", channel_id=UUID(CHANNEL),
+        inputs=(("event-1", "use C21"),), messages=(),
+    ))
+
+
+def test_fork_write_closes_after_an_unknown_receipt_and_never_replays(memory):
+    plugin, _, requests, replies = memory
+    session = _fork_session()
+    tools = {tool.definition.name: tool for tool in plugin.fork_tools(session)}
+    first = {"evidence": "use C21", "records": [{"key": "r", "kind": "rule", "content": "use C21"}]}
+    second = {"evidence": "use C21", "records": [{"key": "s", "kind": "rule", "content": "use D22"}]}
+    replies.append({"code": 900005, "error": {
+        "stage": "sync_graph", "pg_outcome": "committed", "graph_outcome": "unknown",
+    }})
+    result = asyncio.run(tools["memory_remember"].ainvoke(first, task_id="ignored"))
+    assert not result.success and result.output["graph_outcome"] == "unknown"
+    blocked = asyncio.run(tools["memory_remember"].ainvoke(second, task_id="ignored"))
+    assert blocked.error == "write_closed"
+    assert len(requests) == 1
+
+
+def test_fork_write_rejects_a_repeated_identical_attempt(memory):
+    plugin, _, requests, replies = memory
+    session = _fork_session()
+    tool = {item.definition.name: item for item in plugin.fork_tools(session)}["memory_remember"]
+    args = {"evidence": "use C21", "records": [{"key": "r", "kind": "rule", "content": "use C21"}]}
+    replies.append({"rules": [{"ref": "r", "memory_id": str(UUID(int=9))}]})
+    assert asyncio.run(tool.ainvoke(args, task_id="ignored")).success
+    assert asyncio.run(tool.ainvoke(args, task_id="ignored")).error == "duplicate_write"
+    assert len(requests) == 1
+
+
+def test_fork_tools_stop_when_the_original_channel_changed(memory):
+    plugin, _, requests, replies = memory
+    session = _fork_session()
+    tool = {item.definition.name: item for item in plugin.fork_tools(session)}["memory_recall"]
+
+    async def changed(identity):
+        return MemoryChannelBinding(UUID(int=2))
+
+    plugin.resolve_binding = changed
+    assert asyncio.run(tool.ainvoke({"query": "C21"}, task_id="ignored")).error == "channel_changed"
+    assert session.aborted is True
+    assert requests == []

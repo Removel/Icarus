@@ -15,13 +15,24 @@ from icarus.core.tools.result_budget import preview_json_value
 from .access import Access, MemoryDenied, split_ref
 from .arguments import Archive, Evidence, KnowledgeRecord, Recall, Relation, Remember
 from .client import QueryEmbeddingError
-from .context import memory_items
+from .context import memory_items, memory_ref_id
 
 
 _GROUP = {"event": "events", "rule": "rules", "entity": "entities", "attribute": "entities"}
 _MAX_FILE_BYTES = 50 << 20  # Default wiki.max_file_bytes in Icarus-mem.
 # Leave room in the tool result for the document metadata and its reference.
 _KNOWLEDGE_CONTENT_TOKENS = 12_000
+
+
+def _delivered_ids(items: list[dict]) -> list[str]:
+    """References the model can still see, kept outside the model-visible output."""
+
+    ids: list[str] = []
+    for item in items:
+        value = memory_ref_id(item.get("ref"))
+        if value is not None and value not in ids:
+            ids.append(value)
+    return ids
 
 
 async def search(access: Access, args: Recall) -> ToolExecutionResult:
@@ -33,7 +44,11 @@ async def search(access: Access, args: Recall) -> ToolExecutionResult:
         channel = await access.check()
         rows = await access.client.search(channel, args.query, mode="keyword", top_k=args.top_k, kinds=args.kinds)
         keyword_only = True
-    return ToolExecutionResult(True, {"keyword_only": keyword_only, "items": memory_items(rows)})
+    items = memory_items(rows)
+    return ToolExecutionResult(
+        True, {"keyword_only": keyword_only, "items": items},
+        metadata={"delivered_memory_ids": _delivered_ids(items)},
+    )
 
 
 async def read(access: Access, ref: str) -> ToolExecutionResult:
@@ -46,7 +61,9 @@ async def read(access: Access, ref: str) -> ToolExecutionResult:
         item["content"], item["truncated"] = preview_json_value(
             content, max_tokens=_KNOWLEDGE_CONTENT_TOKENS, omission_marker="document excerpt",
         )
-    return ToolExecutionResult(True, item)
+    return ToolExecutionResult(
+        True, item, metadata={"delivered_memory_ids": _delivered_ids([item])},
+    )
 
 
 @dataclass(frozen=True)

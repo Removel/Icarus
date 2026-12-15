@@ -16,9 +16,10 @@ def create_plugin(plugin_id, workspace_path, session_id, config, required_capabi
     if settings.endpoint is not None:
         # Automatic recall and tool calls enforce their own end-to-end deadlines.
         client = IcarusMemClient(AsyncClient(base_url=str(settings.endpoint), timeout=None))
-    # 会话应用层提供可信频道绑定查询。
+    # 会话应用层提供可信频道绑定查询并接收本轮交付事实。
     return PluginRegistration(plugin=IcarusMemPlugin(
         plugin_id, identity=config["identity"], client=client,
         config=settings,
         resolve_binding=config.get("resolve_binding"), logger=logger,
+        turn_observer=config.get("turn_observer"),
     ))

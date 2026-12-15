@@ -8,6 +8,10 @@ from agent_app.plugins.icarus_mem.context import render_memory_context
 from icarus.core.tools.result_budget import conservative_token_count
 
 
+FIRST = "019b6fc0-0000-7000-8000-000000000011"
+SECOND = "019b6fc0-0000-7000-8000-000000000012"
+
+
 def _rule(record_id, content):
     return {
         "memory": {"id": record_id, "kind": "rule", "source": "observed"},
@@ -84,3 +88,24 @@ def test_large_attribute_and_tags_do_not_crowd_out_following_entries():
     assert attribute["truncated"] and attribute["attr_value"].startswith('{"steps":')
     assert knowledge["truncated"] and knowledge["description"] == "发布步骤"
     assert last["content"] == "last"
+
+
+def test_delivered_ids_only_cover_rendered_and_valid_references():
+    context = render_memory_context([
+        _rule(FIRST, "first"),
+        _rule("not-a-uuid", "invalid"),
+        _rule(SECOND, "second"),
+    ])
+    assert context.delivered_memory_ids == (FIRST, SECOND)
+    rendered = _items(context)
+    assert [item["ref"] for item in rendered] == [f"rule:{FIRST}", "rule:not-a-uuid", f"rule:{SECOND}"]
+
+    config = PluginConfig(recall_context_tokens=200, recall_item_tokens=200)
+    omitted = render_memory_context([_rule(FIRST, "first")], config=config)
+    assert omitted.content == "" and omitted.omitted_count == 1
+    assert omitted.delivered_memory_ids == ()
+
+
+def test_delivered_ids_keep_first_occurrence_order():
+    context = render_memory_context([_rule(SECOND, "second"), _rule(FIRST, "first")])
+    assert context.delivered_memory_ids == (SECOND, FIRST)

@@ -82,6 +82,16 @@ class IcarusMemClient:
             raise IcarusMemReadError("Invalid knowledge content")
         return data["content"]
 
+    async def report_usage(self, memory_ids: list[str]) -> list[dict[str, Any]]:
+        """Report one batch once and verify every requested ID is acknowledged."""
+
+        data = await self._read("POST", "memories/usage", json={"memory_ids": memory_ids})
+        rows = _items(data)
+        received = [row.get("memory_id") for row in rows]
+        if len(received) != len(set(memory_ids)) or set(received) != set(memory_ids):
+            raise IcarusMemReadError("Memory usage receipt does not match the request")
+        return rows
+
     async def write(self, method: str, path: str, body: dict, *, files: dict | None = None) -> dict:
         # A non-2xx response can still confirm a database commit. Never replay a write.
         url = "/api/app/" + path
