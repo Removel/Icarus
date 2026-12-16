@@ -6,17 +6,22 @@ type (
 		Password   string `json:"password,optional" validate:"required"`
 		DeviceID   string `json:"device_id,optional" validate:"omitempty,uuid4_rfc4122"`
 		DeviceName string `json:"device_name,optional" validate:"omitempty,notblank,max=128"`
+		LocalAgent *bool  `json:"local_agent,optional" validate:"required"`
 	}
 	RevokeLoginRequest {
 		DeviceID string `path:"device_id" validate:"required,uuid4_rfc4122"`
 	}
 	LoginResult {
-		DeviceID  string `json:"device_id"`
-		AccessKey string `json:"access_key"`
+		DeviceID     string `json:"device_id"`
+		AccessKey    string `json:"access_key"`
+		AllowControl bool   `json:"allow_control"`
+		LocalAgent   bool   `json:"local_agent"`
 	}
 	LoginInfo {
-		DeviceID  string `json:"device_id"`
-		IsCurrent bool   `json:"is_current"`
+		DeviceID     string `json:"device_id"`
+		IsCurrent    bool   `json:"is_current"`
+		AllowControl bool   `json:"allow_control"`
+		LocalAgent   bool   `json:"local_agent"`
 	}
 	LoginList {
 		Items []LoginInfo `json:"items"`

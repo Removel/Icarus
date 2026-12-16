@@ -24,14 +24,15 @@ func NewRevokeLoginLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Revok
 }
 
 func (l *RevokeLoginLogic) RevokeLogin(in *accesspb.RevokeLoginRequest) (*accesspb.EmptyResponse, error) {
-	if _, ok := common.LoginFromContext(l.ctx); !ok {
+	current, ok := common.LoginFromContext(l.ctx)
+	if !ok || !current.AllowControl {
 		return &accesspb.EmptyResponse{Code: 100007, Message: "无权执行此操作"}, nil
 	}
 	if err := loginValidator.Struct(in); err != nil {
 		code, message := common.ValidationFailure(err)
 		return &accesspb.EmptyResponse{Code: code, Message: message}, nil
 	}
-	if err := l.svcCtx.LoginModel.RevokeLogin(l.ctx, in.DeviceId); err != nil {
+	if err := l.svcCtx.Sessions.RevokeSession(l.ctx, in.DeviceId); err != nil {
 		code, message := storageFailure(err)
 		return &accesspb.EmptyResponse{Code: code, Message: message}, nil
 	}

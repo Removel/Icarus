@@ -56,7 +56,11 @@ func internalAuth(keys common.ServiceKeys) grpc.UnaryServerInterceptor {
 		}
 		expected := keys.Manager
 		switch info.FullMethod {
-		case devicemanagepb.DeviceManage_RegisterDevice_FullMethodName, devicemanagepb.DeviceManage_DeleteDevice_FullMethodName:
+		case devicemanagepb.DeviceManage_OpenSession_FullMethodName,
+			devicemanagepb.DeviceManage_CheckSession_FullMethodName,
+			devicemanagepb.DeviceManage_CloseSession_FullMethodName,
+			devicemanagepb.DeviceManage_RevokeSession_FullMethodName,
+			devicemanagepb.DeviceManage_ListSessions_FullMethodName:
 			expected = keys.Access
 		}
 		if err := keys.Check(ctx, expected); err != nil {

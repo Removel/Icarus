@@ -16,6 +16,7 @@ message LoginRequest {
   string password = 2;
   string device_id = 3;
   string device_name = 4;
+  optional bool local_agent = 5;
 }
 
 // 认证凭据仅通过 gRPC Metadata 传递。
@@ -36,13 +37,17 @@ message RevokeLoginRequest {
 message LoginResult {
   string access_key = 1;
   reserved 2;
-  string device_id = 3; // 仅 User 登录返回。
+  string device_id = 3;
+  bool allow_control = 4;
+  bool local_agent = 5;
 }
 
 message LoginInfo {
   reserved 1, 2, 4;
   string device_id = 3;
   bool is_current = 5;
+  bool allow_control = 6;
+  bool local_agent = 7;
 }
 
 message LoginList {
@@ -68,4 +73,7 @@ message EmptyResponse {
 
 // 凭据仅通过 Metadata 传递，校验结果由 gRPC 状态表示。
 message CheckLoginRequest {}
-message CheckLoginResponse {}
+message CheckLoginResponse {
+  bool allow_control = 1;
+  bool local_agent = 2;
+}

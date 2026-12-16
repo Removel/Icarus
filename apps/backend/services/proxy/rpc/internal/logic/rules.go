@@ -18,9 +18,12 @@ func requireUser(ctx context.Context, client access.Access) error {
 	for _, key := range []string{"authorization", "x-device-id"} {
 		md.Set(key, metadata.ValueFromIncomingContext(ctx, key)...)
 	}
-	_, err := client.CheckLogin(metadata.NewOutgoingContext(ctx, md), &access.CheckLoginRequest{})
+	identity, err := client.CheckLogin(metadata.NewOutgoingContext(ctx, md), &access.CheckLoginRequest{})
 	switch status.Code(err) {
 	case codes.OK:
+		if !identity.GetAllowControl() {
+			return status.Error(codes.PermissionDenied, "设备未开放控制权限")
+		}
 		return nil
 	case codes.Unauthenticated:
 		return status.Error(codes.Unauthenticated, "身份认证失败")

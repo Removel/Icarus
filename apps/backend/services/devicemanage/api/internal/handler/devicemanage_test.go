@@ -23,35 +23,37 @@ import (
 
 const id = "550e8400-e29b-41d4-a716-446655440000"
 
-type auth struct {
-	access.Access
-}
+type auth struct{ access.Access }
 
 func (a *auth) CheckLogin(ctx context.Context, _ *access.CheckLoginRequest, _ ...grpc.CallOption) (*access.CheckLoginResponse, error) {
 	md, _ := metadata.FromOutgoingContext(ctx)
 	if len(md.Get("authorization")) != 1 || len(md.Get("x-device-id")) != 1 {
 		return nil, status.Error(codes.Unauthenticated, "未登录")
 	}
-	if md.Get("authorization")[0] != "Bearer user" {
+	switch md.Get("authorization")[0] {
+	case "Bearer user":
+		return &access.CheckLoginResponse{AllowControl: true, LocalAgent: true}, nil
+	case "Bearer blocked":
+		return &access.CheckLoginResponse{AllowControl: false, LocalAgent: true}, nil
+	default:
 		return nil, status.Error(codes.Unauthenticated, "登录态无效")
 	}
-	return &access.CheckLoginResponse{}, nil
 }
 
 type manager struct {
 	dm.DeviceManage
-	issueErr error
+	permissions *dm.UpdatePermissionsRequest
 }
 
 func (m *manager) ListDevices(context.Context, *dm.Empty, ...grpc.CallOption) (*dm.DeviceList, error) {
-	return &dm.DeviceList{Items: []*dm.Device{{DeviceId: id, DeviceName: "电脑"}}}, nil
+	return &dm.DeviceList{Items: []*dm.Device{{DeviceId: id, DeviceName: "电脑", AllowControl: true}}}, nil
 }
 
 func (m *manager) GetDevice(_ context.Context, req *dm.DeviceRequest, _ ...grpc.CallOption) (*dm.Device, error) {
 	if req.DeviceId != id {
 		return nil, status.Error(codes.NotFound, "设备不存在")
 	}
-	return &dm.Device{DeviceId: id, DeviceName: "电脑", ServicePaired: true, UserLastLoginAt: "2026-12-15T08:00:00Z"}, nil
+	return &dm.Device{DeviceId: id, DeviceName: "电脑", AllowControl: true, LocalAgent: true, UserLastLoginAt: "2026-12-15T08:00:00Z"}, nil
 }
 
 func (m *manager) UpdateDevice(_ context.Context, req *dm.UpdateRequest, _ ...grpc.CallOption) (*dm.Empty, error) {
@@ -61,36 +63,8 @@ func (m *manager) UpdateDevice(_ context.Context, req *dm.UpdateRequest, _ ...gr
 	return &dm.Empty{}, nil
 }
 
-func (m *manager) Pair(_ context.Context, req *dm.PairRequest, _ ...grpc.CallOption) (*dm.PairResult, error) {
-	if req.PairCode != "012345" {
-		return nil, status.Error(codes.Unauthenticated, "配对码错误")
-	}
-	if req.DeviceId == id {
-		return nil, status.Error(codes.AlreadyExists, "设备已配对")
-	}
-	if req.DeviceName != "电脑" {
-		return nil, status.Error(codes.InvalidArgument, "设备名称错误")
-	}
-	return &dm.PairResult{DeviceId: id}, nil
-}
-
-func TestAlreadyPairedResponse(t *testing.T) {
-	h := routes(t, &auth{}, &manager{})
-	req := httptest.NewRequest("POST", "/device/pair", strings.NewReader(`{"pair_code":"012345","device_id":"`+id+`"}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	var res struct {
-		Code    int
-		Message string
-		Data    json.RawMessage
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || w.Code != 200 || res.Code != 300002 || res.Message != "设备已配对" || string(res.Data) != "null" {
-		t.Fatalf("重复配对响应不符：%s", w.Body.String())
-	}
-}
-
-func (m *manager) UnpairDevice(context.Context, *dm.DeviceRequest, ...grpc.CallOption) (*dm.Empty, error) {
+func (m *manager) UpdatePermissions(_ context.Context, req *dm.UpdatePermissionsRequest, _ ...grpc.CallOption) (*dm.Empty, error) {
+	m.permissions = req
 	return &dm.Empty{}, nil
 }
 
@@ -132,72 +106,45 @@ func TestManageAsUser(t *testing.T) {
 	h := routes(t, &auth{}, &manager{})
 	list := call(t, h, "GET", "/devices", "user", "", 0).(map[string]any)
 	items := list["items"].([]any)
-	if len(items) != 1 || items[0].(map[string]any)["service_paired"] != false {
-		t.Fatalf("未配对设备也应在列表中：%v", items)
+	if len(items) != 1 || items[0].(map[string]any)["allow_control"] != true || items[0].(map[string]any)["local_agent"] != false {
+		t.Fatalf("设备权限字段不符：%v", items)
 	}
 	call(t, h, "GET", "/devices", "invalid", "", 100006)
+	call(t, h, "GET", "/devices", "blocked", "", 100007)
 	call(t, h, "GET", "/devices", "", "", 100006)
 	call(t, h, "GET", "/devices/bad", "user", "", 100001)
 }
 
-func TestDeviceDetailAndRename(t *testing.T) {
-	h := routes(t, &auth{}, &manager{})
+func TestDeviceDetailRenameAndPermissions(t *testing.T) {
+	m := new(manager)
+	h := routes(t, &auth{}, m)
 	path := "/devices/" + id
 	device := call(t, h, "GET", path, "user", "", 0).(map[string]any)
-	if device["device_id"] != id || device["device_name"] != "电脑" || device["service_paired"] != true || device["user_last_login_at"] != "2026-12-15T08:00:00Z" {
+	if device["device_id"] != id || device["device_name"] != "电脑" || device["allow_control"] != true || device["local_agent"] != true || device["user_last_login_at"] != "2026-12-15T08:00:00Z" {
 		t.Fatalf("设备详情不符：%v", device)
 	}
 	call(t, h, "GET", "/devices/550e8400-e29b-41d4-a716-446655440001", "user", "", 300001)
 	call(t, h, "PUT", path, "user", `{"device_name":"新名称"}`, 0)
 	call(t, h, "PUT", path, "user", `{"device_name":"  "}`, 100002)
 	call(t, h, "PUT", path, "", `{"device_name":"新名称"}`, 100006)
-	call(t, h, "DELETE", path+"/pair", "", "", 100006)
+	call(t, h, "PUT", path+"/permissions", "user", `{"allow_control":false,"local_agent":true}`, 0)
+	if m.permissions == nil || m.permissions.DeviceId != id || m.permissions.AllowControl || !m.permissions.LocalAgent {
+		t.Fatalf("权限更新参数错误：%v", m.permissions)
+	}
+	call(t, h, "PUT", path+"/permissions", "user", `{"allow_control":false}`, 100002)
+	call(t, h, "PUT", path+"/permissions", "blocked", `{"allow_control":true,"local_agent":true}`, 100007)
 }
 
-func TestDevicePair(t *testing.T) {
+func TestPairRoutesRemoved(t *testing.T) {
 	h := routes(t, &auth{}, &manager{})
-	req := httptest.NewRequest("POST", "/device/pair", strings.NewReader(`{"pair_code":"012345","device_name":"电脑"}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	var res struct {
-		Data map[string]string `json:"data"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || len(res.Data) != 1 || res.Data["device_id"] != id {
-		t.Fatalf("配对只返回 ID：%s", w.Body.String())
-	}
-	call(t, h, "DELETE", "/devices/"+id+"/pair", "user", "", 0)
-}
-
-func (m *manager) IssuePairCode(context.Context, *dm.Empty, ...grpc.CallOption) (*dm.PairCode, error) {
-	if m.issueErr != nil {
-		return nil, m.issueErr
-	}
-	return &dm.PairCode{PairCode: "012345", ExpiresIn: 300}, nil
-}
-
-func TestIssuePairCode(t *testing.T) {
-	m := &manager{}
-	h := routes(t, &auth{}, m)
-	data := call(t, h, "POST", "/device/pair-code", "user", "", 0).(map[string]any)
-	if data["pair_code"] != "012345" || data["expires_in"] != float64(300) {
-		t.Fatalf("配对码或有效期不符：%v", data)
-	}
-	m.issueErr = status.Error(codes.Internal, "存储错误")
-	call(t, h, "POST", "/device/pair-code", "user", "", 900004)
-}
-
-func TestInvalidPairCodeMessage(t *testing.T) {
-	h := routes(t, &auth{}, &manager{})
-	req := httptest.NewRequest("POST", "/device/pair", strings.NewReader(`{"pair_code":"987654"}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	var res struct {
-		Code    int
-		Message string
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.Code != 100006 || res.Message != "配对码无效或已过期" {
-		t.Fatalf("配对码失效提示不符：%s", w.Body.String())
+	for _, tc := range []struct{ method, path string }{
+		{"POST", "/device/pair-code"}, {"POST", "/device/pair"}, {"DELETE", "/devices/" + id + "/pair"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("旧配对路由 %s %s 应返回 404，实际 %d", tc.method, tc.path, w.Code)
+		}
 	}
 }

@@ -25,5 +25,6 @@ func (l *LoginLogic) Login(req *types.LoginRequest) (*types.LoginResponse, error
 		Password:   req.Password,
 		DeviceId:   strings.ToLower(req.DeviceID),
 		DeviceName: req.DeviceName,
+		LocalAgent: req.LocalAgent,
 	}))
 }

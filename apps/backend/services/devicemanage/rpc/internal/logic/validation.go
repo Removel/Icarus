@@ -1,6 +1,7 @@
 package logic
 
 import (
+	"encoding/hex"
 	"strings"
 	"unicode/utf8"
 
@@ -31,4 +32,12 @@ func initialName(raw string) (string, error) {
 		return "未命名设备", nil
 	}
 	return deviceName(raw)
+}
+
+func sessionHash(raw string) error {
+	decoded, err := hex.DecodeString(raw)
+	if err != nil || len(decoded) != 32 {
+		return status.Error(codes.InvalidArgument, "访问凭据摘要无效")
+	}
+	return nil
 }

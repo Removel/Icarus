@@ -14,28 +14,29 @@ import (
 )
 
 type (
-	Device                 = devicemanagepb.Device
-	DeviceList             = devicemanagepb.DeviceList
-	DeviceRequest          = devicemanagepb.DeviceRequest
-	Empty                  = devicemanagepb.Empty
-	PairCode               = devicemanagepb.PairCode
-	PairRequest            = devicemanagepb.PairRequest
-	PairResult             = devicemanagepb.PairResult
-	RegisterDeviceRequest  = devicemanagepb.RegisterDeviceRequest
-	RegisterDeviceResponse = devicemanagepb.RegisterDeviceResponse
-	UpdateRequest          = devicemanagepb.UpdateRequest
+	Device                   = devicemanagepb.Device
+	DeviceList               = devicemanagepb.DeviceList
+	DeviceRequest            = devicemanagepb.DeviceRequest
+	Empty                    = devicemanagepb.Empty
+	UpdateRequest            = devicemanagepb.UpdateRequest
+	UpdatePermissionsRequest = devicemanagepb.UpdatePermissionsRequest
+	OpenSessionRequest       = devicemanagepb.OpenSessionRequest
+	CheckSessionRequest      = devicemanagepb.CheckSessionRequest
+	CloseSessionRequest      = devicemanagepb.CloseSessionRequest
+	CloseSessionResponse     = devicemanagepb.CloseSessionResponse
+	Session                  = devicemanagepb.Session
+	SessionList              = devicemanagepb.SessionList
 
 	DeviceManage interface {
-		IssuePairCode(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*PairCode, error)
-		Pair(ctx context.Context, in *PairRequest, opts ...grpc.CallOption) (*PairResult, error)
 		ListDevices(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*DeviceList, error)
 		GetDevice(ctx context.Context, in *DeviceRequest, opts ...grpc.CallOption) (*Device, error)
 		UpdateDevice(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (*Empty, error)
-		UnpairDevice(ctx context.Context, in *DeviceRequest, opts ...grpc.CallOption) (*Empty, error)
-		// 仅 Access 在用户通过账号校验后调用，登记设备不建立服务配对。
-		RegisterDevice(ctx context.Context, in *RegisterDeviceRequest, opts ...grpc.CallOption) (*RegisterDeviceResponse, error)
-		// 仅 Access 可清理首次登录写入失败后未再使用的设备。
-		DeleteDevice(ctx context.Context, in *DeviceRequest, opts ...grpc.CallOption) (*Empty, error)
+		UpdatePermissions(ctx context.Context, in *UpdatePermissionsRequest, opts ...grpc.CallOption) (*Empty, error)
+		OpenSession(ctx context.Context, in *OpenSessionRequest, opts ...grpc.CallOption) (*Session, error)
+		CheckSession(ctx context.Context, in *CheckSessionRequest, opts ...grpc.CallOption) (*Session, error)
+		CloseSession(ctx context.Context, in *CloseSessionRequest, opts ...grpc.CallOption) (*CloseSessionResponse, error)
+		RevokeSession(ctx context.Context, in *DeviceRequest, opts ...grpc.CallOption) (*Empty, error)
+		ListSessions(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*SessionList, error)
 	}
 
 	defaultDeviceManage struct {
@@ -44,49 +45,41 @@ type (
 )
 
 func NewDeviceManage(cli zrpc.Client) DeviceManage {
-	return &defaultDeviceManage{
-		cli: cli,
-	}
-}
-
-func (m *defaultDeviceManage) IssuePairCode(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*PairCode, error) {
-	client := devicemanagepb.NewDeviceManageClient(m.cli.Conn())
-	return client.IssuePairCode(ctx, in, opts...)
-}
-
-func (m *defaultDeviceManage) Pair(ctx context.Context, in *PairRequest, opts ...grpc.CallOption) (*PairResult, error) {
-	client := devicemanagepb.NewDeviceManageClient(m.cli.Conn())
-	return client.Pair(ctx, in, opts...)
+	return &defaultDeviceManage{cli: cli}
 }
 
 func (m *defaultDeviceManage) ListDevices(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*DeviceList, error) {
-	client := devicemanagepb.NewDeviceManageClient(m.cli.Conn())
-	return client.ListDevices(ctx, in, opts...)
+	return devicemanagepb.NewDeviceManageClient(m.cli.Conn()).ListDevices(ctx, in, opts...)
 }
 
 func (m *defaultDeviceManage) GetDevice(ctx context.Context, in *DeviceRequest, opts ...grpc.CallOption) (*Device, error) {
-	client := devicemanagepb.NewDeviceManageClient(m.cli.Conn())
-	return client.GetDevice(ctx, in, opts...)
+	return devicemanagepb.NewDeviceManageClient(m.cli.Conn()).GetDevice(ctx, in, opts...)
 }
 
 func (m *defaultDeviceManage) UpdateDevice(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (*Empty, error) {
-	client := devicemanagepb.NewDeviceManageClient(m.cli.Conn())
-	return client.UpdateDevice(ctx, in, opts...)
+	return devicemanagepb.NewDeviceManageClient(m.cli.Conn()).UpdateDevice(ctx, in, opts...)
 }
 
-func (m *defaultDeviceManage) UnpairDevice(ctx context.Context, in *DeviceRequest, opts ...grpc.CallOption) (*Empty, error) {
-	client := devicemanagepb.NewDeviceManageClient(m.cli.Conn())
-	return client.UnpairDevice(ctx, in, opts...)
+func (m *defaultDeviceManage) UpdatePermissions(ctx context.Context, in *UpdatePermissionsRequest, opts ...grpc.CallOption) (*Empty, error) {
+	return devicemanagepb.NewDeviceManageClient(m.cli.Conn()).UpdatePermissions(ctx, in, opts...)
 }
 
-// 仅 Access 在用户通过账号校验后调用，登记设备不建立服务配对。
-func (m *defaultDeviceManage) RegisterDevice(ctx context.Context, in *RegisterDeviceRequest, opts ...grpc.CallOption) (*RegisterDeviceResponse, error) {
-	client := devicemanagepb.NewDeviceManageClient(m.cli.Conn())
-	return client.RegisterDevice(ctx, in, opts...)
+func (m *defaultDeviceManage) OpenSession(ctx context.Context, in *OpenSessionRequest, opts ...grpc.CallOption) (*Session, error) {
+	return devicemanagepb.NewDeviceManageClient(m.cli.Conn()).OpenSession(ctx, in, opts...)
 }
 
-// 仅 Access 可清理首次登录写入失败后未再使用的设备。
-func (m *defaultDeviceManage) DeleteDevice(ctx context.Context, in *DeviceRequest, opts ...grpc.CallOption) (*Empty, error) {
-	client := devicemanagepb.NewDeviceManageClient(m.cli.Conn())
-	return client.DeleteDevice(ctx, in, opts...)
+func (m *defaultDeviceManage) CheckSession(ctx context.Context, in *CheckSessionRequest, opts ...grpc.CallOption) (*Session, error) {
+	return devicemanagepb.NewDeviceManageClient(m.cli.Conn()).CheckSession(ctx, in, opts...)
+}
+
+func (m *defaultDeviceManage) CloseSession(ctx context.Context, in *CloseSessionRequest, opts ...grpc.CallOption) (*CloseSessionResponse, error) {
+	return devicemanagepb.NewDeviceManageClient(m.cli.Conn()).CloseSession(ctx, in, opts...)
+}
+
+func (m *defaultDeviceManage) RevokeSession(ctx context.Context, in *DeviceRequest, opts ...grpc.CallOption) (*Empty, error) {
+	return devicemanagepb.NewDeviceManageClient(m.cli.Conn()).RevokeSession(ctx, in, opts...)
+}
+
+func (m *defaultDeviceManage) ListSessions(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*SessionList, error) {
+	return devicemanagepb.NewDeviceManageClient(m.cli.Conn()).ListSessions(ctx, in, opts...)
 }

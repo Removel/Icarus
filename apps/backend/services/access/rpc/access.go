@@ -37,7 +37,7 @@ func main() {
 			reflection.Register(grpcServer)
 		}
 	})
-	s.AddUnaryInterceptors(common.RequireLogin(ctx.LoginModel.CheckLogin, publicMethods...))
+	s.AddUnaryInterceptors(common.RequireLogin(ctx.Sessions.CheckLogin, publicMethods...))
 	defer s.Stop()
 
 	logx.Infof("%s zRPC %s", c.Name, c.ListenOn)

@@ -13,24 +13,9 @@ import (
 
 func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 	server.AddRoutes(
-		[]rest.Route{
-			{
-				Method:  http.MethodPost,
-				Path:    "/device/pair",
-				Handler: PairHandler(serverCtx),
-			},
-		},
-	)
-
-	server.AddRoutes(
 		rest.WithMiddlewares(
 			[]rest.Middleware{serverCtx.ForwardAuth},
 			[]rest.Route{
-				{
-					Method:  http.MethodPost,
-					Path:    "/device/pair-code",
-					Handler: IssuePairCodeHandler(serverCtx),
-				},
 				{
 					Method:  http.MethodGet,
 					Path:    "/devices",
@@ -47,9 +32,9 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Handler: UpdateDeviceHandler(serverCtx),
 				},
 				{
-					Method:  http.MethodDelete,
-					Path:    "/devices/:device_id/pair",
-					Handler: UnpairDeviceHandler(serverCtx),
+					Method:  http.MethodPut,
+					Path:    "/devices/:device_id/permissions",
+					Handler: UpdatePermissionsHandler(serverCtx),
 				},
 			}...,
 		),

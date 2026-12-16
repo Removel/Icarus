@@ -6,7 +6,8 @@ package types
 type Device struct {
 	DeviceID        string `json:"device_id"`
 	DeviceName      string `json:"device_name"`
-	ServicePaired   bool   `json:"service_paired"`
+	AllowControl    bool   `json:"allow_control"`
+	LocalAgent      bool   `json:"local_agent"`
 	UserLastLoginAt string `json:"user_last_login_at,omitempty"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
@@ -40,29 +41,10 @@ type Meta struct {
 	Message string `json:"message"`
 }
 
-type PairCode struct {
-	PairCode  string `json:"pair_code"`
-	ExpiresIn int32  `json:"expires_in"`
-}
-
-type PairCodeResponse struct {
-	Meta
-	Data *PairCode `json:"data"`
-}
-
-type PairRequest struct {
-	PairCode   string `json:"pair_code,optional" validate:"required,notblank"`
-	DeviceID   string `json:"device_id,optional" validate:"omitempty,uuid4_rfc4122"`
-	DeviceName string `json:"device_name,optional" validate:"omitempty,notblank,max=128"`
-}
-
-type PairResponse struct {
-	Meta
-	Data *PairResult `json:"data"`
-}
-
-type PairResult struct {
-	DeviceID string `json:"device_id"`
+type PermissionsRequest struct {
+	DeviceID     string `path:"device_id" validate:"required,uuid4_rfc4122"`
+	AllowControl *bool  `json:"allow_control,optional" validate:"required"`
+	LocalAgent   *bool  `json:"local_agent,optional" validate:"required"`
 }
 
 type UpdateRequest struct {

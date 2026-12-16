@@ -8,7 +8,6 @@ import (
 	"github.com/Removel/Icarus/apps/backend/services/access/rpc/internal/model"
 	"github.com/Removel/Icarus/apps/backend/services/devicemanage/rpc/devicemanage"
 
-	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 )
@@ -17,10 +16,9 @@ type ServiceContext struct {
 	Manager      devicemanage.DeviceManage
 	AccessRPCKey string
 	User         *model.User
-	LoginModel   *model.LoginModel
+	Sessions     *model.SessionModel
 
 	managerConn *grpc.ClientConn
-	redis       *redis.Client
 }
 
 func NewServiceContext(c config.Config) (*ServiceContext, error) {
@@ -36,18 +34,18 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	if err != nil {
 		return nil, err
 	}
-	cache := common.NewRedis(c.LoginRedis)
+	manager := devicemanage.NewDeviceManage(client)
 	return &ServiceContext{
-		Manager:      devicemanage.NewDeviceManage(client),
+		Manager:      manager,
 		AccessRPCKey: key,
 		User:         user,
-		LoginModel:   model.NewLoginModel(cache),
+		Sessions:     model.NewSessionModel(manager, key),
 		managerConn:  client.Conn(),
-		redis:        cache,
 	}, nil
 }
 
 func (s *ServiceContext) Close() {
-	s.redis.Close()
-	s.managerConn.Close()
+	if s.managerConn != nil {
+		s.managerConn.Close()
+	}
 }

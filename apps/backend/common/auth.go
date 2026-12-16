@@ -5,12 +5,18 @@ import (
 	"errors"
 )
 
-// ErrLoginExpired 表示设备已无登录记录，区别于记录存在但凭据不匹配。
-var ErrLoginExpired = errors.New("登录态已过期")
+var (
+	// ErrLoginExpired 表示设备没有仍未过期的登录会话。
+	ErrLoginExpired = errors.New("登录态已过期")
+	// ErrInvalidCredentials 表示会话存在，但请求凭据与当前凭据不匹配。
+	ErrInvalidCredentials = errors.New("未认证或凭据无效")
+)
 
 type LoginIdentity struct {
-	DeviceID  string
-	accessKey string
+	DeviceID     string
+	AllowControl bool
+	LocalAgent   bool
+	accessKey    string
 }
 
 // AccessKey 返回本次认证通过的凭据，用于退出时比对，私有字段不参与 JSON 序列化。

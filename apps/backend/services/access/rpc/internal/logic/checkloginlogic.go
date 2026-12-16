@@ -19,8 +19,9 @@ func NewCheckLoginLogic(ctx context.Context, _ *svc.ServiceContext) *CheckLoginL
 }
 
 func (l *CheckLoginLogic) CheckLogin(_ *accesspb.CheckLoginRequest) (*accesspb.CheckLoginResponse, error) {
-	if _, ok := common.LoginFromContext(l.ctx); !ok {
+	identity, ok := common.LoginFromContext(l.ctx)
+	if !ok {
 		return nil, status.Error(codes.Unauthenticated, "未认证或凭据无效")
 	}
-	return &accesspb.CheckLoginResponse{}, nil
+	return &accesspb.CheckLoginResponse{AllowControl: identity.AllowControl, LocalAgent: identity.LocalAgent}, nil
 }
