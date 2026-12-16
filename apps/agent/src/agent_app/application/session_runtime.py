@@ -299,6 +299,8 @@ class SessionRuntime(SessionHost):
                 memory=memory.plugin,
                 create_llm=agent.plugin.create_llm,
                 tool_policy=agent.plugin.tool_policy,
+                tool_registry=agent.plugin.tool_registry,
+                result_store=agent.plugin.tool_result_store,
             )
 
     def finish_memory_task(self, task_id: str, run_id: str | None, status: str) -> None:

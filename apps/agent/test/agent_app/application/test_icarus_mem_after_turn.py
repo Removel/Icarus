@@ -185,6 +185,25 @@ def _respond(path: str, body: dict, backend: MemoryBackend):
             "code": 0,
             "data": {"items": [{"memory_id": value} for value in body["memory_ids"]]},
         })
+    if path == "/api/app/memories/search/evolution":
+        return httpx.Response(200, json={"code": 0, "data": {
+            "root_id": body["memory_id"], "truncated": False,
+            "nodes": [{
+                "memory": {"id": body["memory_id"], "kind": "rule"},
+                "detail": {"memory_id": body["memory_id"], "content": "B17"},
+                "depth": 0,
+            }],
+            "edges": [],
+        }})
+    if path == "/api/app/memories/search/links":
+        return httpx.Response(200, json={"code": 0, "data": {
+            "anchor_kind": "memory", "anchor_id": body["anchor_id"], "truncated": False,
+            "neighbors": [], "edges": [],
+        }})
+    if path.startswith("/api/app/rules/"):
+        return httpx.Response(200, json={"code": 0, "data": {
+            "memory": {"id": path.rsplit("/", 1)[1], "kind": "rule", "status": "archived"},
+        }})
     if path == "/api/app/records":
         backend.writes.append(body)
         response = backend.write_response.pop(0) if isinstance(backend.write_response, list) else backend.write_response
@@ -300,9 +319,10 @@ def test_turn_feedback_and_fork_reuse_the_final_request_prefix(tmp_path, monkeyp
     )
     main = Script(streams=[
         _result_stream("c1", "memory_recall", {"query": "build"}),
-        _result_stream("c2", "tool_search", {"query": "icarus-mem"}),
-        _result_stream("c3", "tool_execute", {"name": "memory_read", "arguments": {"ref": f"rule:{B}"}}),
-        _result_stream("c4", "tool_execute", {"name": "memory_remember", "arguments": {
+        _result_stream("c2", "tool_search", {"query": "icarus-mem", "name": "memory_read"}),
+        _result_stream("c3", "tool_search", {"query": "icarus-mem", "name": "memory_remember"}),
+        _result_stream("c4", "tool_execute", {"name": "memory_read", "arguments": {"ref": f"rule:{B}"}}),
+        _result_stream("c5", "tool_execute", {"name": "memory_remember", "arguments": {
             "evidence": "use C21", "records": [{"key": "r", "kind": "rule", "content": "use C21"}],
         }}),
         _text_stream("final answer"),
@@ -328,7 +348,7 @@ def test_turn_feedback_and_fork_reuse_the_final_request_prefix(tmp_path, monkeyp
         assert [path for path, _ in backend.requests].count("/api/app/memories/usage") == 2
         assert backend.writes and backend.writes[0]["rules"][0]["source"] == "user_stated"
 
-        main_last = main.calls[4]
+        main_last = main.calls[5]
         fork_first = fork.calls[0]
         assert fork_first[1] == main_last[1]
         assert fork_first[0][:-2] == main_last[0]
@@ -336,7 +356,7 @@ def test_turn_feedback_and_fork_reuse_the_final_request_prefix(tmp_path, monkeyp
         assert fork_first[0][-1].role == "user"
         assert "background memory" in fork_first[0][-1].content[0].text
         assert "second answer" not in "".join(
-            part.text for message in main.calls[4][0] for part in message.content
+            part.text for message in main_last[0] for part in message.content
             if isinstance(part, TextPart)
         )
 
@@ -513,7 +533,7 @@ def test_switch_off_keeps_proactive_feedback_and_extraction(tmp_path, monkeypatc
     assert all(client.is_closed for client in clients)
 
 
-def test_fork_limits_tool_dispatch_and_verifies_original_evidence(tmp_path, monkeypatch):
+def test_fork_uses_full_session_tools_and_verifies_original_evidence(tmp_path, monkeypatch):
     backend = MemoryBackend(
         recalls=[[], []],
         records={str(OLD): _record_row(OLD, content="B17")},
@@ -521,8 +541,14 @@ def test_fork_limits_tool_dispatch_and_verifies_original_evidence(tmp_path, monk
     main = Script(streams=[_text_stream("old answer"), _text_stream("new answer")])
     fork = Script(streams=[
         _text_stream("first fork"),
-        _result_stream("f1", "bash", {"command": "touch fork-pwned"}),
-        _result_stream("f2", "tool_search", {"query": "icarus-mem"}),
+        _result_stream("f1", "write", {
+            "path": str(tmp_path / "fork-created.txt"), "content": "touched",
+        }),
+        _result_stream("s1", "tool_search", {"query": "icarus-mem", "name": "memory_read"}),
+        _result_stream("s2", "tool_search", {"query": "icarus-mem", "name": "memory_remember"}),
+        _result_stream("f2", "tool_execute", {
+            "name": "memory_read", "arguments": {"ref": f"rule:{OLD}", "include_history": True},
+        }),
         _result_stream("f3", "tool_execute", {"name": "memory_remember", "arguments": {
             "evidence": "old rule B17",
             "records": [{"key": "bad", "kind": "rule", "content": "bad"}],
@@ -535,13 +561,16 @@ def test_fork_limits_tool_dispatch_and_verifies_original_evidence(tmp_path, monk
                 "description": "用户将发布规则从 B17 改为 C21",
             }],
         }}),
-        _result_stream("f5", "tool_execute", {"name": "write", "arguments": {
-            "path": "fork-pwned.txt", "content": "x",
-        }}),
-        _result_stream("f6", "tool_execute", {"name": "memory_read", "arguments": {"ref": f"rule:{OLD}"}}),
         _text_stream("fork done"),
     ])
     api, clients, hooks = _session(tmp_path, monkeypatch, backend, main, fork, Binding())
+
+    def tool_result(call_id):
+        for messages, _ in fork.calls:
+            for message in messages:
+                if message.role == "tool" and message.tool_call_id == call_id:
+                    return json.loads(message.content[0].text)
+        raise AssertionError(f"Missing tool result: {call_id}")
 
     async def case() -> None:
         await _start(api, tmp_path, hooks)
@@ -550,21 +579,23 @@ def test_fork_limits_tool_dispatch_and_verifies_original_evidence(tmp_path, monk
         await _submit(api, tmp_path, "以后发布改用 C21")
         await _wait_until(lambda: len(fork.calls) == 8)
 
-        definitions = {definition.name for definition in fork.calls[1][1]}
-        assert {"bash", "write", "tool_search", "tool_execute"} <= definitions
-        assert not (tmp_path / "fork-pwned").exists()
-        assert not (tmp_path / "fork-pwned.txt").exists()
+        assert fork.calls[1][1] == main.calls[1][1]
+        written = tool_result("f1")
+        assert written["success"] is True
+        assert (tmp_path / "fork-created.txt").read_text(encoding="utf-8") == "touched"
 
-        direct = json.loads(fork.calls[2][0][-1].content[0].text)
-        assert direct["success"] is False
-        loaded = json.loads(fork.calls[3][0][-1].content[0].text)
-        assert loaded["success"] is True
-        bad = json.loads(fork.calls[4][0][-1].content[0].text)
+        for call_id, name in (("s1", "memory_read"), ("s2", "memory_remember")):
+            loaded = tool_result(call_id)
+            assert loaded["success"] is True
+            assert [tool["name"] for tool in loaded["output"]["tools"]] == [name]
+        history = tool_result("f2")
+        assert history["success"] is True
+        assert history["output"]["root_ref"] == f"rule:{OLD}"
+        assert history["output"]["items"][0]["ref"] == f"rule:{OLD}"
+        bad = tool_result("f3")
         assert bad["success"] is False and "evidence_unverified" in bad["error"]
-        not_loaded = json.loads(fork.calls[6][0][-1].content[0].text)
-        assert not_loaded["success"] is False
-        read = json.loads(fork.calls[7][0][-1].content[0].text)
-        assert read["success"] is True and read["output"]["ref"] == f"rule:{OLD}"
+        saved = tool_result("f4")
+        assert saved["success"] is True and saved["output"]["pg_outcome"] == "committed"
 
         assert len(backend.writes) == 1
         assert backend.writes[0]["links"] == [{

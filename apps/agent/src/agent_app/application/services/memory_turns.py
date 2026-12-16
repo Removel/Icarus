@@ -26,17 +26,20 @@ from icarus.core.tools.types import ToolExecutionResult
 if TYPE_CHECKING:
     from agent_app.plugins.icarus_mem.plugin import IcarusMemPlugin
     from icarus.core.llm import BaseLLM
-    from icarus.core.tools import ToolExecutionPolicy
+    from icarus.core.tools import ToolExecutionPolicy, ToolRegistry
+    from icarus.core.tools.result_store import ToolResultStore
 
 
 USAGE_BATCH_SIZE = 100
 DEFAULT_USAGE_TIMEOUT_SECONDS = 5.0
 DEFAULT_PENDING_LIMIT = 4
-_MEMORY_READ_TOOLS = frozenset({"memory_recall", "memory_read", "knowledge_read"})
+_MEMORY_READ_TOOLS = frozenset({
+    "memory_recall", "rela_read", "memory_read", "knowledge_read",
+})
 # 这些工具的输出不能独立证明新事实，也可能只是目录或回执。
 _NON_EVIDENCE_TOOLS = frozenset({
-    "memory_recall", "memory_read", "knowledge_read", "memory_remember",
-    "memory_archive", "knowledge_record", "rela_update", "tool_search",
+    "memory_recall", "rela_read", "memory_read", "knowledge_read",
+    "memory_remember", "memory_archive", "knowledge_record", "rela_update", "tool_search",
 })
 
 
@@ -75,7 +78,6 @@ class _Turn:
     scopes: dict[str, UUID] = field(default_factory=dict)
     evidence_call_ids: set[str] = field(default_factory=set)
     confirmed: tuple[str, ...] = ()
-    contaminated: bool = False
     observed_start: int | None = None
     messages: tuple[Message, ...] | None = None
     tools: tuple[ToolDefinition, ...] | None = None
@@ -124,6 +126,8 @@ class MemoryTurns(MemoryTurnObserver):
         self._memory: IcarusMemPlugin | None = None
         self._create_llm: Callable[[str], BaseLLM] | None = None
         self._tool_policy: Callable[[str], ToolExecutionPolicy] | None = None
+        self._tool_registry: ToolRegistry | None = None
+        self._result_store: ToolResultStore | None = None
 
     @property
     def pending_extractions(self) -> int:
@@ -135,10 +139,14 @@ class MemoryTurns(MemoryTurnObserver):
         memory: IcarusMemPlugin,
         create_llm: Callable[[str], BaseLLM],
         tool_policy: Callable[[str], ToolExecutionPolicy],
+        tool_registry: "ToolRegistry | None" = None,
+        result_store: "ToolResultStore | None" = None,
     ) -> None:
         self._memory = memory
         self._create_llm = create_llm
         self._tool_policy = tool_policy
+        self._tool_registry = tool_registry
+        self._result_store = result_store
 
     # ---- 运行侧回调：只登记事实，不做 I/O ----
 
@@ -253,9 +261,7 @@ class MemoryTurns(MemoryTurnObserver):
                  if messages[index].role == "user"),
                 len(messages),
             )
-        confirmed, contaminated = self._confirmed(state)
-        state.confirmed = confirmed
-        state.contaminated = state.contaminated or contaminated
+        state.confirmed = self._confirmed(state)
 
     # ---- 终态移交与后台调度 ----
 
@@ -371,6 +377,7 @@ class MemoryTurns(MemoryTurnObserver):
             self._memory is None
             or self._create_llm is None
             or self._tool_policy is None
+            or self._tool_registry is None
         ):
             return
         state = await self._memory.check_channel(
@@ -385,6 +392,8 @@ class MemoryTurns(MemoryTurnObserver):
                 memory=self._memory,
                 create_llm=self._create_llm,
                 tool_policy=self._tool_policy,
+                tool_registry=self._tool_registry,
+                result_store=self._result_store,
                 max_steps=self._fork_max_steps,
                 timeout_seconds=self._fork_timeout,
             ),
@@ -396,8 +405,7 @@ class MemoryTurns(MemoryTurnObserver):
 
     def _snapshot_ready(self, state: _Turn) -> bool:
         return bool(
-            not state.contaminated
-            and state.messages
+            state.messages
             and state.tools is not None
             and state.answer is not None
             and state.model_role is not None
@@ -435,30 +443,23 @@ class MemoryTurns(MemoryTurnObserver):
             evidence_messages=evidence,
         )
 
-    def _confirmed(self, state: _Turn) -> tuple[tuple[str, ...], bool]:
+    def _confirmed(self, state: _Turn) -> tuple[str, ...]:
         messages = state.messages or ()
         start = state.observed_start if state.observed_start is not None else len(messages)
         # Never match a reused call ID or an old block from earlier turns.
         current = messages[start:]
         # A later request may omit a memory the model already received this turn.
         confirmed = dict.fromkeys(state.confirmed)
-        contaminated = False
         for delivery in state.deliveries:
             if delivery.kind == "context":
                 visible = _context_visible(current, delivery.content, delivery.ids)
             else:
                 visible = _tool_visible(current, delivery.key, delivery.ids)
             for value in delivery.ids:
-                if value not in visible:
-                    continue
-                scope = state.scopes.get(value)
-                if scope is None:
-                    continue
-                if scope != state.channel_id:
-                    contaminated = True
+                if value not in visible or state.scopes.get(value) is None:
                     continue
                 confirmed[value] = None
-        return tuple(confirmed), contaminated
+        return tuple(confirmed)
 
 
 def _memory_block_refs(messages: tuple[Message, ...]) -> set[str]:

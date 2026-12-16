@@ -53,7 +53,9 @@ from icarus.core.run_control import (
 from icarus.core.tools import (
     ToolContextBudgetExceededError,
     ToolExecutionPolicy,
+    ToolRegistry,
 )
+from icarus.core.tools.result_store import ToolResultStore
 from icarus.core.tools.tool_surface import RESIDENT_TOOLS
 from icarus.core.models.messages import (
     ImageAssetUnavailableError,
@@ -109,6 +111,14 @@ class AgentPlugin(BasePlugin):
 
     def tool_policy(self, model_role: str) -> ToolExecutionPolicy:
         return self.agent_factory.policy_for_role(model_role)
+
+    @property
+    def tool_registry(self) -> ToolRegistry:
+        return self.agent_factory.tool_registry
+
+    @property
+    def tool_result_store(self) -> ToolResultStore | None:
+        return self.agent_factory.tool_result_store
 
     def accepts_event(self, source_plugin_id: str, event: Event) -> bool:
         del source_plugin_id

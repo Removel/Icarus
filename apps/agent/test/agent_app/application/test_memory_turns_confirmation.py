@@ -70,7 +70,6 @@ def test_confirmation_accumulates_visible_references_in_first_seen_order():
 
     state = turns._turns[TASK]
     assert state.confirmed == (str(A), str(B))
-    assert state.contaminated is False
 
     # A later request drops A, and the last one also drops B.
     call = ToolCall("call-2", "memory_recall", {})
@@ -80,7 +79,7 @@ def test_confirmation_accumulates_visible_references_in_first_seen_order():
     assert state.confirmed == (str(A), str(B), str(C))
 
 
-def test_confirmation_marks_a_mixed_channel_turn_and_drops_foreign_ids():
+def test_confirmation_keeps_records_delivered_from_other_channels():
     turns = _turns()
     turns.begin_turn(task_id=TASK, input_event_id="input-1", prompt="plan", channel_id=CHANNEL)
     turns.record_tool_scope(task_id=TASK, channel_id=CHANNEL, memory_ids=(str(A),))
@@ -98,8 +97,7 @@ def test_confirmation_marks_a_mixed_channel_turn_and_drops_foreign_ids():
     ])
 
     state = turns._turns[TASK]
-    assert state.confirmed == (str(A),)
-    assert state.contaminated is True
+    assert state.confirmed == (str(A), str(B))
 
 
 def test_reused_tool_call_ids_from_history_do_not_confirm_a_removed_result():
@@ -171,12 +169,16 @@ def test_failed_or_discovered_tools_do_not_add_candidates():
 def test_snapshot_only_accepts_successful_tool_calls_from_this_turn():
     turns = _turns()
     turns.begin_turn(task_id=TASK, input_event_id="input-1", prompt="plan", channel_id=CHANNEL)
-    for name, success in (("build", True), ("check", False), ("memory_recall", True)):
+    for name, success in (
+        ("build", True), ("check", False), ("memory_recall", True), ("rela_read", True),
+    ):
         call = ToolCall(name, name, {})
         turns.on_tool_completed(TASK, call, call, ToolExecutionResult(success))
     _observe(turns, [
         Message("user", [TextPart("plan")]),
-        *(_tool_message(name, (A,)) for name in ("build", "check", "memory_recall", "unknown")),
+        *(_tool_message(name, (A,)) for name in (
+            "build", "check", "memory_recall", "rela_read", "unknown",
+        )),
     ])
     turns.on_run_completed(
         TASK, run_id=RUN, model_role="main", message=Message("assistant", [TextPart("done")]),
@@ -184,6 +186,21 @@ def test_snapshot_only_accepts_successful_tool_calls_from_this_turn():
     )
     snapshot = turns._snapshot(turns._turns[TASK])
     assert [message.tool_call_id for message in snapshot.evidence_messages] == ["build"]
+
+
+def test_history_and_relation_reads_deliver_usage_ids():
+    turns = _turns()
+    turns.begin_turn(task_id=TASK, input_event_id="input-1", prompt="plan", channel_id=CHANNEL)
+    turns.record_tool_scope(task_id=TASK, channel_id=CHANNEL, memory_ids=(str(A), str(B)))
+    for index, name in enumerate(("memory_read", "rela_read")):
+        call = ToolCall(f"call-{index}", name, {})
+        turns.on_tool_completed(TASK, call, call, _result((A, B)))
+    _observe(turns, [
+        Message("user", [TextPart("plan")]),
+        _tool_message("call-0", (A,)),
+        _tool_message("call-1", (B,)),
+    ])
+    assert turns._turns[TASK].confirmed == (str(A), str(B))
 
 
 def test_observation_without_a_trusted_turn_context_is_ignored():

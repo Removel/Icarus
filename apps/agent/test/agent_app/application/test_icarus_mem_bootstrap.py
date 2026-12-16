@@ -116,7 +116,7 @@ def test_search_after_empty_recall_and_save_from_current_input(tmp_path, monkeyp
         async with _session(tmp_path, monkeypatch, respond=empty, handle_tool=handle) as (api, llm, auto):
             llm.streams = [
                 surface_stream("a", "memory_recall", {"query": "build"}),
-                surface_stream("b", "tool_search", {"query": "icarus-mem"}),
+                surface_stream("b", "tool_search", {"query": "icarus-mem", "name": "memory_remember"}),
                 surface_stream("c", "tool_execute", {"name": "memory_remember", "arguments": {
                     "evidence": "use C21", "records": [{"key": "r", "kind": "rule", "content": "use C21"}],
                 }}),
@@ -148,11 +148,15 @@ def test_default_session_loads_only_icarus_mem_and_skips_recall_without_resolver
             board = host.get_plugin("blackboard")
             assert board.region_registry.get("memory").owner_plugin_id == "icarus-mem"
             assert {name for name, owner in host.graph_snapshot.tools if owner == "icarus-mem"} == {
-                "memory_recall", "memory_read", "knowledge_read", "memory_remember", "memory_archive",
-                "knowledge_record", "rela_update",
+                "memory_recall", "memory_read", "rela_read", "knowledge_read",
+                "memory_remember", "memory_archive", "knowledge_record", "rela_update",
             }
             await _submit(api, tmp_path, "plan release")
             assert payloads == []
+            system = llm.calls[0][0][0]
+            assert system.role == "system"
+            assert "## session/icarus-mem/memory-use" in system.content[0].text
+            assert "knowledge_read only for knowledge refs" in system.content[0].text
             assert "<memory_context>" not in llm.calls[0][0][-1].content[0].text
 
     asyncio.run(run())
@@ -287,7 +291,7 @@ def test_switch_off_skips_recall_but_keeps_search_and_save_available(tmp_path, m
         async with _session(tmp_path, monkeypatch, resolve=resolve, handle_tool=handle) as (api, llm, auto):
             llm.streams = [
                 surface_stream("a", "memory_recall", {"query": "build"}),
-                surface_stream("b", "tool_search", {"query": "icarus-mem"}),
+                surface_stream("b", "tool_search", {"query": "icarus-mem", "name": "memory_remember"}),
                 surface_stream("c", "tool_execute", {"name": "memory_remember", "arguments": {
                     "evidence": "use C21", "records": [{"key": "r", "kind": "rule", "content": "use C21"}],
                 }}),
