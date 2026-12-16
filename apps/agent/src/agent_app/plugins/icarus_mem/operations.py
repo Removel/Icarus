@@ -13,7 +13,9 @@ from icarus.core.tools import ToolExecutionResult
 from icarus.core.tools.result_budget import preview_json_value
 
 from .access import Access, MemoryDenied, split_ref
-from .arguments import Archive, Evidence, KnowledgeRecord, Recall, Relation, Remember
+from .arguments import (
+    Archive, Evidence, KnowledgeRecord, Recall, Relation, RelationRead, Remember,
+)
 from .client import QueryEmbeddingError
 from .context import memory_items, memory_ref_id
 
@@ -51,18 +53,130 @@ async def search(access: Access, args: Recall) -> ToolExecutionResult:
     )
 
 
-async def read(access: Access, ref: str) -> ToolExecutionResult:
+async def read(access: Access, ref: str, *, include_history: bool = False) -> ToolExecutionResult:
     kind, value = split_ref(ref)
+    if kind == "knowledge":
+        raise ValueError("knowledge ref requires knowledge_read")
+    await access.check()
+    if include_history:
+        return await _read_history(access, ref, kind, value)
     rows = await access.records((ref,))
     item, = memory_items(rows)
-    if kind == "knowledge":
-        await access.check()
-        content = await access.client.knowledge_content(value)
-        item["content"], item["truncated"] = preview_json_value(
-            content, max_tokens=_KNOWLEDGE_CONTENT_TOKENS, omission_marker="document excerpt",
-        )
     return ToolExecutionResult(
         True, item, metadata={"delivered_memory_ids": _delivered_ids([item])},
+    )
+
+
+async def read_knowledge(access: Access, ref: str) -> ToolExecutionResult:
+    kind, value = split_ref(ref)
+    if kind != "knowledge":
+        raise ValueError("knowledge_read requires a knowledge ref")
+    await access.check()
+    rows = await access.records((ref,))
+    item, = memory_items(rows)
+    await access.check()
+    content = await access.client.knowledge_content(value)
+    item["content"], item["truncated"] = preview_json_value(
+        content, max_tokens=_KNOWLEDGE_CONTENT_TOKENS, omission_marker="document excerpt",
+    )
+    return ToolExecutionResult(
+        True, item, metadata={"delivered_memory_ids": _delivered_ids([item])},
+    )
+
+
+async def _read_history(access: Access, ref: str, kind: str, value: str) -> ToolExecutionResult:
+    await access.check()
+    data = await access.client.search_evolution(value)
+    rows = [row for row in data["nodes"] if isinstance(row, dict)]
+    items = memory_items(rows)
+    refs = _refs_by_id(items, ref)
+    for row in rows:
+        memory = row.get("memory")
+        if isinstance(memory, dict) and isinstance(memory.get("id"), str) and isinstance(memory.get("kind"), str):
+            refs.setdefault(memory["id"], f"{memory['kind']}:{memory['id']}")
+    output = {"root_ref": ref, "truncated": bool(data.get("truncated")), "items": items}
+    links = _graph_links(data["edges"], refs)
+    if links:
+        output["links"] = links
+    return ToolExecutionResult(
+        True, output, metadata={"delivered_memory_ids": _active_delivered_ids(rows, items)},
+    )
+
+
+def _active_delivered_ids(rows: list[dict], items: list[dict]) -> list[str]:
+    # The backend rejects usage feedback for archived or deleted records.
+    active = {
+        memory["id"] for row in rows
+        if isinstance((memory := row.get("memory")), dict)
+        and isinstance(memory.get("id"), str)
+        and memory.get("status", "active") == "active"
+    }
+    return [value for value in _delivered_ids(items) if value in active]
+
+
+def _refs_by_id(items: list[dict], anchor_ref: str | None = None) -> dict[str, str]:
+    refs: dict[str, str] = {}
+    if anchor_ref is not None:
+        value = memory_ref_id(anchor_ref)
+        if value is not None:
+            refs[value] = anchor_ref
+    for item in items:
+        ref = item.get("ref")
+        value = memory_ref_id(ref)
+        if value is not None and isinstance(ref, str):
+            refs.setdefault(value, ref)
+    return refs
+
+
+def _graph_links(edges: object, refs: dict[str, str]) -> list[dict]:
+    if not isinstance(edges, list):
+        return []
+    links: list[dict] = []
+    for edge in edges:
+        if not isinstance(edge, dict):
+            continue
+        out: dict = {}
+        for end in ("from", "to"):
+            kind = edge.get(f"{end}_kind")
+            raw = edge.get(f"{end}_ref")
+            if isinstance(raw, str):
+                if kind == "memory" or kind is None:
+                    out[end] = refs.get(raw, raw)
+                elif isinstance(kind, str):
+                    out[end] = f"{kind}:{raw}"
+        for key in ("category", "description"):
+            value = edge.get(key)
+            if isinstance(value, str) and value:
+                out[key] = value
+        if out.get("from") is not None or out.get("to") is not None:
+            links.append(out)
+    return links
+
+
+async def neighbors(access: Access, args: RelationRead) -> ToolExecutionResult:
+    kind, value = split_ref(args.ref)
+    await access.check()
+    data = await access.client.search_links(value)
+    rows = [
+        row for row in data["neighbors"]
+        if isinstance(row, dict) and row.get("kind") == "memory"
+    ]
+    items = memory_items(rows)
+    refs = _refs_by_id(items, f"{kind}:{value}")
+    for row in rows:
+        memory = row.get("memory")
+        if isinstance(memory, dict) and isinstance(memory.get("id"), str) and isinstance(memory.get("kind"), str):
+            refs.setdefault(memory["id"], f"{memory['kind']}:{memory['id']}")
+    output = {
+        "anchor_ref": f"{kind}:{value}",
+        "truncated": bool(data.get("truncated")),
+        "items": items,
+    }
+    links = _graph_links(data["edges"], refs)
+    if links:
+        output["links"] = links
+    return ToolExecutionResult(
+        True, output, metadata={"delivered_memory_ids": _active_delivered_ids(rows, items)},
     )
 
 
@@ -109,6 +223,7 @@ def verify_source(
 
 
 async def remember(access: Access, args: Remember, source: Source) -> dict:
+    await access.check()
     keys = {record.key: record.kind for record in args.records}
     if len(keys) != len(args.records):
         raise ValueError("Repeated record key")
@@ -148,7 +263,7 @@ async def remember(access: Access, args: Remember, source: Source) -> dict:
 
 
 async def relation(access: Access, args: Relation, source: Source) -> dict:
-    rows = await access.records((args.start, args.end))
+    await access.check()
     endpoints = {
         "from_kind": "memory", "from_ref": split_ref(args.start)[1],
         "to_kind": "memory", "to_ref": split_ref(args.end)[1], "category": args.category,
@@ -156,9 +271,11 @@ async def relation(access: Access, args: Relation, source: Source) -> dict:
     fields = {"description": args.description, "source": source.source, "source_ref": source.ref}
     if args.link_ref:
         link_id = split_ref(args.link_ref, link=True)[1]
+        rows = await access.records((args.start, args.end))
+        links = rows[0].get("links") if isinstance(rows[0], dict) else None
         expected = {**endpoints, "id": link_id, "status": "active"}
-        if not any(isinstance(edge, dict) and expected.items() <= edge.items() for edge in rows[0]["links"]):
-            raise MemoryDenied("scope_unverified")
+        if not any(isinstance(edge, dict) and expected.items() <= edge.items() for edge in links or []):
+            raise MemoryDenied("link_mismatch")
         await access.check()
         return await access.client.write("PATCH", f"links/{link_id}", fields)
     await access.check()
@@ -169,6 +286,7 @@ async def archive(access: Access, args: Archive) -> dict:
     kind, value = split_ref(args.ref)
     if kind not in ("event", "rule", "entity"):
         raise ValueError("Unsupported archive target")
+    await access.check()
     row, = await access.records((args.ref,), archived=True)
     status = "archived" if args.action == "archive" else "active"
     if row["memory"]["status"] == status:

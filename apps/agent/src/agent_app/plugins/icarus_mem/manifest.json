@@ -9,8 +9,8 @@
   ],
   "provided_capabilities": [],
   "provided_tools": [
-    "memory_recall", "memory_read", "knowledge_read", "memory_remember",
-    "memory_archive", "knowledge_record", "rela_update"
+    "memory_recall", "memory_read", "rela_read", "knowledge_read",
+    "memory_remember", "memory_archive", "knowledge_record", "rela_update"
   ],
   "published_events": ["context.region_updated", "task.context_input"],
   "consumed_events": ["input.user_input", "input.finished", "task.context_input_result", "task.steer_applied"],

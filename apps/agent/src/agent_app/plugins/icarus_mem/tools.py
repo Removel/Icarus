@@ -13,7 +13,10 @@ from icarus.core.tools.settings import ToolExecutionSettings
 
 from . import operations
 from .access import Access, MemoryDenied
-from .arguments import Archive, Arguments, Evidence, KnowledgeRecord, Read, Recall, Relation, Remember
+from .arguments import (
+    Archive, Arguments, Evidence, KnowledgeRead, KnowledgeRecord, Read, Recall, Relation,
+    RelationRead, Remember,
+)
 from .client import IcarusMemReadError
 
 if TYPE_CHECKING:
@@ -101,8 +104,12 @@ class MemoryTool(BaseTool):
         result: ToolExecutionResult | None = None
         if isinstance(args, Recall):
             result = await operations.search(access, args)
+        elif isinstance(args, RelationRead):
+            result = await operations.neighbors(access, args)
         elif isinstance(args, Read):
-            result = await operations.read(access, args.ref)
+            result = await operations.read(access, args.ref, include_history=args.include_history)
+        elif isinstance(args, KnowledgeRead):
+            result = await operations.read_knowledge(access, args.ref)
         elif isinstance(args, Evidence):
             if evidence is not None:
                 inputs, messages = list(evidence.inputs), evidence.messages
@@ -110,18 +117,22 @@ class MemoryTool(BaseTool):
                 inputs = plugin.inputs[task_id]
             source = operations.verify_source(task_id, args, inputs, messages)
             if isinstance(args, Remember):
-                if session is not None:
-                    return await self._fork_write(session, access, args, source)
-                envelope = await operations.remember(access, args, source)
+                write = lambda: operations.remember(access, args, source)
+                name = "memory_remember"
             elif isinstance(args, Archive):
-                envelope = await operations.archive(access, args)
+                write = lambda: operations.archive(access, args)
+                name = "memory_archive"
             elif isinstance(args, KnowledgeRecord):
-                envelope = await operations.upload(access, args, source)
+                write = lambda: operations.upload(access, args, source)
+                name = "knowledge_record"
             elif isinstance(args, Relation):
-                envelope = await operations.relation(access, args, source)
+                write = lambda: operations.relation(access, args, source)
+                name = "rela_update"
             else:
                 raise ValueError("Unknown write")
-            return operations.receipt(envelope)
+            if session is not None:
+                return await self._fork_write(session, name, args, write)
+            return operations.receipt(await write())
         else:
             raise ValueError("Unknown memory tool")
         if result.success and session is None:
@@ -129,12 +140,12 @@ class MemoryTool(BaseTool):
         return result
 
     async def _fork_write(
-        self, session: MemoryForkSession, access: Access, args: Remember, source: operations.Source,
+        self, session: MemoryForkSession, name: str, args: Arguments, write,
     ) -> ToolExecutionResult:
         """Serialize fork writes, stop after an unconfirmed receipt, never repeat one write."""
 
         fingerprint = json.dumps(
-            args.model_dump(mode="json", exclude_none=True),
+            [name, args.model_dump(mode="json", exclude_none=True)],
             ensure_ascii=False, sort_keys=True, default=str,
         )
         async with session.write_lock:
@@ -144,7 +155,7 @@ class MemoryTool(BaseTool):
                 return ToolExecutionResult(False, error="duplicate_write")
             session.write_attempts.add(fingerprint)
             try:
-                envelope = await operations.remember(access, args, source)
+                envelope = await write()
             except (TimeoutError, asyncio.CancelledError):
                 # The server may have committed. Block waiting writes before releasing the lock.
                 session.writes_closed = True
@@ -153,7 +164,7 @@ class MemoryTool(BaseTool):
             output = result.output if isinstance(result.output, dict) else {}
             # A rejected record stays in write_attempts, but other records may still be saved.
             pg, graph = output.get("pg_outcome"), output.get("graph_outcome")
-            saved = result.success and pg == "committed" and graph == "synced"
+            saved = result.success
             rejected = pg in ("not_applied", "rolled_back") and graph == "not_applied"
             if not (saved or rejected):
                 session.writes_closed = True
@@ -176,15 +187,21 @@ class MemoryTool(BaseTool):
 def _tools(plugin: "IcarusMemPlugin", session: MemoryForkSession | None = None) -> tuple[MemoryTool, ...]:
     return (
         MemoryTool(plugin, "memory_recall", Recall, _RECALL_DESCRIPTION, session),
-        MemoryTool(plugin, "memory_read", Read, "Read a referenced record. Knowledge refs open the document.", session),
-        MemoryTool(plugin, "knowledge_read", Read, "Read a knowledge document. Check truncated before relying on it.", session),
+        MemoryTool(plugin, "memory_read", Read,
+                   "Read an ordinary memory (rule, event or entity) by ref. "
+                   "Set include_history=true for evolution history.", session),
+        MemoryTool(plugin, "rela_read", RelationRead,
+                   "Read relationship neighbors of a memory ref "
+                   "(related, identity, attribute or evolution).", session),
+        MemoryTool(plugin, "knowledge_read", KnowledgeRead,
+                   "Read a knowledge document by knowledge ref. Check truncated before relying on it.", session),
         MemoryTool(plugin, "memory_remember", Remember, _REMEMBER_DESCRIPTION, session),
         MemoryTool(plugin, "memory_archive", Archive,
-                   "Archive or restore one rule, event or entity only on the user's explicit request.", session),
+                   "Archive or restore one rule, event or entity only on explicit user request.", session),
         MemoryTool(plugin, "knowledge_record", KnowledgeRecord,
-                   "Register one Markdown or text file under this workspace.", session),
+                   "Upload a workspace Markdown or text file as a knowledge document.", session),
         MemoryTool(plugin, "rela_update", Relation,
-                   "Link two existing kind:UUID refs or edit only the description of their existing link:UUID.", session),
+                   "Link two existing kind:UUID refs or edit an existing link:UUID description.", session),
     )
 
 
@@ -193,7 +210,4 @@ def create_tools(plugin: "IcarusMemPlugin") -> tuple[MemoryTool, ...]:
 
 
 def create_fork_tools(plugin: "IcarusMemPlugin", session: MemoryForkSession) -> tuple[MemoryTool, ...]:
-    return tuple(
-        tool for tool in _tools(plugin, session)
-        if tool.definition.name in {"memory_recall", "memory_read", "knowledge_read", "memory_remember"}
-    )
+    return _tools(plugin, session)

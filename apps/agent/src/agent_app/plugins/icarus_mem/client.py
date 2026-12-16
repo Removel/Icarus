@@ -76,6 +76,29 @@ class IcarusMemClient:
             "ids": ids, "include_archived": archived, "include_links": True,
         }))
 
+    async def search_evolution(self, memory_id: str) -> dict:
+        data = await self._read(
+            "POST", "memories/search/evolution", json={"memory_id": memory_id},
+        )
+        if (data.get("root_id") != memory_id or not isinstance(data.get("nodes"), list)
+                or not isinstance(data.get("edges"), list)):
+            raise IcarusMemReadError("Invalid evolution response")
+        return data
+
+    async def search_links(self, anchor_id: str) -> dict:
+        data = await self._read(
+            "POST", "memories/search/links",
+            json={
+                "anchor_kind": "memory", "anchor_id": anchor_id,
+                "categories": ["related", "identity", "attribute", "evolution"],
+            },
+        )
+        if (data.get("anchor_kind") != "memory" or data.get("anchor_id") != anchor_id
+                or not isinstance(data.get("neighbors"), list)
+                or not isinstance(data.get("edges"), list)):
+            raise IcarusMemReadError("Invalid link search response")
+        return data
+
     async def knowledge_content(self, memory_id: str) -> str:
         data = await self._read("GET", f"knowledge/{memory_id}/content")
         if data.get("memory_id") != memory_id or not isinstance(data.get("content"), str):

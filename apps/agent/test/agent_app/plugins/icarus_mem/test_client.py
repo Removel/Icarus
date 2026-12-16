@@ -99,3 +99,55 @@ def test_usage_does_not_treat_a_business_error_as_confirmation():
 
     with pytest.raises(IcarusMemReadError):
         asyncio.run(_usage(respond, [FIRST]))
+
+
+async def _graph_read(handler, method, *args, **kwargs):
+    async with httpx.AsyncClient(
+        base_url="http://memory.test", transport=httpx.MockTransport(handler)
+    ) as http:
+        client = IcarusMemClient(http)
+        return await getattr(client, method)(*args, **kwargs)
+
+
+def test_evolution_and_link_search_send_the_backend_contract():
+    def respond(request):
+        body = json.loads(request.content)
+        if request.url.path == "/api/app/memories/search/evolution":
+            assert body == {"memory_id": FIRST}
+            return httpx.Response(200, json={"code": 0, "data": {
+                "root_id": FIRST, "truncated": False, "nodes": [], "edges": [],
+            }})
+        assert request.url.path == "/api/app/memories/search/links"
+        assert body == {
+            "anchor_kind": "memory", "anchor_id": FIRST,
+            "categories": ["related", "identity", "attribute", "evolution"],
+        }
+        return httpx.Response(200, json={"code": 0, "data": {
+            "anchor_kind": "memory", "anchor_id": FIRST, "truncated": False,
+            "neighbors": [], "edges": [],
+        }})
+
+    evolution = asyncio.run(_graph_read(respond, "search_evolution", FIRST))
+    assert evolution["root_id"] == FIRST
+    links = asyncio.run(_graph_read(respond, "search_links", FIRST))
+    assert links["anchor_id"] == FIRST
+
+
+@pytest.mark.parametrize("method, change", [
+    ("search_evolution", {"root_id": SECOND}),
+    ("search_evolution", {"nodes": "invalid"}),
+    ("search_links", {"anchor_id": SECOND}),
+    ("search_links", {"edges": "invalid"}),
+])
+def test_graph_reads_reject_mismatched_or_malformed_responses(method, change):
+    def respond(request):
+        del request
+        data = {
+            "root_id": FIRST, "anchor_kind": "memory", "anchor_id": FIRST,
+            "nodes": [], "neighbors": [], "edges": [],
+        }
+        data.update(change)
+        return httpx.Response(200, json={"code": 0, "data": data})
+
+    with pytest.raises(IcarusMemReadError):
+        asyncio.run(_graph_read(respond, method, FIRST))

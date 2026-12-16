@@ -87,12 +87,20 @@ def test_keyword_failure_ends_the_tool_call(memory):
     assert [json.loads(r.content)["mode"] for r in requests] == ["hybrid", "keyword"]
 
 
-def test_knowledge_read_checks_membership_before_fetching_and_marks_truncation(memory):
+def test_memory_read_and_knowledge_read_reject_other_kind_refs(memory):
     _, call, requests, replies = memory
-    replies.append({"items": [row("knowledge", DOC, RULE)]})
-    assert call("memory_read", ref=DOC_REF).error == "scope_unverified"
-    assert len(requests) == 1
-    replies.extend([{"items": [row("knowledge", DOC)]}, {"memory_id": DOC, "content": "x" * 30000}])
+    assert call("memory_read", ref=DOC_REF).error == "invalid_memory_arguments"
+    assert call("memory_read", ref=DOC_REF, include_history=True).error == "invalid_memory_arguments"
+    assert call("knowledge_read", ref=RULE_REF).error == "invalid_memory_arguments"
+    assert requests == []
+
+
+def test_reads_do_not_require_channel_membership_and_mark_truncation(memory):
+    _, call, requests, replies = memory
+    replies.append({"items": [row("rule", RULE, DOC)]})
+    result = call("memory_read", ref=RULE_REF)
+    assert result.success and result.output["ref"] == RULE_REF
+    replies.extend([{"items": [row("knowledge", DOC, RULE)]}, {"memory_id": DOC, "content": "x" * 30000}])
     result = call("knowledge_read", ref=DOC_REF)
     assert result.output["truncated"] and len(result.output["content"]) < 30000
     assert requests[-1].url.path == f"/api/app/knowledge/{DOC}/content"
@@ -156,7 +164,7 @@ def test_relation_edit_verifies_both_endpoints_and_category(memory):
             "category": "evolution", "status": "active"}
     first["links"].append(edge)
     replies.append({"items": [first, row("knowledge", DOC)]})
-    assert call("rela_update", **args).error == "scope_unverified"
+    assert call("rela_update", **args).error == "link_mismatch"
     edge["category"] = "related"
     replies.extend([{"items": [first, row("knowledge", DOC)]}, {"link": edge}])
     assert call("rela_update", **args).success
@@ -175,6 +183,59 @@ def test_search_and_read_keep_delivered_ids_in_metadata_only(memory):
     assert "channel" not in json.dumps(search.output)
     read = call("memory_read", ref=RULE_REF)
     assert read.metadata["delivered_memory_ids"] == [RULE]
+
+
+def test_memory_read_history_returns_trimmed_nodes_links_and_active_deliveries(memory):
+    _, call, requests, replies = memory
+    other = str(UUID(int=8))
+    replies.append({
+        "root_id": RULE, "truncated": False,
+        "nodes": [
+            {"memory": {"id": RULE, "kind": "rule", "source": "user_stated", "updated_at": "t0"},
+             "detail": {"memory_id": RULE, "content": "C21"}, "depth": 0},
+            {"memory": {"id": other, "kind": "rule", "status": "archived"},
+             "detail": {"memory_id": other, "content": "B17", "condition": "old"}, "depth": 1},
+        ],
+        "edges": [{"id": LINK, "from_ref": RULE, "to_ref": other, "description": "changed"}],
+    })
+    result = call("memory_read", ref=RULE_REF, include_history=True)
+    assert result.success
+    assert json.loads(requests[-1].content) == {"memory_id": RULE}
+    assert [item["ref"] for item in result.output["items"]] == [RULE_REF, f"rule:{other}"]
+    assert "depth" not in result.output["items"][0] and "status" not in result.output["items"][0]
+    assert result.output["links"] == [{
+        "from": RULE_REF, "to": f"rule:{other}", "description": "changed",
+    }]
+    assert result.metadata["delivered_memory_ids"] == [RULE]
+
+
+def test_rela_read_uses_memory_anchor_and_drops_channel_neighbors(memory):
+    _, call, requests, replies = memory
+    other = str(UUID(int=8))
+    replies.append({
+        "anchor_kind": "memory", "anchor_id": RULE, "truncated": True,
+        "neighbors": [
+            {"kind": "memory", "memory": {"id": other, "kind": "rule"},
+             "detail": {"memory_id": other, "content": "B17"}, "depth": 1},
+            {"kind": "channel", "channel": {"id": CHANNEL}, "depth": 1},
+        ],
+        "edges": [{"id": LINK, "from_kind": "memory", "from_ref": RULE,
+                   "to_kind": "memory", "to_ref": other, "category": "evolution",
+                   "description": "changed"}],
+    })
+    result = call("rela_read", ref=RULE_REF)
+    assert result.success
+    assert json.loads(requests[-1].content) == {
+        "anchor_kind": "memory", "anchor_id": RULE,
+        "categories": ["related", "identity", "attribute", "evolution"],
+    }
+    assert result.output["truncated"] is True
+    assert result.output["anchor_ref"] == RULE_REF
+    assert [item["ref"] for item in result.output["items"]] == [f"rule:{other}"]
+    assert result.output["links"] == [{
+        "from": RULE_REF, "to": f"rule:{other}", "category": "evolution", "description": "changed",
+    }]
+    assert result.metadata["delivered_memory_ids"] == [other]
 
 
 def _fork_session(*messages: Message) -> MemoryForkSession:
@@ -277,3 +338,36 @@ def test_fork_tools_stop_when_the_original_channel_changed(memory):
     assert asyncio.run(tool.ainvoke({"query": "C21"}, task_id="ignored")).error == "channel_changed"
     assert session.aborted is True
     assert requests == []
+
+
+def test_fork_tools_cover_all_session_memory_tools(memory):
+    plugin, _, _, _ = memory
+    main = {tool.definition.name for tool in plugin.build_tools()}
+    fork = {tool.definition.name for tool in plugin.fork_tools(_fork_session())}
+    assert fork == main == {
+        "memory_recall", "memory_read", "rela_read", "knowledge_read",
+        "memory_remember", "memory_archive", "knowledge_record", "rela_update",
+    }
+
+
+def test_fork_write_gate_applies_to_all_memory_writes(memory, monkeypatch):
+    plugin, _, _, replies = memory
+    session = _fork_session()
+    tools = {tool.definition.name: tool for tool in plugin.fork_tools(session)}
+    replies.append({"items": [row("rule", RULE)]})
+    attempts = []
+
+    async def write(method, path, body):
+        attempts.append((method, path))
+        await asyncio.sleep(0)
+        return {}
+
+    monkeypatch.setattr(plugin.client, "write", write)
+    result = asyncio.run(tools["memory_archive"].ainvoke(
+        {"evidence": "use C21", "ref": RULE_REF, "action": "archive"}, timeout_seconds=0,
+    ))
+    assert result.output["pg_outcome"] == "unknown"
+    other = {"evidence": "use C21", "records": [{"key": "r", "kind": "rule", "content": "C21"}]}
+    blocked = asyncio.run(tools["memory_remember"].ainvoke(other))
+    assert blocked.error == "write_closed"
+    assert len(attempts) == 1

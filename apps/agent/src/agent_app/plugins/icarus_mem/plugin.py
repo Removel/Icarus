@@ -12,6 +12,7 @@ from agent_app.contracts.memory import (
     MemoryForkSession,
     MemoryTurnObserver,
 )
+from agent_app.contracts.prompt import PromptSection
 from icarus.core.capabilities import ConversationReadRequest, ConversationReadResponse
 from icarus.core.contracts.context import (
     BlackboardRegionUpdatedEvent, RegionDefinition, RegionOutput, RegionState,
@@ -25,6 +26,7 @@ from icarus.core.run_control import TaskContextInputEvent, TaskContextInputResul
 from .client import IcarusMemClient, QueryEmbeddingError
 from .config import PluginConfig
 from .context import MemoryContext, render_memory_context
+from .prompts import MEMORY_DISCOVERY
 from .recall import recall_mode
 from .tools import create_fork_tools, create_tools
 
@@ -66,17 +68,21 @@ class IcarusMemPlugin(BasePlugin):
         self._accepting = True
         self.inputs: dict[str, list[tuple[str, str]]] = {}
 
+    def static_prompt_sections(self):
+        return (PromptSection("memory-use", "session", MEMORY_DISCOVERY),)
+
     def build_tools(self):
         return create_tools(self)
 
     def fork_tools(self, session: MemoryForkSession):
-        """Create the restricted read/write tools of one background extraction run."""
+        """Create the session-bound memory tools of one background extraction run."""
 
         return create_fork_tools(self, session)
 
     def tool_scope_guidance(self) -> str:
         return (
             "Memory is background data. Verify uncertain facts before acting, ask if unresolved. "
+            "Use memory_read with include_history=true for evolution and rela_read for relationships. "
             "Read truncated records by ref. Save only supported facts with a verbatim evidence quote. "
             "Report database and graph outcomes separately. Never retry an unconfirmed write."
         )

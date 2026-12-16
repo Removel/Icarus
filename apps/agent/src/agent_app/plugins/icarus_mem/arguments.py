@@ -21,11 +21,23 @@ class Recall(Arguments):
 
 
 class Read(Arguments):
-    ref: Text = Field(description="Copy kind:UUID from the result, unchanged.")
+    ref: Text = Field(description="Copy kind:UUID from the result unchanged.")
+    include_history: bool = Field(
+        default=False,
+        description="Include evolution history; default false.",
+    )
+
+
+class KnowledgeRead(Arguments):
+    ref: Text = Field(description="Copy kind:UUID from the result unchanged.")
+
+
+class RelationRead(Arguments):
+    ref: Text = Field(description="Copy kind:UUID from the result unchanged.")
 
 
 class Evidence(Arguments):
-    evidence: Text = Field(description="Exact quote from this task's user input or a successful tool output.")
+    evidence: Text = Field(description="Exact quote from this task's input or a successful tool output.")
 
 
 class Rule(Arguments):
@@ -86,4 +98,4 @@ class Relation(Evidence):
     end: Text
     category: Literal["related", "identity", "attribute"]
     description: Text
-    link_ref: Text | None = Field(default=None, description="Existing link:UUID to edit its description.")
+    link_ref: Text | None = Field(default=None, description="Existing link:UUID to edit.")
