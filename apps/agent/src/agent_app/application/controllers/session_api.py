@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from icarus.runtime.fanout import DEFAULT_QUEUE_CAPACITY
 
+from agent_app.contracts.memory import MemoryBindingResolver
 from agent_app.contracts.prompt import PromptError
 from agent_app.contracts.request_options import validate_search_request_options
 from agent_app.plugins.prompt.composer import validate_instructions
@@ -14,6 +15,7 @@ import asyncio
 from typing import Any, cast
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 import logging
 from pathlib import Path
 from uuid import uuid4
@@ -81,6 +83,7 @@ class SessionApi:
         data_dir: str | Path | None = None,
         clock: Callable[[], datetime] | None = None,
         session_factory=SessionRuntime,
+        memory_binding_resolver: MemoryBindingResolver | None = None,
         session_store: SessionStore | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
@@ -96,7 +99,10 @@ class SessionApi:
         self.submission_history_limit = submission_history_limit
         self.task_history_limit = task_history_limit
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._session_factory = session_factory
+        self._session_factory = (
+            partial(session_factory, memory_binding_resolver=memory_binding_resolver)
+            if memory_binding_resolver is not None else session_factory
+        )
         self._session_store = session_store
         self._data_dir = (
             Path(data_dir).expanduser().resolve()

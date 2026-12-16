@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from agent_app.assembly import AgentFactory
+from agent_app.contracts.agent import AgentRunObserver
 from icarus.core.agents import (
     AgentCancelledEvent,
     AgentCompletedEvent,
@@ -31,7 +32,7 @@ from icarus.core.agents import (
 )
 from icarus.core.events import Event, TaskErrorEvent
 from icarus.core.hooks import HookDispatcher, hook_context
-from icarus.core.llm import InvalidToolCallArgumentsError
+from icarus.core.llm import BaseLLM, InvalidToolCallArgumentsError
 from icarus.core.plugin import BasePlugin
 from icarus.core.contracts.context import (
     BlackboardContextReadyEvent,
@@ -51,7 +52,10 @@ from icarus.core.run_control import (
 )
 from icarus.core.tools import (
     ToolContextBudgetExceededError,
+    ToolExecutionPolicy,
+    ToolRegistry,
 )
+from icarus.core.tools.result_store import ToolResultStore
 from icarus.core.tools.tool_surface import RESIDENT_TOOLS
 from icarus.core.models.messages import (
     ImageAssetUnavailableError,
@@ -91,12 +95,30 @@ class AgentPlugin(BasePlugin):
         agent_factory: AgentFactory,
         task_channels: TaskChannelRegistry | None = None,
         hook_dispatcher: HookDispatcher | None = None,
+        turn_observer: AgentRunObserver | None = None,
     ) -> None:
         super().__init__(plugin_id)
         self.agent_factory = agent_factory
         self.task_channels = task_channels or TaskChannelRegistry()
         self.hook_dispatcher = hook_dispatcher
+        self.turn_observer = turn_observer
         self._active_runs: dict[str, ActiveAgentRun] = {}
+
+    def create_llm(self, model_role: str) -> BaseLLM:
+        """Create an independent model object without reusing the cached main Agent."""
+
+        return self.agent_factory.llm_factory.create_llm(role=model_role)
+
+    def tool_policy(self, model_role: str) -> ToolExecutionPolicy:
+        return self.agent_factory.policy_for_role(model_role)
+
+    @property
+    def tool_registry(self) -> ToolRegistry:
+        return self.agent_factory.tool_registry
+
+    @property
+    def tool_result_store(self) -> ToolResultStore | None:
+        return self.agent_factory.tool_result_store
 
     def accepts_event(self, source_plugin_id: str, event: Event) -> bool:
         del source_plugin_id
@@ -314,126 +336,133 @@ class AgentPlugin(BasePlugin):
         published_steers: set[str] = set()
         thinking = _ThinkingBuffer()
         try:
-            execution_started.set()
-            channel.raise_if_cancelled()
-            agent = self.agent_factory.get_agent(event.model_role)
-            async for stream_event in agent.astream(
-                system_prompt=event.system_prompt,
-                history_messages=list(event.history_messages),
-                input_prompt=event.input_prompt,
-                input_images=list(event.input_images),
-                tools=list(RESIDENT_TOOLS),
-                run_control=channel,
-            ):
-                if isinstance(stream_event, AgentThinkingDeltaEvent):
-                    await self._advance_thinking_step(
-                        task_id, channel, thinking, getattr(stream_event, "step", partial_step)
-                    )
-                    if stream_event.step in thinking.closed_steps:
-                        raise RuntimeError(
-                            "Agent thinking delta arrived after its step boundary: "
-                            f"step={stream_event.step}"
-                        )
-                    if stream_event.text:
-                        thinking.parts.append(stream_event.text)
+            # 任务与运行标识进入 Hook 上下文，观察器据此定位本轮主 Agent。
+            with hook_context({"task_id": task_id}, run_id=channel.run_id):
+                execution_started.set()
                 channel.raise_if_cancelled()
-                await self._publish_applied_steers(
-                    task_id, channel, published_steers
-                )
-                if not isinstance(stream_event, AgentThinkingDeltaEvent):
-                    await self._advance_thinking_step(
-                        task_id, channel, thinking, getattr(stream_event, "step", partial_step)
-                    )
-                if isinstance(stream_event, AgentMessageCompletedEvent):
-                    await self._publish_completed_thinking(
-                        task_id,
-                        channel,
-                        thinking,
-                        stream_event.step,
-                        partial=False,
-                    )
-                    thinking.closed_steps.add(stream_event.step)
-                elif isinstance(
-                    stream_event, (AgentToolStartedEvent, AgentCompletedEvent)
+                agent = self.agent_factory.get_agent(event.model_role)
+                async for stream_event in agent.astream(
+                    system_prompt=event.system_prompt,
+                    history_messages=list(event.history_messages),
+                    input_prompt=event.input_prompt,
+                    input_images=list(event.input_images),
+                    tools=list(RESIDENT_TOOLS),
+                    run_control=channel,
                 ):
-                    await self._publish_completed_thinking(
-                        task_id,
-                        channel,
-                        thinking,
-                        stream_event.step,
-                        partial=(
-                            stream_event.step not in completed_message_steps
-                        ),
-                    )
-                    thinking.closed_steps.add(stream_event.step)
-                if isinstance(stream_event, AgentTextDeltaEvent):
-                    if partial_step != stream_event.step:
-                        await self._publish_partial_message(
-                            task_id,
-                            channel,
-                            partial_step,
-                            partial_text,
+                    if isinstance(stream_event, AgentThinkingDeltaEvent):
+                        await self._advance_thinking_step(
+                            task_id, channel, thinking, getattr(stream_event, "step", partial_step)
                         )
-                        partial_step = stream_event.step
-                    partial_text.append(stream_event.text)
-                elif isinstance(stream_event, AgentToolStartedEvent):
-                    await self._publish_partial_message(
-                        task_id, channel, partial_step, partial_text
+                        if stream_event.step in thinking.closed_steps:
+                            raise RuntimeError(
+                                "Agent thinking delta arrived after its step boundary: "
+                                f"step={stream_event.step}"
+                            )
+                        if stream_event.text:
+                            thinking.parts.append(stream_event.text)
+                    channel.raise_if_cancelled()
+                    await self._publish_applied_steers(
+                        task_id, channel, published_steers
                     )
-                if isinstance(stream_event, AgentCompletedEvent):
-                    if partial_step != stream_event.step:
-                        await self._publish_partial_message(
-                            task_id,
-                            channel,
-                            partial_step,
-                            partial_text,
+                    if isinstance(stream_event, AgentToolCompletedEvent):
+                        self._notify_tool_completed(task_id, stream_event)
+                    if not isinstance(stream_event, AgentThinkingDeltaEvent):
+                        await self._advance_thinking_step(
+                            task_id, channel, thinking, getattr(stream_event, "step", partial_step)
                         )
-                    if stream_event.step not in completed_message_steps:
-                        await self._publish_run_event(
+                    if isinstance(stream_event, AgentMessageCompletedEvent):
+                        await self._publish_completed_thinking(
                             task_id,
                             channel,
-                            AgentMessageCompletedEvent(
-                                task_id=task_id,
-                                step=stream_event.step,
-                                message=deepcopy(
-                                    stream_event.response.message
-                                ),
+                            thinking,
+                            stream_event.step,
+                            partial=False,
+                        )
+                        thinking.closed_steps.add(stream_event.step)
+                    elif isinstance(
+                        stream_event, (AgentToolStartedEvent, AgentCompletedEvent)
+                    ):
+                        await self._publish_completed_thinking(
+                            task_id,
+                            channel,
+                            thinking,
+                            stream_event.step,
+                            partial=(
+                                stream_event.step not in completed_message_steps
                             ),
                         )
+                        thinking.closed_steps.add(stream_event.step)
+                    if isinstance(stream_event, AgentTextDeltaEvent):
+                        if partial_step != stream_event.step:
+                            await self._publish_partial_message(
+                                task_id,
+                                channel,
+                                partial_step,
+                                partial_text,
+                            )
+                            partial_step = stream_event.step
+                        partial_text.append(stream_event.text)
+                    elif isinstance(stream_event, AgentToolStartedEvent):
+                        await self._publish_partial_message(
+                            task_id, channel, partial_step, partial_text
+                        )
+                    if isinstance(stream_event, AgentCompletedEvent):
+                        self._notify_run_completed(
+                            task_id, channel, event.model_role, stream_event
+                        )
+                        if partial_step != stream_event.step:
+                            await self._publish_partial_message(
+                                task_id,
+                                channel,
+                                partial_step,
+                                partial_text,
+                            )
+                        if stream_event.step not in completed_message_steps:
+                            await self._publish_run_event(
+                                task_id,
+                                channel,
+                                AgentMessageCompletedEvent(
+                                    task_id=task_id,
+                                    step=stream_event.step,
+                                    message=deepcopy(
+                                        stream_event.response.message
+                                    ),
+                                ),
+                            )
+                            completed_message_steps.add(stream_event.step)
+                            partial_text.clear()
+                        if not channel.mark_completed():
+                            channel.raise_if_cancelled()
+                            return
+                    await self._publish_run_event(
+                        task_id,
+                        channel,
+                        replace(stream_event, task_id=event.task_id),
+                    )
+                    if isinstance(stream_event, AgentMessageCompletedEvent):
                         completed_message_steps.add(stream_event.step)
                         partial_text.clear()
-                    if not channel.mark_completed():
-                        channel.raise_if_cancelled()
-                        return
-                await self._publish_run_event(
-                    task_id,
-                    channel,
-                    replace(stream_event, task_id=event.task_id),
-                )
-                if isinstance(stream_event, AgentMessageCompletedEvent):
-                    completed_message_steps.add(stream_event.step)
-                    partial_text.clear()
-                if isinstance(stream_event, AgentToolCompletedEvent):
-                    if not stream_event.result.success:
-                        await self._publish_run_event(
-                            task_id,
-                            channel,
-                            TaskErrorEvent(
-                                task_id=task_id,
-                                fatal=False,
-                                code="tool_execution_failed",
-                                error_type="ToolExecutionError",
-                                error_message=(
-                                    stream_event.result.error
-                                    or "tool execution failed"
+                    if isinstance(stream_event, AgentToolCompletedEvent):
+                        if not stream_event.result.success:
+                            await self._publish_run_event(
+                                task_id,
+                                channel,
+                                TaskErrorEvent(
+                                    task_id=task_id,
+                                    fatal=False,
+                                    code="tool_execution_failed",
+                                    error_type="ToolExecutionError",
+                                    error_message=(
+                                        stream_event.result.error
+                                        or "tool execution failed"
+                                    ),
+                                    step=stream_event.step,
+                                    run_id=channel.run_id,
                                 ),
-                                step=stream_event.step,
-                                run_id=channel.run_id,
-                            ),
-                        )
-                if isinstance(stream_event, AgentCompletedEvent):
-                    return
-            raise RuntimeError("Agent stream ended without a terminal event")
+                            )
+                    if isinstance(stream_event, AgentCompletedEvent):
+                        return
+                raise RuntimeError("Agent stream ended without a terminal event")
         except asyncio.CancelledError:
             if channel.status == TaskChannelStatus.CANCELLING:
                 if channel.mark_cancelled():
@@ -525,6 +554,42 @@ class AgentPlugin(BasePlugin):
                 task_id, channel, published_steers
             )
             self._trace_applied_context(task_id, channel)
+
+    def _notify_tool_completed(
+        self,
+        task_id: str,
+        event: AgentToolCompletedEvent,
+    ) -> None:
+        observer = self.turn_observer
+        if observer is None:
+            return
+        try:
+            observer.on_tool_completed(
+                task_id, event.tool_call, event.target_tool_call, event.result
+            )
+        except Exception:
+            logger.debug("Agent run observer rejected a tool fact", exc_info=True)
+
+    def _notify_run_completed(
+        self,
+        task_id: str,
+        channel: TaskChannel,
+        model_role: str,
+        event: AgentCompletedEvent,
+    ) -> None:
+        observer = self.turn_observer
+        if observer is None:
+            return
+        try:
+            observer.on_run_completed(
+                task_id,
+                run_id=channel.run_id,
+                model_role=model_role,
+                message=event.response.message,
+                task_message_start=event.response.task_message_start,
+            )
+        except Exception:
+            logger.debug("Agent run observer rejected the completion", exc_info=True)
 
     async def _publish_applied_steers(
         self,
