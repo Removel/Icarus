@@ -1,6 +1,8 @@
 Name: icarus.backend.servicemanage.api
 Host: 127.0.0.1
 Port: 18090
+# 代理等待上游响应头最多 30 秒，避免先于本地向量模型冷启动超时。
+Timeout: 35000
 DevServer:
   Enabled: false
 Middlewares:
