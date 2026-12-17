@@ -52,7 +52,8 @@ class SessionRuntime(SessionHost):
         tools: list[str] | None = None,
         initial_messages: list[Message] | None = None,
         instructions: str | None = None,
-        memory_binding_resolver: MemoryBindingResolver | None = None, # icarus_mem插件所需, 有会话应用层提供
+        memory_binding_resolver: MemoryBindingResolver | None = None,
+        memory_client=None,
         logger: logging.Logger | None = None,
     ) -> None:
         self.identity = identity
@@ -159,6 +160,7 @@ class SessionRuntime(SessionHost):
                 "icarus-mem": {
                     **config.runtime.plugin_config.get("icarus-mem", {}),
                     "resolve_binding": memory_binding_resolver,
+                    "memory_client": memory_client,
                     "turn_observer": self.memory_turns,
                 },
                 "persona": {

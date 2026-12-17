@@ -12,8 +12,8 @@ from .plugin import IcarusMemPlugin
 def create_plugin(plugin_id, workspace_path, session_id, config, required_capabilities, logger):
     # icarus_mem 依赖的memory_binding_resolver由调用方(SessionRuntime)提供, 放到config的附加字段
     settings = PluginConfig.model_validate(config.get("_user_config", {}))
-    client = None
-    if settings.endpoint is not None:
+    client = config.get("memory_client")
+    if client is None and settings.endpoint is not None:
         # Automatic recall and tool calls enforce their own end-to-end deadlines.
         client = IcarusMemClient(AsyncClient(base_url=str(settings.endpoint), timeout=None))
     # 会话应用层提供可信频道绑定查询并接收本轮交付事实。

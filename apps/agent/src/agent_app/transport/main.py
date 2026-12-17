@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
+from functools import partial
 import logging
 import os
 from pathlib import Path
@@ -12,11 +13,13 @@ import httpx
 import uvicorn
 from fastapi import FastAPI
 
-from agent_app.application import AgentRuntime
+from agent_app.application import AgentRuntime, SessionRuntime
 from agent_app.application.proactive import (
     IcarusMemHttpAdapter, InMemoryBackendState, LlmEventClassifier, ProactiveOrchestrator,
 )
+from agent_app.application.services.channel_bindings import ChannelBindings
 from agent_app.config import get_config
+from agent_app.plugins.icarus_mem.client import IcarusMemClient
 from agent_app.transport.app import create_app
 from agent_app.transport.events import BackendClient, event_routes
 
@@ -45,7 +48,10 @@ def build_app(*, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
                                     transport=transport, trust_env=False, timeout=httpx.Timeout(35, connect=5))
     memory = IcarusMemHttpAdapter(proxy, client=memory_http)
     state = InMemoryBackendState()
-    sessions = AgentRuntime()
+    bindings = ChannelBindings(state, memory, os.getenv('ICARUS_AGENT_OWNER', ''))
+    sessions = AgentRuntime(memory_binding_resolver=bindings, session_factory=partial(
+        SessionRuntime, memory_client=IcarusMemClient(memory_http, owns_http=False),
+    ))
     worker = ProactiveOrchestrator(sessions, state, memory, LlmEventClassifier.from_config(config), backend)
 
     async def periodic(action, interval: int) -> None:
@@ -78,6 +84,7 @@ def build_app(*, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
             await memory_http.aclose()
 
     app = create_app(sessions, event_lifespan=lifecycle)
+    app.state.bindings = bindings
     app.include_router(event_routes(worker, str(workspace), user_key,
                                     os.getenv('ICARUS_EVENT_SOURCE_IP', '127.0.0.1')))
     return app

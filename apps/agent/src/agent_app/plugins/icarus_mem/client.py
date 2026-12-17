@@ -27,11 +27,13 @@ def _items(data: dict) -> list[dict[str, Any]]:
 
 
 class IcarusMemClient:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx.AsyncClient, *, owns_http: bool = True) -> None:
+        self._owns_http = owns_http
         self._http = http
 
     async def aclose(self) -> None:
-        await self._http.aclose()
+        if self._owns_http:
+            await self._http.aclose()
 
     async def _read(self, method: str, path: str, **kwargs) -> dict:
         response = await self._http.request(method, "/api/app/" + path, **kwargs)

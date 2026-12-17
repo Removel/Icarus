@@ -33,7 +33,7 @@ from .tools import create_fork_tools, create_tools
 
 DEFAULT_USAGE_TIMEOUT_SECONDS = 5.0
 
-BindingState = Literal["ok", "unbound", "channel_changed", "unconfirmed"]
+BindingState = Literal["disabled", "ok", "unbound", "channel_changed", "unconfirmed"]
 FeedbackState = Literal["reported", "unbound", "channel_changed", "unconfirmed"]
 
 
@@ -173,6 +173,8 @@ class IcarusMemPlugin(BasePlugin):
             return "unconfirmed"
         if binding is None:
             return "unbound"
+        if not binding.auto_extract_enabled:
+            return "disabled"
         return "ok" if binding.channel_id == channel_id else "channel_changed"
 
     async def _on_input(self, event: UserInputEvent) -> None:

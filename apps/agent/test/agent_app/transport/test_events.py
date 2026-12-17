@@ -71,25 +71,36 @@ def test_ack_deduplicates_and_retries_callback_in_memory(tmp_path):
     asyncio.run(run())
 
 
-def test_agent_lifespan_reports_online_and_offline(tmp_path, monkeypatch):
+def test_agent_lifespan_uses_two_keys_and_serves_both_protocols(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from agent_app.transport.main import build_app
+    from icarus.core.identity import SessionIdentity
 
     monkeypatch.setenv('ICARUS_DATA_DIR', str(tmp_path))
     monkeypatch.setenv('ICARUS_AGENT_SERVICE_KEY', 'test-service')
     monkeypatch.setenv('ICARUS_AGENT_USER_KEY', 'test-user')
+    monkeypatch.setenv('ICARUS_AGENT_OWNER', 'owner')
     monkeypatch.setenv('ICARUS_AGENT_WORKSPACE', str(tmp_path))
     monkeypatch.setenv('ICARUS_SERVICES_URL', 'http://services')
+    monkeypatch.setenv('ICARUS_MEMORY_SERVICE', 'mem')
     calls = []
 
     def handle(request):
         calls.append((request.url.path, request.headers['authorization']))
-        return httpx.Response(200, json={'code': 0})
+        if request.method == 'GET':
+            return httpx.Response(200, json={'code': 0, 'data': {'items': [], 'total': 0}})
+        return httpx.Response(200, json={'code': 0, 'data': {'channel': {
+            'id': EVENT['service_id'], 'name': 'personal', 'description': '个人', 'status': 'active'}}})
 
     app = build_app(transport=httpx.MockTransport(handle))
     with TestClient(app) as web:
         assert web.get('/health').json() == {'status': 'ready'}
         assert '/events' in web.get('/openapi.json').json()['paths']
+        identity = SessionIdentity.create(tmp_path, 'main')
+        binding = web.portal.call(app.state.bindings, identity)
+        assert str(binding.channel_id) == EVENT['service_id']
     assert not (tmp_path / 'events.sqlite3').exists()
     assert calls == [('/services/status', 'Bearer test-service'),
+                     ('/proxy/mem/api/domain/channels', 'Bearer test-user'),
+                     ('/proxy/mem/api/app/channels', 'Bearer test-user'),
                      ('/services/offline', 'Bearer test-service')]

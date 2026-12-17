@@ -229,7 +229,8 @@ class ProactiveOrchestrator:
         if event.priority == "normal" and (channel_id is None or session_id is None):
             channels = tuple(
                 channel for channel in await self._memory.list_channels()
-                if channel.status == "active" and (channel_id is None or channel.channel_id == channel_id)
+                if channel.status == "active" and not channel.name.startswith("personal-")
+                and (channel_id is None or channel.channel_id == channel_id)
             )
             if channel_id is not None and not channels:
                 raise ValueError("Event specified an inactive or unknown Channel")
@@ -248,6 +249,8 @@ class ProactiveOrchestrator:
                 name = (decision.new_channel_name or "").strip()
                 if not name:
                     raise ValueError("New Channel name is required")
+                if name.startswith("personal-"):
+                    raise ValueError("个人频道不参与主动事件分类")
                 async with self._channel_lock:
                     existing = next((channel for channel in await self._memory.list_channels()
                                      if channel.status == "active" and channel.name == name), None)

@@ -44,14 +44,16 @@ class IcarusMemHttpAdapter:
         response = await self._client.request(
             method, self._base_url + path, json=payload, params=params,
         )
-        response.raise_for_status()
+        if method == 'GET':
+            response.raise_for_status()
         envelope = response.json()
         if envelope["code"] != 0:
             error = envelope.get("error") or {}
             raise IcarusMemError(
-                envelope["code"], envelope["message"], outcome=error.get("outcome"),
-                ids=tuple(error.get("ids") or ()),
+                envelope["code"], envelope["message"], outcome=error.get("pg_outcome", error.get("outcome")),
+                ids=tuple(error.get("memory_ids") or error.get("ids") or ()),
             )
+        response.raise_for_status()
         return envelope["data"]
 
     async def list_channels(self) -> tuple[ChannelInfo, ...]:
@@ -170,6 +172,9 @@ class IcarusMemHttpAdapter:
                 ids.extend(item["memory_id"] for key in records for item in data.get(key, ()))
                 created = True
         except IcarusMemError as error:
+            if error.outcome in ("committed", "partial", "pg_committed"):
+                return MemoryWriteResult("unknown", conflict_reason=f"PG {error.outcome}; {error}",
+                                         ids=(*ids, *error.ids))
             if error.outcome == "unknown":
                 return MemoryWriteResult("unknown", conflict_reason=str(error), ids=(*ids, *error.ids))
             if error.code in (100005, 200002):
