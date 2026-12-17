@@ -59,7 +59,7 @@ class PluginAssembly:
         *,
         plugin_dirs: tuple[str | Path, ...],
         builtin_package: str | None,
-        required_plugin_ids: frozenset[str],
+        required_plugin_ids: frozenset[str], # 这里控制的是"这些插件缺失或启动失败时，整个会话是否要报错", 实际上所有通过依赖检查的插件都会加载
         plugin_configs: Mapping[str, Mapping[str, object]],
         plugin_manager: PluginManager,
         tool_registry: ToolRegistry,
@@ -67,11 +67,13 @@ class PluginAssembly:
         logger: logging.Logger,
         event_catalog: EventCatalog | None = None,
         capability_catalog: CapabilityCatalog | None = None,
+        excluded_builtin_plugin_ids: frozenset[str] = frozenset(), # 仅从required_plugin_ids移除旧ID, 工厂还是会执行, 插件还是会加载
     ) -> None:
         self.workspace_path = workspace_path
         self.session_id = session_id
         self.plugin_dirs = plugin_dirs
         self.builtin_package = builtin_package
+        self.excluded_builtin_plugin_ids = excluded_builtin_plugin_ids
         self.required_plugin_ids = required_plugin_ids
         self.plugin_configs = plugin_configs
         self.plugin_manager = plugin_manager
@@ -108,13 +110,17 @@ class PluginAssembly:
             self.plugin_dirs, builtin_package=self.builtin_package
         ).discover()
         self.diagnostics.items.extend(discovery.diagnostics.items)
-        self.discovered = {item.manifest.plugin_id: item for item in discovery.plugins}
+        candidates = tuple(
+            item for item in discovery.plugins
+            if not item.built_in or item.manifest.plugin_id not in self.excluded_builtin_plugin_ids
+        )
+        self.discovered = {item.manifest.plugin_id: item for item in candidates}
         self.required_plugin_ids = self.required_plugin_ids | frozenset(
             plugin_id for plugin_id, item in self.discovered.items() if item.manifest.tier == "base"
         )
         set_status("resolving")
         prerequisites = resolve_plugins(
-            discovery.plugins,
+            candidates,
             required_plugin_ids=self.required_plugin_ids,
             diagnostics=self.diagnostics,
         )

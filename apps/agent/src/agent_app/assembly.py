@@ -7,7 +7,7 @@ from agent_app.config import ConfigModel
 from agent_app.model_provider.factory import LLMFactory as ModelProviderFactory
 from icarus.core.assembly import AgentAssembly
 from icarus.core.hooks import HookRegistry
-from icarus.core.llm import LLMFactory
+from icarus.core.llm import LLMFactory, RequestObserver
 from icarus.core.models.messages import ImagePart
 from icarus.core.tools import ToolExecutionPolicy, ToolRegistry
 from icarus.core.tools.result_store import ToolResultStore
@@ -25,6 +25,7 @@ class AgentFactory(AgentAssembly):
         register_builtin_tools: bool = False,
         image_resolver: Callable[[ImagePart], Path] | None = None,
         tool_result_store: ToolResultStore | None = None,
+        request_observer: RequestObserver | None = None,
     ) -> None:
         if register_builtin_tools:
             raise ValueError("Built-in tools must be registered by their plugin")
@@ -41,4 +42,5 @@ class AgentFactory(AgentAssembly):
             hook_registry=hook_registry or HookRegistry(),
             policy_for_role=policy_for_role,
             tool_result_store=tool_result_store,
+            request_observer=request_observer,
         )

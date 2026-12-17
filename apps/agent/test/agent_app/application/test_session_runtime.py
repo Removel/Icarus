@@ -29,6 +29,14 @@ from agent_app.config import (
 from icarus.core.models.messages import ImagePart, Message, TextPart, ToolCall, Usage
 
 
+@pytest.fixture
+def legacy_memory_plugins(monkeypatch):
+    monkeypatch.setattr(
+        "agent_app.application.session_runtime._EXCLUDED_BUILTIN_PLUGINS",
+        frozenset({"icarus-mem"}),
+    )
+
+
 def make_config(data_dir) -> ConfigModel:
     model = LLMConfig(
         model_name="test-model",
@@ -177,14 +185,7 @@ class MemoryAwareAgent:
         )
 
 
-def test_session_static_guidance_is_in_system_not_each_user_prompt(tmp_path, monkeypatch):
-    from agent_app.plugins.memory.mem0_http_adapter import Mem0HttpAdapter
-
-    async def empty_recall(self, query, **kwargs):
-        return MemoryRecallResult((), query)
-
-    monkeypatch.setattr(Mem0HttpAdapter, "arecall", empty_recall)
-
+def test_session_static_guidance_is_in_system_not_each_user_prompt(tmp_path):
     async def run():
         captured = []
 
@@ -237,10 +238,7 @@ def test_session_static_guidance_is_in_system_not_each_user_prompt(tmp_path, mon
     assert captured[0][0] == captured[1][0]
     for system, user in captured:
         assert "## session/" in system
-        for section in (
-            "builtin-tool-use", "knowledge-use", "memory-use",
-            "process-use", "skill-discovery",
-        ):
+        for section in ("builtin-tool-use", "process-use", "skill-discovery"):
             assert section in system
             assert section not in user
 
@@ -252,19 +250,19 @@ def test_scope_rules_are_delivered_only_with_tool_search(tmp_path):
         await runtime.start()
         try:
             system = runtime.runtime_host.get_plugin("prompt")._system_prompt
-            assert "read its current text, then correct" not in system
-            result = runtime.tool_search.invoke({"query": "memory", "name": "memory_correct"})
+            guidance = "start means spawned, not application readiness"
+            assert guidance not in system
+            result = runtime.tool_search.invoke({"query": "process", "name": "background_process"})
             assert result.success
-            assert "read its current text, then correct" in result.output["scope_guidance"]
-            assert runtime.tool_search.finalize_loaded_tools(result).metadata["tools_loaded"] == ["memory_correct"]
-            assert "read its current text, then correct" not in system
+            assert guidance in result.output["scope_guidance"]
+            assert runtime.tool_search.finalize_loaded_tools(result).metadata["tools_loaded"] == ["background_process"]
             for name in runtime.tool_registry.names():
                 definition = runtime.tool_registry.get(name).definition
                 owned_text = definition.description + json.dumps(definition.input_schema, ensure_ascii=False)
                 assert not any('\u4e00' <= char <= '\u9fff' for char in owned_text), name
-            for scope in ("memory", "relationship", "skill", "process", "knowledge"):
-                guidance = runtime.tool_search.invoke({"query": scope}).output["scope_guidance"]
-                assert not any('\u4e00' <= char <= '\u9fff' for char in guidance), scope
+            for scope in ("skill", "process"):
+                scope_guidance = runtime.tool_search.invoke({"query": scope}).output["scope_guidance"]
+                assert not any('\u4e00' <= char <= '\u9fff' for char in scope_guidance), scope
         finally:
             await runtime.stop("test", timeout=1)
     asyncio.run(run())
@@ -273,8 +271,8 @@ def test_scope_rules_are_delivered_only_with_tool_search(tmp_path):
 @pytest.mark.parametrize("value", [None, "x" * 8193])
 def test_invalid_scope_rules_fail_assembly_without_logging_content(tmp_path, monkeypatch, caplog, value):
     from agent_app.contracts.prompt import PromptError
-    from agent_app.plugins.memory.plugin import MemoryPlugin
-    monkeypatch.setattr(MemoryPlugin, "tool_scope_guidance", lambda self: value)
+    from agent_app.plugins.process.plugin import ProcessPlugin
+    monkeypatch.setattr(ProcessPlugin, "tool_scope_guidance", lambda self: value)
     async def run():
         runtime = SessionRuntime(SessionIdentity.create(tmp_path, "invalid-rules"),
             config=make_config(tmp_path / "data"), publish_update=lambda update: asyncio.sleep(0))
@@ -288,24 +286,22 @@ def test_invalid_scope_rules_fail_assembly_without_logging_content(tmp_path, mon
 
 
 def test_scope_guidance_is_not_sampled_without_registered_deferred_tools(tmp_path, monkeypatch):
-    from agent_app.plugins.memory.plugin import MemoryPlugin
+    from agent_app.plugins.process.plugin import ProcessPlugin
     def unexpected(self):
         raise AssertionError("Unavailable tool scope must not be sampled")
-    monkeypatch.setattr(MemoryPlugin, "tool_scope_guidance", unexpected)
+    monkeypatch.setattr(ProcessPlugin, "tool_scope_guidance", unexpected)
     async def run():
         runtime = SessionRuntime(SessionIdentity.create(tmp_path, "missing-scope"),
             config=make_config(tmp_path / "data"), publish_update=lambda update: asyncio.sleep(0))
         finalize = runtime.runtime_host.before_ready
-        async def without_memory_tools(host):
-            for name in runtime.tool_registry.names():
-                if name.startswith("memory_"):
-                    runtime.tool_registry.unregister(name)
+        async def without_process_tool(host):
+            runtime.tool_registry.unregister("background_process")
             await finalize(host)
-        runtime.runtime_host.before_ready = without_memory_tools
+        runtime.runtime_host.before_ready = without_process_tool
         await runtime.start()
         try:
-            assert runtime.tool_search._catalog.search("memory") == ()
-            assert runtime.tool_search._catalog.guidance("memory") == ""
+            assert runtime.tool_search._catalog.search("background_process") == ()
+            assert runtime.tool_search._catalog.guidance("process") == ""
         finally:
             await runtime.stop("test")
     asyncio.run(run())
@@ -357,8 +353,7 @@ def test_session_runtime使用runtime_update并保留单session行为(tmp_path):
     assert graph is not None
     assert "runtime-update" in {item.plugin_id for item in graph.plugins}
     assert "mcp" in {item.plugin_id for item in graph.plugins}
-    assert "memory" in {item.plugin_id for item in graph.plugins}
-    assert "knowledge" in {item.plugin_id for item in graph.plugins}
+    assert "icarus-mem" in {item.plugin_id for item in graph.plugins}
     assert "process" in {item.plugin_id for item in graph.plugins}
     assert "background_process" in runtime.tool_registry.names()
     assert runtime.is_running is False
@@ -402,10 +397,6 @@ def test_session_runtime无mcp_server时仍注册稳定入口(tmp_path):
     assert "tool_execute" in names
     assert "blackboard_list" in names
     assert "blackboard_read" in names
-    assert {
-        "knowledge_query", "knowledge_list", "knowledge_read",
-        "knowledge_upload", "knowledge_recompile",
-    }.issubset(names)
 
 
 def test_session_runtime_ready前绑定工具面catalog和全量registry(tmp_path):
@@ -616,7 +607,7 @@ def test_session_runtime_e2e持久化完整agent_run历史(tmp_path):
     assert {"blackboard_list", "blackboard_read"}.issubset(tools)
 
 
-def test_session_runtime_e2e自动记忆先注入再进入完整历史(tmp_path, monkeypatch):
+def test_session_runtime_e2e自动记忆先注入再进入完整历史(tmp_path, monkeypatch, legacy_memory_plugins):
     async def run():
         backend = MemoryBackendStub(
             [MemoryItem("memory:1", "user prefers concise docs", 0.95, "global")]
@@ -667,7 +658,7 @@ def test_session_runtime_e2e自动记忆先注入再进入完整历史(tmp_path,
     }.intersection(tools)
 
 
-def test_session_runtime_e2e知识工具按需执行且不注册region(tmp_path, monkeypatch):
+def test_session_runtime_e2e知识工具按需执行且不注册region(tmp_path, monkeypatch, legacy_memory_plugins):
     from agent_app.plugins.knowledge.models import (
         KnowledgeCatalog,
         KnowledgeDocument,
