@@ -1,165 +1,45 @@
 # Icarus Backend
 
-Backend 使用 Go 和 go-zero。[Access](docs/spec/2026-12-12-access/design.md) 管理统一设备登录态与控制权限；[Device Manage](docs/spec/2026-12-13-agent-manage/design.md) 持有 SQL 设备记录、会话摘要和权限；[Proxy](docs/spec/2026-12-13-proxy/design.md) 管理跨应用调用权限，转发 HTTP、SSE 和 WebSocket 请求。其他 RPC 服务目前提供启动和健康检查能力。
+后端由 Service Manage 和 Event 组成。每个服务各有一个 HTTP 入口和一个内部 gRPC 进程。参见 [HTTP API](API.md) 和 [内部 RPC](RPC.md)。
 
-客户端接入见 [HTTP API](API.md)，服务间调用见 [RPC](RPC.md)。用户登录需[启动 Device Manage RPC](#本地部署-device-manage)，设备资料与权限管理还需启动管理 API；需要跨应用转发时再按[本地部署 Proxy](#本地部署-proxy)启动两个 Proxy 进程。
+## 本地初始化
 
-## 本地部署 Access
-
-需要 Go 1.27.4、Docker Compose v2 和 OpenSSL。以下 Bash 命令均在 `apps/backend` 目录执行。默认只监听 `127.0.0.1`，适用于本机开发。
-
-### 1. 启动 PostgreSQL
+需要 Go 1.27.4、Bash、OpenSSL、Docker Compose v2。以下命令从仓库根目录开始：
 
 ```bash
-go mod download
-if [ ! -e .env ]; then
-  (umask 077; printf 'ICARUS_BACKEND_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env)
-fi
-docker compose up -d --wait postgres
+cd apps/backend
+./init.sh
 ```
 
-PostgreSQL 监听 `25432`。已有 `.env` 时保留原密码，修改文件不会重置已有数据卷中的数据库密码。Go 依赖下载超时时，可设置 `export GOPROXY=https://goproxy.cn` 后重试。
+`init.sh` 仅用于新架构。它读取本地受信任的 `.env`，为缺失的 PostgreSQL 密码、Redis 密码和加密主密钥生成随机值。然后启动 PostgreSQL、Redis、NATS JetStream，执行 `migrations/00001_service.sql` 和 `migrations/00002_event.sql` 的建表部分，最后通过本地 Go 程序注册 `webui`、`agent`。不导入旧记录，不执行回滚，不删除已有表或卷。
 
-### 2. 首次建表
+可在首次初始化前设置 `ICARUS_BACKEND_AGENT_URL` 为后端可访问的 Agent 根地址（不含 `/events`）。留空也能初始化，但需要随后通过 `PATCH /services/:service_id` 设置 URL，Agent 上报心跳后才能投递。
 
-服务启动时不会自动迁移。**仅在首次初始化空库时**执行以下命令，使用容器内的 `psql` 依次创建 `permission`、将其迁移为 `proxy_rule`，再创建并升级 `device`。Access 不需要用户表。
+两个默认服务均启用用户控制、关闭 Agent 工具控制。新凭据分别写到 `.bootstrap/webui/.env` 和 `.bootstrap/agent/.env`（权限 `0600`），只交给各自的服务端进程，不能打包进浏览器。每份包含 `SERVICE_ID`、`SERVICE_KEY` 和 `USER_KEY`。服务自身负责用户身份确认。
+
+重复初始化跳过已存在的服务，不改地址、权限和 Key，也不会补发丢失的明文凭据。已有配置与空库冲突时拒绝覆盖。妥善保存 `.env` 中的 `ICARUS_BACKEND_AGENT_KEY_ENCRYPTION_KEY`：它同时用于加密用户和 Agent 的出站凭据。不要将环境文件提交到 Git。
+
+## 运行
+
+Compose 只管理中间件。分别在四个终端进入 `apps/backend`，先加载环境，再按顺序各启动一个进程：
 
 ```bash
-for sql in migrations/00002_proxy.sql migrations/00003_proxy_rule.sql migrations/00005_device.sql migrations/00006_device_auth.sql; do
-  docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 \
-    -U icarus_admin -d icarus_backend -1 -f - < "$sql" || break
-done
+set -a; source ./.env; set +a
 ```
 
-如果已用 Goose 管理该库，请继续使用 Goose 执行迁移，不要重复运行上述命令。
+| 进程 | 命令 | 本机端口 |
+|---|---|---|
+| Service Manage RPC | `go -C services/servicemanage/rpc run .` | 18089 |
+| Service Manage API | `go -C services/servicemanage/api run .` | 18090 |
+| Event RPC（含消费者） | `go -C services/event/rpc run .` | 18091 |
+| Event API | `go -C services/event/api run .` | 18092 |
 
-已有 `00005_device.sql` 设备表时，只需增量执行 `00006_device_auth.sql`。它保留设备资料，以原 `service_paired` 回填 `local_agent`，并将现有设备的 `allow_control` 设为 `true`。原 Redis 登录会话不迁移，升级后所有设备需要重新登录。
-
-### 3. 启动 Access RPC 和 API
-
-首次使用前，在本机 `.env` 中加入两个不同的随机值（已配置时勿覆盖），只保存在部署环境：
+PostgreSQL、Redis、NATS 分别监听 `127.0.0.1:25432`、`:6379`、`:24222`。NATS 监控端口为 `28222`。RPC 直连，不需要服务发现。不要把内部 RPC、数据库或 NATS 暴露到公网。
 
 ```bash
-for var in ICARUS_BACKEND_MANAGER_KEY ICARUS_BACKEND_ACCESS_RPC_KEY; do
-  grep -q "^${var}=" .env || printf '%s=%s\n' "$var" "$(openssl rand -hex 32)" >> .env
-done
+curl -fsS http://127.0.0.1:18090/healthz
+curl -fsS http://127.0.0.1:18092/healthz
+go test ./...
 ```
 
-Device Manage RPC 需要两个不同的服务密钥。Access RPC 只需要 `ICARUS_BACKEND_ACCESS_RPC_KEY`，管理 API 只需要 `ICARUS_BACKEND_MANAGER_KEY`。两者都不是 Proxy 的目标密钥。
-
-**终端一**：在本机 `.env` 中设置 `ICARUS_BACKEND_USERNAME` 和 `ICARUS_BACKEND_PASSWORD`，或由部署环境直接注入。用户名最多 64 个字符，密码为 1–72 字节，保留首尾空格。不要提交 `.env`。Go 进程不会自动加载该文件。
-
-```bash
-source .env
-export ICARUS_BACKEND_ACCESS_RPC_KEY
-export ICARUS_BACKEND_USERNAME ICARUS_BACKEND_PASSWORD
-go -C services/access/rpc run .
-```
-
-Access 每次启动将密码转为内存中的 bcrypt 哈希，不读取用户表，也不直接连接 PostgreSQL。更改账号配置后重启 Access RPC 不会主动撤销 SQL 中仍有效的设备会话；如需强制失效，使用登录态管理接口撤销。用户登录需要[启动管理 RPC](#本地部署-device-manage)，登录请求必须显式携带 `local_agent`。
-
-**终端二**：启动 HTTP API。默认直连 `127.0.0.1:18085`，无需启动 Proxy、etcd 或 NATS。
-
-```bash
-go -C services/access/api run .
-```
-
-### 4. 验证与停止
-
-新开终端，不带凭据查询登录列表：
-
-```bash
-curl -sS http://127.0.0.1:18086/auth/logins
-```
-
-预期 HTTP `200`，响应体中 `code` 为 `100006`（未认证）。这表示请求已到达 RPC 认证拦截器，不代表用户登录与设备登记已验证。业务是否成功以 `code` 是否为 `0` 判断。
-
-用 `Ctrl+C` 停止 Go 进程，再执行 `docker compose down` 停止中间件并保留数据卷。
-
-## 本地部署 Device Manage
-
-管理 RPC 连接 PostgreSQL。请先完成建表，跨主机调用使用受保护通道。
-
-```bash
-# 终端三：管理 RPC，复用原 Device 的 18082
-source .env
-export ICARUS_BACKEND_POSTGRES_PASSWORD ICARUS_BACKEND_MANAGER_KEY ICARUS_BACKEND_ACCESS_RPC_KEY
-go -C services/devicemanage/rpc run .
-```
-
-```bash
-# 终端四：管理 API，18088
-source .env
-export ICARUS_BACKEND_MANAGER_KEY
-go -C services/devicemanage/api run .
-```
-
-按 [HTTP 示例](API.md#device-manage) 查询设备及修改 `allow_control`、`local_agent`。权限修改不会影响设备名称或登录会话。
-
-重新生成骨架：
-
-```bash
-(cd services/devicemanage/api && goctl api go -api devicemanage.api -dir .)
-(cd services/devicemanage/rpc && goctl rpc protoc devicemanage.proto --go_out=./devicemanagepb --go-grpc_out=./devicemanagepb --zrpc_out=.)
-```
-
-## 本地部署 Proxy
-
-先启动 Access RPC。若数据库已执行过 `00002_proxy.sql` 而尚未升级，只执行一次 `00003_proxy_rule.sql`（沿用上面的 `psql` 命令或 Goose）。旧记录保留权限值，补齐路由并启用前不会转发。
-
-每个目标应用使用独立的内部密钥，部署时将相同的值分别注入 Proxy API 和对应目标应用。例如 Memory：
-
-```yaml
-# services/proxy/rpc/etc/proxy.yaml：根地址，proxy 是保留名称
-Targets:
-  mem: http://127.0.0.1:8000
-
-# services/proxy/api/etc/proxy-api.yaml：同一目标名映射到环境变量名
-TargetKeyEnv:
-  mem: MEMORY_INTERNAL_KEY
-```
-
-`MEMORY_INTERNAL_KEY` 的值由部署环境提供，不要把密钥写入 YAML。Proxy API 启动时读取已列出的环境变量，值为空或格式不合法时拒绝启动。若 RPC 已配置目标而 API 没有对应映射，鉴权通过后仍返回 `500 / 200010`，不会转发。轮换密钥时同步更新目标应用和 Proxy API，并重启两者。跨主机部署使用 HTTPS。
-
-目标应用在处理受保护请求前先校验 `X-I-Key`，通过后才能使用 `X-I-Type`。只配置 Backend 不会阻止客户端直接访问尚未校验密钥的目标应用。
-
-两个终端分别运行：
-
-```bash
-# 终端一：加载数据库规则，提供 Proxy RPC
-source .env
-export ICARUS_BACKEND_POSTGRES_PASSWORD
-go -C services/proxy/rpc run .
-```
-
-```bash
-# 终端二：HTTP 管理和透明转发入口
-go -C services/proxy/api run .
-```
-
-通过 [HTTP API](API.md#proxy-http-api) 或 [RPC](RPC.md#proxy-rpc) 管理规则，单个 Proxy RPC 进程内实时生效。直接修改数据库或更改 `Targets` 后需重启 Proxy RPC。默认不注册任何目标应用。
-
-从契约重新生成骨架（在 `apps/backend` 下）：
-
-```bash
-(cd services/proxy/api && goctl api go -api proxy.api -dir .)
-(cd services/proxy/rpc && goctl rpc protoc proxy.proto --go_out=. --go-grpc_out=. --zrpc_out=.)
-```
-
-## 其他服务与配置
-
-| 进程 | 默认端口 | 用途 |
-|---|---:|---|
-| `access/api` | 18086 | HTTP 登录与登录态入口 |
-| `access/rpc` | 18085 | 身份认证与登录态管理 |
-| `proxy/api` | 18080 | 规则管理 HTTP 接口及跨应用透明代理 |
-| `proxy/rpc` | 18087 | 规则存储、热更新与能力鉴权 |
-| `interaction` | 18081 | 事件与交互 |
-| `devicemanage/rpc` | 18082 | 统一设备记录、SQL 会话与权限 |
-| `devicemanage/api` | 18088 | 设备资料和权限管理 HTTP 入口 |
-| `conversation` | 18083 | 对话与资源 |
-| `configuration` | 18084 | 配置聚合 |
-
-按需运行 `go -C services/<进程> run .`，各进程从自身的 `etc/` 读取 YAML。修改 RPC 端口时，同步调整 [API 配置](services/access/api/etc/access-api.yaml) 中的 `AccessRPC.Endpoints` 和 [RPC 配置](services/access/rpc/etc/access.yaml) 中的 `ListenOn`。
-
-需要完整中间件环境时运行 `docker compose up -d --wait`。如需启用 etcd 注册，在启动 RPC 的终端设置 `export ICARUS_BACKEND_ETCD_ENDPOINT=127.0.0.1:22379`。本地 NATS 和 etcd 未启用认证，请勿直接暴露到公网。鉴权与设备权限仅使用 PostgreSQL，不再需要 Redis。
+健康检查只反映进程可以响应。启动 Event RPC 时需要可用的 JetStream。Agent 的 HTTP 接收接口、持久队列和结果回调由 Agent 侧提供。停止 Go 进程后可运行 `docker compose stop` 停止中间件并保留数据。

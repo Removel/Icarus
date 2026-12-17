@@ -32,22 +32,17 @@ services:
       <<: *health
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
 
-  etcd:
-    image: quay.io/coreos/etcd:v3.6.7
-    command:
-      - /usr/local/bin/etcd
-      - --data-dir=/etcd-data
-      - --listen-client-urls=http://0.0.0.0:2379
-      - --advertise-client-urls=http://127.0.0.1:22379
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDISCLI_AUTH: ${ICARUS_BACKEND_REDIS_PASSWORD:?请先执行 init.sh}
+    command: ["sh", "-ec", "exec redis-server --requirepass \"$$REDISCLI_AUTH\" --save '' --appendonly no"]
     ports:
-      - "127.0.0.1:22379:2379"
-    volumes:
-      - etcd-data:/etcd-data
+      - "127.0.0.1:6379:6379"
     healthcheck:
       <<: *health
-      test: ["CMD", "/usr/local/bin/etcdctl", "endpoint", "health"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
 
 volumes:
   postgres-data:
   nats-data:
-  etcd-data:
