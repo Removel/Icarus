@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -380,4 +381,53 @@ func (testEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error
 		result[i] = []float32{1, 2, 3}
 	}
 	return result, nil
+}
+
+func TestMemoryUserAuth(t *testing.T) {
+	router := gin.New()
+	router.Use(memoryUserAuth("mem-user"))
+	for _, path := range []string{"/api/app/channels", "/api/domain/channels"} {
+		router.POST(path, func(c *gin.Context) { response.Success(c, "allowed") })
+		for _, tc := range []struct {
+			headers []string
+			code    int
+		}{
+			{nil, 100006},
+			{[]string{"Basic mem-user"}, 100006},
+			{[]string{"Bearer mem-service"}, 100006},
+			{[]string{"Bearer mem-agent"}, 100006},
+			{[]string{"Bearer mem-user", "Bearer mem-user"}, 100006},
+			{[]string{"Bearer mem-user"}, 0},
+		} {
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			for _, value := range tc.headers {
+				req.Header.Add("Authorization", value)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			var result response.Response
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != 200 || result.Code != tc.code || (result.Data == "allowed") != (tc.code == 0) {
+				t.Fatalf("%s 期望业务码 %d，实际 %d %s", path, tc.code, w.Code, w.Body.String())
+			}
+		}
+	}
+}
+
+func TestBackendHeartbeat(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/services/status" || r.Header.Get("Authorization") != "Bearer mem-test" || r.Method != "POST" {
+			t.Error("心跳地址或鉴权错误")
+		}
+		var body struct {
+			Capabilities []string `json:"capabilities"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Capabilities == nil || len(body.Capabilities) != 0 {
+			t.Error("记忆服务必须上报空工具列表")
+		}
+		w.Write([]byte(`{"code":900002}`))
+	}))
+	defer server.Close()
+	if err := heartbeat(context.Background(), server.URL, "mem-test"); err == nil {
+		t.Fatal("不能把 HTTP 200 当成业务成功")
+	}
 }

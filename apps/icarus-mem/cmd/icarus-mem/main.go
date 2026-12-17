@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +12,8 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/apperr"
 	embeddingclient "github.com/Removel/Icarus/apps/icarus-mem/internal/platform/embedding"
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/graphstore"
+	"log"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -50,6 +54,11 @@ func main() {
 func run() error {
 	configPath := flag.String("config", "", "YAML 配置文件路径")
 	flag.Parse()
+
+	userKey := os.Getenv("ICARUS_MEM_USER_KEY")
+	if userKey == "" || strings.ContainsAny(userKey, " \t\r\n") {
+		return errors.New("请配置有效的 ICARUS_MEM_USER_KEY")
+	}
 
 	// 先读取并校验配置，配置错误时不启动服务。
 	cfg, err := config.Load(*configPath)
@@ -96,7 +105,7 @@ func run() error {
 
 	// 使用统一业务错误与 panic 恢复中间件，分别注册单表和业务编排路由。
 	router := gin.New()
-	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware())
+	router.Use(gin.Logger(), response.RecoveryMiddleware(), response.ErrorMiddleware(), memoryUserAuth(userKey))
 	if err := router.SetTrustedProxies(nil); err != nil {
 		return fmt.Errorf("配置可信代理: %w", err)
 	}
@@ -119,6 +128,28 @@ func run() error {
 	}
 	registerRoutes(router, connection, docStore, graphDependency, cfg.FalkorDB.OperationTimeout, embedder)
 
+	if key := os.Getenv("ICARUS_MEM_SERVICE_KEY"); key != "" {
+		base := strings.TrimRight(os.Getenv("ICARUS_SERVICES_URL"), "/")
+		if base == "" {
+			base = "http://127.0.0.1:18090"
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				if err := heartbeat(ctx, base, key); err != nil {
+					log.Print("记忆服务心跳失败: ", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 	if err := router.Run(cfg.Addr()); err != nil {
 		return fmt.Errorf("启动 HTTP 服务: %w", err)
 	}
@@ -233,4 +264,45 @@ func registerRoutes(router gin.IRouter, connection *gorm.DB, docStore docstore.D
 	readhandler.NewReadHandler(readService).RegisterRoutes(appRoutes)
 	readhandler.NewSearchHandler(searchService).RegisterRoutes(appRoutes)
 	readhandler.NewGraphReadHandler(graphReadService).RegisterRoutes(appRoutes)
+}
+
+// memoryUserAuth 校验 Backend 代理转发的目标服务 user_key。
+func memoryUserAuth(userKey string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		auth := c.Request.Header.Values("Authorization")
+		if len(auth) == 1 {
+			scheme, key, ok := strings.Cut(auth[0], " ")
+			if ok && strings.EqualFold(scheme, "Bearer") && key != "" && subtle.ConstantTimeCompare([]byte(key), []byte(userKey)) == 1 {
+				c.Next()
+				return
+			}
+		}
+		c.Abort()
+		response.Fail(c, 100006, "未认证")
+	}
+}
+
+// heartbeat 仅声明在线，不向 Backend 注册任何模型工具。
+func heartbeat(ctx context.Context, base, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/services/status", strings.NewReader(`{"capabilities":[]}`))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var result struct {
+		Code *int `json:"code"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&result) != nil || result.Code == nil || *result.Code != 0 {
+		return errors.New("Backend 未确认上线")
+	}
+	return nil
 }
