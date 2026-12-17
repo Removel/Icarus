@@ -1,0 +1,12 @@
+Name: icarus.backend.servicemanage.api
+Host: 127.0.0.1
+Port: 18090
+DevServer:
+  Enabled: false
+Middlewares:
+  Log: false
+ServiceManageRPC:
+  Endpoints: [127.0.0.1:18089]
+  NonBlock: true
+  Middlewares:
+    Duration: false
