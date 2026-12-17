@@ -32,10 +32,10 @@ def wait_healthy(name: str, timeout: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", choices=("webui", "mem0", "openkb", "rela-mem"))
+    parser.add_argument("app", choices=("webui",))
     parser.add_argument("image")
     args = parser.parse_args()
-    test_directory = "tests" if args.app in {"mem0", "openkb"} else "test"
+    test_directory = "test"
     spec = json.loads((ROOT / "apps" / args.app / test_directory / "image-smoke.json").read_text(encoding="utf-8"))
     prefix = "icarus-ci-smoke-" + uuid4().hex[:12]
     started = []

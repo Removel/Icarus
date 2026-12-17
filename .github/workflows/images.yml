@@ -4,7 +4,7 @@ on:
     inputs:
       apps:
         type: string
-        default: '["webui","mem0","openkb","rela-mem"]'
+        default: '["webui"]'
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: ${{ fromJSON(inputs.apps || '["webui","mem0","openkb","rela-mem"]') }}
+        app: ${{ fromJSON(inputs.apps || '["webui"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -28,7 +28,7 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: apps/${{ matrix.app }}
-          file: apps/${{ matrix.app }}/${{ matrix.app == 'mem0' && 'server/Dockerfile' || matrix.app == 'openkb' && 'Dockerfile.icarus' || 'Dockerfile' }}
+          file: apps/${{ matrix.app }}/Dockerfile
           platforms: linux/amd64
           push: false
           load: true

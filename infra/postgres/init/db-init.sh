@@ -17,13 +17,6 @@ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'database') \gexec
 SQL
 }
 
-create_database mem0_local mem0_app "${ICARUS_MEM0_POSTGRES_PASSWORD:?Set ICARUS_MEM0_POSTGRES_PASSWORD}"
-create_database rela_mem rela_mem "${RELA_MEM_PG_PASSWORD:?Set RELA_MEM_PG_PASSWORD}"
-
-# Extensions are per database and require admin installation before app access.
-for database in mem0_app rela_mem; do
-  psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$database" \
-    -c 'CREATE EXTENSION IF NOT EXISTS vector'
-done
-psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname rela_mem \
-  -c 'CREATE SCHEMA IF NOT EXISTS rela_mem AUTHORIZATION rela_mem'
+create_database icarus_mem icarus_mem "${ICARUS_MEM_POSTGRES_PASSWORD:?Set ICARUS_MEM_POSTGRES_PASSWORD}"
+psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname icarus_mem \
+  -c 'CREATE EXTENSION IF NOT EXISTS vector'

@@ -51,12 +51,9 @@ build_push() {
 }
 
 build_push webui apps/webui Dockerfile
-build_push mem0 apps/mem0 server/Dockerfile
-build_push openkb apps/openkb Dockerfile.icarus
-build_push rela-mem apps/rela-mem Dockerfile
 
 echo "Published:"
-for name in webui mem0 openkb rela-mem; do
+for name in webui; do
   echo "  ${namespace}/icarus-${name}:latest"
   echo "  ${namespace}/icarus-${name}:${image_tag}"
 done
