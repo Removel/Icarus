@@ -1,6 +1,7 @@
 """BaseLLM 的透明观测包装器。"""
 
 from collections.abc import AsyncIterator, Iterator
+import logging
 import traceback
 import time
 from uuid import uuid4
@@ -9,7 +10,7 @@ from icarus.core.hooks.hook_dispatcher import (
     HookDispatcher,
 )
 from icarus.core.hooks.values import LLMCallValue, preserve_tool_set, preserve_response_control
-from icarus.core.llm import BaseLLM
+from icarus.core.llm import BaseLLM, RequestObserver
 from icarus.core.models.messages import (
     LLMResponse,
     LLMStreamChunk,
@@ -18,15 +19,39 @@ from icarus.core.models.messages import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 class ObservableLLM(BaseLLM):
     """在不修改模型厂商实现的前提下观测调用边界。"""
 
-    def __init__(self, llm: BaseLLM, dispatcher: HookDispatcher) -> None:
+    def __init__(
+        self,
+        llm: BaseLLM,
+        dispatcher: HookDispatcher,
+        *,
+        on_request: RequestObserver | None = None,
+    ) -> None:
         self._llm = llm
         self._dispatcher = dispatcher
+        self._on_request = on_request
         for name in ("llm.invoke", "llm.stream"):
             dispatcher.declare_point(name, "before", LLMCallValue, validator=preserve_tool_set)
         dispatcher.declare_point("llm.invoke", "after", LLMResponse, validator=preserve_response_control)
+
+    def _notify_request(
+        self,
+        messages: list[Message],
+        tools: list[ToolDefinition] | None,
+    ) -> None:
+        """Notify once when a response confirms the request reached the model provider."""
+
+        if self._on_request is None:
+            return
+        try:
+            self._on_request(messages, tools)
+        except Exception:
+            logger.debug("Model request observer failed", exc_info=True)
 
     def invoke(
         self,
@@ -47,6 +72,7 @@ class ObservableLLM(BaseLLM):
                 self._error_data(llm_call_id, error),
             )
             raise
+        self._notify_request(messages, tools)
         response = self._dispatcher.trigger(
             "llm.invoke", "after", response,
             data={"llm_call_id": llm_call_id, "usage": response.usage,
@@ -74,6 +100,7 @@ class ObservableLLM(BaseLLM):
                 self._error_data(llm_call_id, error),
             )
             raise
+        self._notify_request(messages, tools)
         response = await self._dispatcher.atrigger(
             "llm.invoke", "after", response,
             data={"llm_call_id": llm_call_id, "usage": response.usage,
@@ -97,6 +124,8 @@ class ObservableLLM(BaseLLM):
         chunks: list[LLMStreamChunk] = []
         try:
             for chunk in self._llm.stream(messages, tools):
+                if not chunks:
+                    self._notify_request(messages, tools)
                 chunks.append(chunk)
                 yield chunk
         except BaseException as error:
@@ -132,6 +161,8 @@ class ObservableLLM(BaseLLM):
         chunks: list[LLMStreamChunk] = []
         try:
             async for chunk in self._llm.astream(messages, tools):
+                if not chunks:
+                    self._notify_request(messages, tools)
                 chunks.append(chunk)
                 yield chunk
         except BaseException as error:

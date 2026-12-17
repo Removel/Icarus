@@ -36,8 +36,8 @@ def test_smoke_requires_a_healthcheck_not_just_running(monkeypatch):
 
 
 def test_app_fixtures_use_only_local_disposable_endpoints():
-    for app in ["webui", "mem0", "openkb", "rela-mem"]:
-        directory = "tests" if app in {"mem0", "openkb"} else "test"
+    for app in ["webui"]:
+        directory = "test"
         fixture = json.loads((ROOT / "apps" / app / directory / "image-smoke.json").read_text())
         for value in fixture.get("env", {}).values():
             if value.startswith(("http://", "https://")):

@@ -71,6 +71,11 @@ class BaseToolExecutor(ABC):
     def snapshot(self, names: list[str] | None = None) -> "BaseToolExecutor":
         return self
 
+    def loadable_tool_names(self) -> set[str]:
+        """Names that may become callable after tool discovery in this run."""
+
+        return {definition.name for definition in self.definitions()}
+
     @abstractmethod
     def can_run_parallel(self, tool_call: ToolCall) -> bool:
         ...

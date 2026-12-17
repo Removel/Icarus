@@ -1,7 +1,7 @@
 # Icarus Agent Runtime
 
 `apps/agent` 提供 Icarus 的模型接入、Agent 执行、Tool、Plugin Runtime、多 Session 管理和本地
-持久化能力。它是 Python 运行库，由 Gateway 在同一进程中加载，不提供独立启动命令。
+持久化能力。`make agent` 从仓库根目录启动本地 Python 服务（默认 `127.0.0.1:8765`）。
 
 ## 当前能力
 
@@ -17,8 +17,7 @@
 - Skill 发现、搜索、生产和演化；
 - 通过 FastMCP 连接外部 MCP Server，并以固定的 list/search/execute 工具发现和调用其 Tools。
 - Blackboard 多 Region 当前状态、只读 Region Tool 与完整可重放 Agent Run 历史；
-- 通过 MemoryPlugin 接入自建 Mem0：默认 5 秒内有界自动召回，并提供 8 个显式记忆 Tool。
-- 通过 KnowledgePlugin 接入自建 OpenKB：提供 5 个按需知识 Tool，不开放删除能力。
+- 通过 `icarus-mem` 插件召回记忆，支持记忆、知识和关系工具。
 - 通过 ProcessPlugin 在 Session 内启动和管理开发服务器等长期命令，提供一个参数化
   `background_process` Tool，并在 Session 卸载前收束完整进程组。
 
@@ -37,7 +36,7 @@
 ```
 
 依赖安装在 `apps/agent/.venv`，安装器同时执行本地 editable 安装。公开包为 `icarus`（框架）和
-`agent_app`（产品实现），不要再导入 `apps.agent.src.*`。Gateway 的独立 `.venv` 也安装同一项目。
+`agent_app`（产品实现），不要再导入 `apps.agent.src.*`。聊天协议复用仓库的 `packages.gateway_protocol`，服务入口需在仓库根目录启动。
 
 ## 模块与插件契约
 
@@ -91,13 +90,6 @@ Host保留类型身份但复制目录条目，扩展加载不会污染调用方�
 OPENAI_API_KEY=your-api-key
 ANTHROPIC_API_KEY=your-api-key
 ICARUS_DATA_DIR=/absolute/path/to/icarus-data
-ICARUS_MEM0_API_KEY=your-local-service-key
-ICARUS_MEM0_POSTGRES_PASSWORD=your-database-password
-ICARUS_MEM0_JWT_SECRET=your-jwt-secret
-ICARUS_MEM0_LLM_API_KEY=your-memory-model-key
-ICARUS_MEM0_AUTH_DISABLED=false
-ICARUS_OPENKB_API_TOKEN=your-local-service-token
-ICARUS_OPENKB_LLM_API_KEY=your-knowledge-model-key
 ```
 
 只需配置当前协议使用的 API Key。模型、Plugin 目录与运行参数在 `apps/agent/settings.json` 中设置。
@@ -107,23 +99,17 @@ ICARUS_OPENKB_LLM_API_KEY=your-knowledge-model-key
 旧 thinking/perception 映射在加载时转换，后续统一使用 `get_model(name)`。
 `runtime.update_queue_capacity` 统一订阅和 Gateway 发送队列的默认容量；显式构造覆盖仍可独立设置。
 
-配置加载器在 JSON 读取后接受连接环境覆盖：`ICARUS_MEM0_ENDPOINT` → `memory.endpoint`、
-`ICARUS_OPENKB_ENDPOINT` → `knowledge.endpoint`、`ICARUS_RELATIONSHIP_ENDPOINT` → `relationship.endpoint`
-（均位于 `runtime.plugin_config`）。只修改对应 endpoint，不改用户/Agent ID、知识库名、timeout、模型角色或
-`required_plugin_ids`，也不启用插件或改写 JSON。未设置变量保留文件值；非 loopback 的知识/关系端点仍遵守
-原有 HTTPS/Token 校验。控制面向 Gateway 进程注入这些值，Agent 不读取根 TOML、不导入控制面。
-关系工具的配置与 HTTP 边界见 [relationship 架构](docs/spec/2026-10-18-relationship-plugin/arch.md)。
+### 对接 Backend
 
-Mem0 服务通过 `icarus start mem0` 启动，数据位于 `$ICARUS_DATA_DIR/services/mem0`。
-`runtime.plugin_config.memory` 的必填项只有稳定 `user_id` 和 `agent_id`；endpoint、top_k、threshold、
-上下文预算与 5 秒 deadline 有默认值。`preserve_input_language` 默认开启，使 Mem0 在保持
-`infer=true` 抽取的同时使用输入语言保存事实。显式 `memory_recall` 省略召回参数时继承同一套配置。
-Mem0 服务在专用 Key 为空时复用现有 `OPENAI_API_KEY`，使用
-`deepseek-v4-flash` 与本地 FastEmbed Embedding。
-OpenKB 服务通过 `icarus start openkb` 启动，数据位于
-`$ICARUS_DATA_DIR/services/openkb`。`runtime.plugin_config.knowledge` 只要求配置
-`knowledge_base`；Endpoint、上传容量限制有默认值。Knowledge 只提供 query/list/read/upload/recompile，
-不使用 OpenKB `/chat`，也不注册删除 Tool。
+未设置 `ICARUS_AGENT_SERVICE_KEY` 时，只提供本地 `/health`、`/rpc` 与资源接口。
+接入时先按 [Backend 契约](../backend/API.md) 注册 `agent` 和 `mem`，填写后端可达的根地址并开启用户控制。
+各服务使用自己的凭据，不能混用。配置 `icarus-mem` 的心跳后再启动 Agent。
+
+- Agent 进程需要 `ICARUS_AGENT_SERVICE_KEY`（心跳、结果）、`ICARUS_AGENT_USER_KEY`（记忆代理、审批）和 `ICARUS_AGENT_WORKSPACE`（已存在的工作目录）。
+- `ICARUS_SERVICES_URL`、`ICARUS_EVENTS_URL` 默认分别为 `http://127.0.0.1:18090`、`http://127.0.0.1:18092`。`ICARUS_MEMORY_SERVICE` 默认 `mem`，记忆访问走 `/proxy/mem`。
+- 设置 `ICARUS_AGENT_OWNER` 为本地可信的个人标识；同一个人共用一个个人频道。未设置则普通会话不绑定。主动事件不以消息中的 `user_id` 选择个人记忆。单进程、单本地所有者部署，数据目录不可跨用户共用。
+- `POST /events` 只接收 `ICARUS_EVENT_SOURCE_IP` 指定的直接对端（默认 `127.0.0.1`）。投递协议无签名，必须使用受信任的本地环境或隔离网络，不应将该端口暴露到公网。Agent 在进程内按 `event_id` 去重，登记后立即确认接收。待审批、任务调度、主动会话的频道绑定和回调重试仅保存在内存中，重启后不恢复。`POST /events/result` 使用后端业务码确认。
+- 用有效的来源 `user_key` 经后端 `POST /proxy/agent/events/approval` 提交 `{"request_id":"审批编号","decision":"allow"}` 或 `deny`。回复草稿仅上报，不代表向外部实际发送。
 
 ### MCP Server
 

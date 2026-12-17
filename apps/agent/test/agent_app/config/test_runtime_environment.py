@@ -50,6 +50,7 @@ def test_get_icarus_data_dir拒绝相对路径(monkeypatch):
 
 
 def test_load_icarus_environment固定读取仓库根env(monkeypatch):
+    monkeypatch.delenv("ICARUS_ENVIRONMENT_READY", raising=False)
     calls = []
     monkeypatch.setattr(
         runtime_environment,
@@ -66,3 +67,15 @@ def test_load_icarus_environment固定读取仓库根env(monkeypatch):
             "override": False,
         }
     ]
+
+
+def test_load_icarus_environment去掉NO_PROXY里IPv6的方括号(monkeypatch):
+    import os
+
+    monkeypatch.delenv("ICARUS_ENVIRONMENT_READY", raising=False)
+    monkeypatch.setenv("NO_PROXY", "localhost,[::1],::1,example.com:8080")
+    monkeypatch.setattr(runtime_environment, "load_dotenv", lambda **kwargs: None)
+
+    runtime_environment.load_icarus_environment()
+
+    assert os.environ["NO_PROXY"] == "localhost,::1,example.com:8080"

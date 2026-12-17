@@ -27,15 +27,15 @@ def test_shared_or_unknown_inputs_conservatively_select_all(path):
     changes = changes_module()
     result = changes.select_tasks([path])
     assert set(result["expected"]) == set(changes.ALL_TASKS)
-    assert set(result["images"]) == {"mem0", "openkb", "webui", "rela-mem"}
+    assert set(result["images"]) == {"webui"}
 
 
 @pytest.mark.parametrize("path,required", [
     ("apps/tui/src/app.py", {"syntax", "tui"}),
     ("apps/webui/pnpm-lock.yaml", {"syntax", "webui", "images"}),
     ("apps/agent/src/icarus/core/tools/tool_surface.py", {"syntax", "backend", "webui"}),
-    ("apps/gateway/src/main.py", {"syntax", "backend", "tui", "webui"}),
-    ("apps/rela-mem/pyproject.toml", {"syntax", "services", "backend", "webui", "images"}),
+    ("apps/agent/src/agent_app/transport/main.py", {"syntax", "backend", "tui", "webui"}),
+    ("apps/icarus-mem/go.mod", {"syntax", "services", "backend"}),
 ])
 def test_application_inputs_include_consumers_and_artifacts(path, required):
     result = changes_module().select_tasks([path])

@@ -34,18 +34,10 @@ def test_default_repository_root_and_default_stack_required_closure():
     assert REPO_ROOT == ROOT
     registry = load_configuration(ROOT)
     order = required_closure(registry, registry.default_stack())
-    assert {"rela-mem", "postgres", "falkordb", "mem0", "openkb", "gateway", "webui", "tui", "agent"} <= set(order)
-    assert "argus" not in registry.names()
-    assert "mem0-postgres" not in order
-    for dependency in ("mem0", "openkb", "agent"):
-        assert order.index(dependency) < order.index("gateway")
-
-
-def test_agent_has_no_independent_lifecycle(tmp_path):
-    instance = control(tmp_path)
-    for action in ("start", "stop"):
-        with pytest.raises(ControlError, match="inside gateway"):
-            instance.run([action, "agent"])
+    assert set(order) == {"agent", "webui", "tui"}
+    assert order.index("agent") < order.index("tui")
+    assert registry.get("agent").provisioning == "process"
+    assert registry.get("webui").requires["agent"].endpoint_env == "ICARUS_GATEWAY_ENDPOINT"
 
 
 def test_legacy_tui_and_explicit_tui_use_same_foreground_path(tmp_path, monkeypatch):
@@ -84,7 +76,7 @@ def test_compose_status_requires_complete_healthy_group(rows, ready, state):
             return rows
     lifecycle = Lifecycle(registry, compose=Compose(), process=object(),
                           probe_func=lambda c, e: ProbeResult(ready, "reachable" if ready else "unreachable", ""))
-    assert lifecycle.status(["mem0"])[0].state == state
+    assert lifecycle.status(["postgres"])[0].state == state
 
 
 def test_compose_inspection_error_is_unknown_not_stopped():
@@ -92,16 +84,16 @@ def test_compose_inspection_error_is_unknown_not_stopped():
         def containers(self, c):
             raise RuntimeError("container inspection unavailable")
     lifecycle = Lifecycle(load_configuration(ROOT), compose=Compose(), process=object())
-    row = lifecycle.status(["mem0"])[0]
+    row = lifecycle.status(["postgres"])[0]
     assert row.state == "unknown" and "unavailable" in row.detail
 
 
-def test_embedded_status_mirrors_remote_owner_without_local_dependencies():
-    registry = load_configuration(ROOT, overrides={"gateway": {"mode": "remote"}})
+def test_remote_agent_needs_no_local_dependencies():
+    registry = load_configuration(ROOT, overrides={"agent": {"mode": "remote"}})
     lifecycle = Lifecycle(registry, compose=object(), process=object(),
                           probe_func=lambda c, e: ProbeResult(True, "reachable", "test endpoint"))
     row = lifecycle.status(["agent"])[0]
-    assert row.state == "reachable" and row.mode == "remote" and "embedded in gateway" in row.detail
+    assert row.state == "reachable" and row.mode == "remote"
 
 
 def test_env_reader_preserves_quoted_spaces_dollar_and_known_expansion(tmp_path):
@@ -141,4 +133,4 @@ def test_public_command_installer_remains_idempotent(tmp_path):
                                 env={**os.environ, "ICARUS_BIN_DIR": str(bindir)}, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
     assert (bindir / "icarus").resolve() == ROOT / "bin/icarus"
-    assert (bindir / "icarus-gateway").resolve() == ROOT / "bin/icarus-gateway"
+    assert not (bindir / "icarus-gateway").is_symlink()

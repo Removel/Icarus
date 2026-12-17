@@ -1,0 +1,20 @@
+{
+  "schema_version": 2,
+  "plugin_id": "icarus-mem",
+  "plugin_version": "1.0.0",
+  "entrypoint": "agent_app.plugins.icarus_mem.factory:create_plugin",
+  "python_requires": ["httpx>=0.27,<1"],
+  "required_capabilities": [
+    {"capability_id": "conversation.read", "version_spec": ">=1,<2"}
+  ],
+  "provided_capabilities": [],
+  "provided_tools": [
+    "memory_recall", "memory_read", "rela_read", "knowledge_read",
+    "memory_remember", "memory_archive", "knowledge_record", "rela_update"
+  ],
+  "published_events": ["context.region_updated", "task.context_input"],
+  "consumed_events": ["input.user_input", "input.finished", "task.context_input_result", "task.steer_applied"],
+  "state_scopes": [],
+  "tier": "core",
+  "required_config": []
+}

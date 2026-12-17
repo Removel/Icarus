@@ -11,7 +11,7 @@ import re
 import subprocess
 
 
-APPS = ("webui", "mem0", "openkb", "rela-mem")
+APPS = ("webui",)
 VERSION = re.compile(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?\Z")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 
@@ -95,8 +95,8 @@ def promote(version: str, sha: str, directory: Path, *, dry_run: bool) -> None:
     if not re.fullmatch(r"[a-f0-9]{40}", sha):
         raise ValueError("Invalid commit SHA")
     records = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(directory.glob("*.json"))]
-    if len(records) != 8 or any(row.get("app") not in APPS for row in records):
-        raise ValueError("Expected exactly eight verified platform image records")
+    if len(records) != 2 * len(APPS) or any(row.get("app") not in APPS for row in records):
+        raise ValueError("Expected two verified platform records per application")
     # Validate every application and immutable tag before making any mutation.
     plans = []
     for app in APPS:

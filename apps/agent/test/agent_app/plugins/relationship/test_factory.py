@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from .helpers import Backend
+from apps.agent.test.agent_app.application.test_session_runtime import legacy_memory_plugins
 
 
 ROOT = Path("apps/agent/src/agent_app/plugins/relationship")
@@ -77,7 +78,7 @@ def test_static_prompt_no_regions_and_close_before_start():
     assert backend.closed
 
 
-def test_actual_session_registers_optional_tools_and_static_guidance(tmp_path, monkeypatch):
+def test_actual_session_registers_optional_tools_and_static_guidance(tmp_path, monkeypatch, legacy_memory_plugins):
     from agent_app.application.session_runtime import SessionRuntime
     from icarus.core.identity import SessionIdentity
     from apps.agent.test.agent_app.application.test_session_runtime import make_config

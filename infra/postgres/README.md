@@ -4,8 +4,8 @@
 loopback port is declared in TOML (default `15432`), with neutral persistent path
 `$ICARUS_DATA_DIR/services/postgres`.
 
-`init/db-init.sh` initializes an empty cluster with independent application accounts
-and databases for Mem0 and rela-mem. It installs vector before unprivileged
+`init/db-init.sh` initializes an empty cluster with the `icarus_mem` account
+and database. It installs vector before unprivileged
 application use. Administrator credentials are separate from application credentials.
 See [shared middleware](../README.md) for the database/credential table.
 

@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package event;
+option go_package = "./eventpb";
+
+service Event {
+  // service_key 或 user_key 上报；队列确认持久化后才返回事件 ID。
+  rpc ReportEvent(ReportEventRequest) returns (ReportEventResponse);
+  // 查询使用 user_key。
+  rpc GetEvent(EventRequest) returns (EventDetail);
+  rpc ListEvents(ListEventsRequest) returns (EventList);
+  // 只接受实际投递目标的 service_key 回调。
+  rpc ReportResult(EventResult) returns (Empty);
+}
+
+message ReportEventRequest {
+  string priority = 1; // normal（默认）或 urgent。
+  string content = 2;
+  string sender = 3;
+  optional string user_id = 4;
+  map<string, string> metadata = 5;
+  optional string occurred_at = 6; // RFC 3339，省略时使用后端接收时间。
+}
+
+message ReportEventResponse {
+  string event_id = 1;
+}
+
+// 队列和 Agent 投递共用的事件主体。前四个字段由后端生成或从鉴权结果取得。
+message IncomingEvent {
+  string event_id = 1;
+  string service_id = 2;
+  string source = 3; // 上报时的服务名称快照。
+  string identity_type = 4; // user 或 service。
+  string priority = 5;
+  string content = 6;
+  string sender = 7;
+  optional string user_id = 8;
+  map<string, string> metadata = 9;
+  string occurred_at = 10; // RFC 3339。
+}
+
+message EventResult {
+  string event_id = 1;
+  optional string channel_id = 2;
+  optional string outcome = 3; // in_progress 和 blocked 时无处理结果。
+  string summary = 4;
+  optional string draft_reply = 5;
+  ApprovalRequest approval_request = 6;
+  optional string error = 7;
+  optional string session_id = 8;
+  optional string task_id = 9;
+  string status = 10; // in_progress、blocked、waiting_approval 或 completed。
+}
+
+message ApprovalRequest {
+  string request_id = 1;
+  string event_id = 2;
+  optional string channel_id = 3;
+  string action = 4;
+  string summary = 5;
+  optional string draft_reply = 6;
+}
+
+message EventRequest {
+  string event_id = 1;
+}
+
+message EventDetail {
+  IncomingEvent event = 1;
+  EventResult result = 2; // 首次回调前不设置。
+  optional string target_service_id = 3;
+  string delivery_status = 4; // pending、delivered 或 failed。
+  string created_at = 5;
+  optional string delivered_at = 6;
+  optional string completed_at = 7;
+  string updated_at = 8;
+}
+
+message ListEventsRequest {
+  optional string service_id = 1;
+  optional string delivery_status = 2;
+  optional string status = 3;
+  int32 page = 4;
+  int32 page_size = 5;
+}
+
+message EventList {
+  repeated EventDetail items = 1;
+  int64 total = 2;
+}
+
+message Empty {}

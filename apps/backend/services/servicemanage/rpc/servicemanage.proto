@@ -1,0 +1,170 @@
+syntax = "proto3";
+
+package servicemanage;
+option go_package = "./servicemanagepb";
+
+service ServiceManage {
+  // 服务管理。只有创建、首次开通权限和重置时返回新生成的明文 Key。
+  rpc CreateService(CreateServiceRequest) returns (CreateServiceResponse);
+  rpc GetService(ServiceRequest) returns (ServiceDetail);
+  rpc ListServices(Empty) returns (ServiceList);
+  rpc UpdateService(UpdateServiceRequest) returns (UpdateServiceResponse);
+  rpc DeleteService(ServiceRequest) returns (Empty);
+  rpc ResetServiceKey(ResetServiceKeyRequest) returns (ResetServiceKeyResponse);
+
+  // 接入服务使用 service_key，身份来自 gRPC metadata，不由请求体指定。
+  rpc ReportStatus(ReportStatusRequest) returns (Empty);
+  rpc Offline(Empty) returns (Empty);
+
+  // 仅向 Agent 提供在线、已启用且允许 Agent 控制的服务能力。
+  rpc ListTools(Empty) returns (ToolList);
+  rpc CallTool(CallToolRequest) returns (CallToolResponse);
+
+  // 从 authorization: Bearer <key> 校验 service_key 或 user_key，不接受 agent_key。
+  rpc VerifyServiceKey(Empty) returns (ServiceIdentity);
+
+  // 仅供可信的后端 API 解析动态代理目标，不对外暴露响应。
+  rpc ResolveProxy(ResolveProxyRequest) returns (ResolveProxyResponse);
+
+  // 内部事件投递只解析目标身份和地址，不返回控制凭据。
+  rpc ResolveEventTarget(ResolveEventTargetRequest) returns (ResolveEventTargetResponse);
+}
+
+message ResolveEventTargetRequest {
+  string service_name = 1;
+}
+
+message ResolveEventTargetResponse {
+  string service_id = 1;
+  string url = 2;
+}
+
+message ResolveProxyRequest {
+  string service_name = 1;
+}
+
+message ResolveProxyResponse {
+  string url = 1;
+  string user_key = 2;
+}
+
+message Empty {}
+
+message ServiceRequest {
+  string service_id = 1;
+}
+
+message Service {
+  string service_id = 1;
+  string service_name = 2;
+  string url = 3;
+  bool allow_agent_control = 4;
+  bool allow_user_control = 5;
+  bool enabled = 6;
+  bool online = 7;
+  string created_at = 8; // RFC 3339
+  string updated_at = 9; // RFC 3339
+}
+
+message ServiceList {
+  repeated Service items = 1;
+}
+
+message ServiceDetail {
+  Service service = 1;
+  repeated Capability capabilities = 2;
+  string last_heartbeat_at = 3; // RFC 3339，状态过期后为空。
+}
+
+message ServiceKeys {
+  string service_key = 1;
+  string user_key = 2;
+  string agent_key = 3;
+}
+
+enum KeyType {
+  KEY_TYPE_UNSPECIFIED = 0;
+  KEY_TYPE_SERVICE = 1;
+  KEY_TYPE_USER = 2;
+  KEY_TYPE_AGENT = 3;
+}
+
+message CreateServiceRequest {
+  string service_name = 1;
+  string url = 2;
+  bool allow_agent_control = 3;
+  bool allow_user_control = 4;
+}
+
+message CreateServiceResponse {
+  Service service = 1;
+  ServiceKeys keys = 2;
+}
+
+// 未传的字段保持原值，显式传空字符串可清除不再需要的 URL。
+message UpdateServiceRequest {
+  string service_id = 1;
+  optional string service_name = 2;
+  optional string url = 3;
+  optional bool allow_agent_control = 4;
+  optional bool allow_user_control = 5;
+  optional bool enabled = 6;
+}
+
+message UpdateServiceResponse {
+  Service service = 1;
+  ServiceKeys keys = 2; // 只包含本次新增的 Key。
+}
+
+message ResetServiceKeyRequest {
+  string service_id = 1;
+  KeyType key_type = 2;
+}
+
+message ResetServiceKeyResponse {
+  string key = 1;
+}
+
+message Capability {
+  string name = 1;
+  string description = 2;
+  string parameters = 3; // 参数的 JSON Schema 文本。
+}
+
+message ReportStatusRequest {
+  // 每次全量替换，空列表表示在线但当前无可用能力。
+  repeated Capability capabilities = 1;
+}
+
+message ToolList {
+  repeated ServiceTools items = 1;
+}
+
+message ServiceTools {
+  string service_id = 1;
+  string service_name = 2;
+  repeated Capability capabilities = 3;
+}
+
+message CallToolRequest {
+  string service_id = 1;
+  string tool_name = 2; // 对应外部请求的 name。
+  string arguments = 3; // JSON 对象文本。
+  string id = 4; // Agent 的工具调用 ID，原样传给接入服务。
+}
+
+// 工具执行失败通过 success 和 error 表达，RPC 本身的错误使用 gRPC 状态码。
+message CallToolResponse {
+  bool success = 1;
+  string output = 2; // 任意 JSON 值的文本，包括 null。
+  string error = 3;
+}
+
+message ServiceIdentity {
+  string service_id = 1;
+  KeyType key_type = 2;
+  bool allow_agent_control = 3;
+  bool allow_user_control = 4;
+  bool enabled = 5;
+  string service_name = 6;
+}

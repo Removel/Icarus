@@ -13,12 +13,12 @@ def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
 
-def test_services_cover_rela_mem_through_the_unified_entrypoint():
+def test_services_cover_go_modules_through_the_unified_entrypoint():
     doc = workflow("apps.yml")
     events = doc.get("on", doc.get(True))
-    assert "rela-mem" in events["workflow_call"]["inputs"]["apps"]["default"]
+    assert "icarus-mem" in events["workflow_call"]["inputs"]["apps"]["default"]
     assert workflow("ci.yml")["jobs"]["services"]["uses"] == "./.github/workflows/apps.yml"
-    assert "rela-mem" in str(doc["jobs"]["contracts"])
+    assert "icarus-mem" in str(doc["jobs"]["contracts"])
 
 
 @pytest.mark.parametrize("name", [
@@ -41,7 +41,7 @@ def test_tui_has_a_real_application_test_job():
 
 
 def test_backend_verifies_wheel_and_keeps_test_selection_in_the_app():
-    runs = "\n".join(step.get("run", "") for step in workflow("backend-contracts.yml")["jobs"]["agent-gateway"]["steps"])
+    runs = "\n".join(step.get("run", "") for step in workflow("backend-contracts.yml")["jobs"]["agent"]["steps"])
     assert "make check-package-agent" in runs
     assert "apps/agent/test/agent_app/plugins/memory/test_factory.py" not in runs
 

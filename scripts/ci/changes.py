@@ -10,16 +10,14 @@ import subprocess
 
 
 ALL_TASKS = ("syntax", "repository-control", "backend", "tui", "services", "webui", "images")
-SERVICE_APPS = ("mem0", "openkb", "rela-mem")
-IMAGE_APPS = ("webui", "mem0", "openkb", "rela-mem")
+SERVICE_APPS = ("backend", "icarus-mem")
+IMAGE_APPS = ("webui",)
 CONSUMERS = {
-    "agent": {"backend", "webui"},
-    "gateway": {"backend", "tui", "webui"},
+    "agent": {"backend", "tui", "webui"},
+    "backend": {"services", "backend"},
+    "icarus-mem": {"services", "backend"},
     "tui": {"tui"},
     "webui": {"webui", "images"},
-    "mem0": {"services", "backend", "webui", "images"},
-    "openkb": {"services", "backend", "webui", "images"},
-    "rela-mem": {"services", "backend", "webui", "images"},
 }
 
 

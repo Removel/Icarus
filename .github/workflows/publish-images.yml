@@ -60,15 +60,6 @@ jobs:
           - name: webui
             context: apps/webui
             dockerfile: apps/webui/Dockerfile
-          - name: mem0
-            context: apps/mem0
-            dockerfile: apps/mem0/server/Dockerfile
-          - name: openkb
-            context: apps/openkb
-            dockerfile: apps/openkb/Dockerfile.icarus
-          - name: rela-mem
-            context: apps/rela-mem
-            dockerfile: apps/rela-mem/Dockerfile
         platform:
           - runner: ubuntu-latest
             arch: amd64

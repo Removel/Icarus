@@ -1,0 +1,60 @@
+# 复制为 config.yaml 后按部署情况修改；不要在示例中填写真实凭据。
+# 服务读取进程环境，不自动加载根目录 .env。以下鉴权项只从环境读取，不是 YAML 字段：
+# ICARUS_MEM_USER_KEY：必填，Backend 为 mem 签发的 USER_KEY；独立运行也需设置。
+# ICARUS_MEM_SERVICE_KEY：Backend 为 mem 签发的 SERVICE_KEY；未设置则不发心跳。
+# ICARUS_SERVICES_URL：心跳目标，默认 http://127.0.0.1:18090。
+# 数据库和向量配置可用环境变量覆盖：ICARUS_MEM_DATABASE_DSN、ICARUS_MEM_FALKORDB_PASSWORD、
+# ICARUS_MEM_EMBEDDING_URL、ICARUS_MEM_EMBEDDING_MODEL。DSN 须包含实际数据库账号与密码。
+# 使用根目录的中间件时，DSN 密码对应 ICARUS_MEM_POSTGRES_PASSWORD；FalkorDB 使用同名密码变量。
+server:
+  host: 127.0.0.1
+  port: 8081
+
+# 通用 OpenAI-compatible embedding 接口；完整 URL 不自动拼接路径。
+# 当前示例使用 Ollama，模型需预先安装；切换同协议服务只需修改配置。
+# url/model 均留空表示未配置：可启动，但需要生成向量的业务会返回服务不可用。
+embedding:
+  url: "http://127.0.0.1:11434/v1/embeddings"
+  model: "nomic-embed-text"
+  timeout: 30s
+
+log:
+  level: info
+
+# PostgreSQL：复用现有容器，宿主机映射端口为 15432。
+database:
+  # 填写已存在的数据库和应用账号；留空则跳过 PostgreSQL 连接。
+  # 示例中的账号和库名不代表已经创建，密码请替换或通过环境变量传入完整 DSN。
+  # dsn: "host=127.0.0.1 port=15432 user=icarus_mem password='REPLACE_ME' dbname=icarus_mem sslmode=disable connect_timeout=5"
+  # 若应用在同一 Docker 网络内运行，使用 host=postgres port=5432。
+  dsn: ""
+
+# FalkorDB：复用现有容器，宿主机映射端口为 16379。
+# 配置 PG 后同时连接 FalkorDB；只在底层客户端重试，不重放 PG 业务写入。
+falkordb:
+  # 若应用在同一 Docker 网络内运行，使用 falkordb:6379。
+  address: "127.0.0.1:16379"
+  # 留空使用默认用户的密码认证；配置 ACL 时填写对应用户名。
+  username: ""
+  password: ""
+  # 使用独立的图名，不复用 rela-mem 的图。
+  graph: "icarus_mem"
+  # 重试次数不含首次；0 使用驱动默认值，-1 禁用重试。
+  max_retries: 3
+  min_retry_backoff: 10ms
+  max_retry_backoff: 1s
+  dial_timeout: 5s
+  read_timeout: 5s
+  write_timeout: 5s
+  # 每次 PG 写成功后的整个图写阶段预算，受请求剩余 deadline 限制。
+  operation_timeout: 5s
+
+# 知识文档存储：ICARUS_MEM_WIKI_DIR 优先于 dir；均为空时回退到 ICARUS_DATA_DIR/wiki。
+wiki:
+  # 留空且未设置 ICARUS_DATA_DIR 时保持未配置，不自动创建目录。
+  dir: ""
+  # 单文件上限为 50 MiB，必须大于 0。
+  max_file_bytes: 52428800
+  # 文档 Git 提交的作者信息，不得为空或仅含空白。
+  git_author_name: "icarus-mem"
+  git_author_email: "icarus-mem@local"
