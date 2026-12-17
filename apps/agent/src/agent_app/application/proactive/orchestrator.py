@@ -177,11 +177,19 @@ class ProactiveOrchestrator:
         if not worker.cancelled() and (error := worker.exception()) is not None:
             _logger.error("Proactive worker failed for %s", event_id, exc_info=error)
 
-    async def handle_event(self, event: IncomingEvent) -> EventResult:
+    async def _accept(self, event: IncomingEvent) -> tuple[ActiveRunRecord, asyncio.Task[EventResult] | None]:
         async with self._lifecycle_lock:
             self._require_started()
             run, inserted = await self._backend_state.reserve_run(event)
             worker = self._schedule(event.event_id) if inserted else None
+        return run, worker
+
+    async def accept_event(self, event: IncomingEvent) -> None:
+        """投递接口只等待内存登记，执行结果走回调。"""
+        await self._accept(event)
+
+    async def handle_event(self, event: IncomingEvent) -> EventResult:
+        run, worker = await self._accept(event)
         if worker is not None:
             return await asyncio.shield(worker)
         return self._current(run)

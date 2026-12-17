@@ -1,0 +1,95 @@
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+
+import httpx
+from fastapi import FastAPI
+
+from agent_app.application.proactive import InMemoryBackendState, ProactiveOrchestrator, RouteDecision
+
+
+EVENT = {
+    'event_id': '550e8400-e29b-41d4-a716-446655440000',
+    'service_id': '550e8400-e29b-41d4-a716-446655440001', 'identity_type': 'service',
+    'sender': 'sensor', 'source': 'office', 'priority': 'normal', 'content': '温度过高',
+    'occurred_at': '2026-12-17T12:00:00Z', 'metadata': {'room': 'A'},
+}
+
+
+def test_ack_deduplicates_and_retries_callback_in_memory(tmp_path):
+    from agent_app.transport.events import BackendClient, event_routes
+
+    async def run():
+        seen = []
+        release = asyncio.Event()
+        finished = asyncio.Event()
+        requests = []
+
+        class Memory:
+            async def list_channels(self):
+                return ()
+
+        class Classifier:
+            async def classify(self, event, *args, **kwargs):
+                seen.append(event)
+                await release.wait()
+                return RouteDecision('ignore', reason='ignored')
+
+        def backend(request):
+            assert request.headers['authorization'] == 'Bearer test-service'
+            requests.append((request.url.path, json.loads(request.content)))
+            if requests[-1][1].get('status') == 'completed':
+                if not finished.is_set():
+                    finished.set()
+                    return httpx.Response(200, json={'code': 900002})
+            return httpx.Response(200, json={'code': 0})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(backend)) as http:
+            client = BackendClient(http, 'http://events', 'http://services', 'test-service')
+            await client.heartbeat()
+            assert requests == [('/services/status', {'capabilities': []})]
+            worker = ProactiveOrchestrator(None, InMemoryBackendState(), Memory(), Classifier(), client)
+            app = FastAPI()
+            app.include_router(event_routes(worker, str(tmp_path), 'test-user'))
+            await worker.start()
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://agent') as api:
+                for _ in range(2):
+                    ack = await asyncio.wait_for(api.post('/events', json=EVENT), 2)
+                    assert ack.json() == {'event_id': EVENT['event_id'], 'accepted': True}
+                assert (await api.post('/events', json={**EVENT, 'workspace_path': '/other'})).status_code == 422
+                assert (await api.post('/events/approval', json={'request_id': 'x', 'decision': 'allow'})).status_code == 403
+                assert (await api.post('/events/approval', headers={'Authorization': 'Bearer test-user'},
+                                       json={'request_id': 'x', 'decision': 'allow'})).status_code == 404
+                release.set()
+                await asyncio.wait_for(finished.wait(), 2)
+            assert await worker.flush_pending_callbacks(datetime.now(UTC) + timedelta(minutes=2)) == 1
+            assert await worker.flush_pending_callbacks(datetime.now(UTC) + timedelta(minutes=3)) == 0
+            await worker.stop()
+            assert len(seen) == 1 and seen[0].workspace_path == str(tmp_path)
+            assert requests[-2] == requests[-1] and requests[-1][0] == '/events/result'
+            assert requests[-1][1]['outcome'] == 'ignored' and 'channel_id' not in requests[-1][1]
+    asyncio.run(run())
+
+
+def test_agent_lifespan_reports_online_and_offline(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from agent_app.transport.main import build_app
+
+    monkeypatch.setenv('ICARUS_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('ICARUS_AGENT_SERVICE_KEY', 'test-service')
+    monkeypatch.setenv('ICARUS_AGENT_USER_KEY', 'test-user')
+    monkeypatch.setenv('ICARUS_AGENT_WORKSPACE', str(tmp_path))
+    monkeypatch.setenv('ICARUS_SERVICES_URL', 'http://services')
+    calls = []
+
+    def handle(request):
+        calls.append((request.url.path, request.headers['authorization']))
+        return httpx.Response(200, json={'code': 0})
+
+    app = build_app(transport=httpx.MockTransport(handle))
+    with TestClient(app) as web:
+        assert web.get('/health').json() == {'status': 'ready'}
+        assert '/events' in web.get('/openapi.json').json()['paths']
+    assert not (tmp_path / 'events.sqlite3').exists()
+    assert calls == [('/services/status', 'Bearer test-service'),
+                     ('/services/offline', 'Bearer test-service')]
