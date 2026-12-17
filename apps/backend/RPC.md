@@ -28,6 +28,6 @@
 - `GetEvent`、`ListEvents`：要求 `user_key`，从 PostgreSQL 查询，首次回调前 `result` 为空。
 - `ReportResult`：要求绑定目标的 `service_key`。回调可先于投递确认到达，完成后不会被迟到的中间状态覆盖。
 
-RPC 进程同时运行消费者。默认 Stream `ICARUS_EVENT`，Subject `icarus.event.incoming`，持久消费者 `event_dispatcher`。消费者幂等入库后通过 `ResolveEventTarget` 寻找 `agent`，绑定目标 ID，向 `POST {url}/events` 投递 `IncomingEvent` JSON。Agent 应按 `event_id` 去重，持久接收后返回 2xx 和 `{"event_id":"原事件 ID","accepted":true}`。后端记录投递结果后 ACK，不等待 Agent 完成处理。
+RPC 进程同时运行消费者。默认 Stream `ICARUS_EVENT`，Subject `icarus.event.incoming`，持久消费者 `event_dispatcher`。消费者幂等入库后通过 `ResolveEventTarget` 寻找 `agent`，绑定目标 ID，向 `POST {url}/events` 投递 `IncomingEvent` JSON。Agent 在当前进程内按 `event_id` 去重，登记后返回 2xx 和 `{"event_id":"原事件 ID","accepted":true}`。后端记录投递结果后 ACK，不等待 Agent 完成处理。已确认的事件不会因 Agent 重启自动重投，未完成的任务、审批及回调可能丢失。
 
 配置见 [event.yaml](services/event/rpc/etc/event.yaml)。默认重投间隔 10 秒，失败阈值按 JetStream 投递次数设为 5；数据库故障不会直接确认消息。`delivery_status`（`pending`、`delivered`、`failed`）与 Agent `status` 相互独立。

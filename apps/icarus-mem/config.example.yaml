@@ -1,5 +1,11 @@
 # 复制为 config.yaml 后按部署情况修改；不要在示例中填写真实凭据。
-# 环境变量优先，例如 ICARUS_MEM_DATABASE_DSN、ICARUS_MEM_FALKORDB_PASSWORD。
+# 服务读取进程环境，不自动加载根目录 .env。以下鉴权项只从环境读取，不是 YAML 字段：
+# ICARUS_MEM_USER_KEY：必填，Backend 为 mem 签发的 USER_KEY；独立运行也需设置。
+# ICARUS_MEM_SERVICE_KEY：Backend 为 mem 签发的 SERVICE_KEY；未设置则不发心跳。
+# ICARUS_SERVICES_URL：心跳目标，默认 http://127.0.0.1:18090。
+# 数据库和向量配置可用环境变量覆盖：ICARUS_MEM_DATABASE_DSN、ICARUS_MEM_FALKORDB_PASSWORD、
+# ICARUS_MEM_EMBEDDING_URL、ICARUS_MEM_EMBEDDING_MODEL。DSN 须包含实际数据库账号与密码。
+# 使用根目录的中间件时，DSN 密码对应 ICARUS_MEM_POSTGRES_PASSWORD；FalkorDB 使用同名密码变量。
 server:
   host: 127.0.0.1
   port: 8081

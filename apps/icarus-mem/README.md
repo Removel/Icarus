@@ -9,11 +9,18 @@ Icarus 的记忆后端服务（Go + Gin + GORM），提供记忆、知识文档�
 ```bash
 cd apps/icarus-mem
 cp config.example.yaml config.yaml
-# 配置已有的 PG 数据库/账号、FalkorDB 地址/认证及可选 wiki 目录。
+# 启动前在进程环境中设置 ICARUS_MEM_USER_KEY，并配置 PG、FalkorDB 及可选 wiki 目录。
 go run ./cmd/icarus-mem -config config.yaml
 ```
 
 数据库需预先应用 `migrations/0001_init.sql`；服务不会自动迁移。配置了 PG DSN 时建立 PG 和图连接，连接或必要图索引初始化失败则退出；未配置 PG 时仍可启动 HTTP 路由，但数据接口不可用。知识文件操作需要配置 `wiki.dir`。不在启动时扫描或导入历史数据，也不提供历史修复脚本。
+
+## Backend 代理接入
+
+在 Backend 注册记忆服务（默认名 `mem`），启用用户控制并填写可达的根地址。在记忆服务进程中设置：
+
+- `ICARUS_MEM_USER_KEY`（必填）：记忆服务自己的 `user_key`，用于校验代理转发的 Bearer 凭据。重置后需同步更新并重启。独立运行时也须设置本地密钥。
+- `ICARUS_MEM_SERVICE_KEY`（可选）：仅用于每 30 秒向 `/services/status` 上报心跳。未设置则不上报。`ICARUS_SERVICES_URL` 默认 `http://127.0.0.1:18090`。
 
 ## 配置
 

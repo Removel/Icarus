@@ -3,6 +3,7 @@
 本文档描述 `apps/icarus-mem` 当前已实现的全部 HTTP 接口契约，适用于 **Agent / Harness 侧调用** 与 **前端管理控制台（WebUI）调用**。
 
 - **默认服务地址**：`http://127.0.0.1:8081`（由 `server.host` / `server.port` 配置）
+- **鉴权**：所有接口要求单个 `Authorization: Bearer <user_key>`。经 Backend 代理访问时，由代理替换为记忆服务的 `user_key`；直连时须提供与 `ICARUS_MEM_USER_KEY` 匹配的凭据。
 - **核心路由前缀**：`/api/app`（业务编排接口，**所有业务读写一律使用本前缀**）
 - **辅助列表前缀**：`/api/domain`（单表基础 CRUD / 分页列表，仅供后台列表浏览或调试；禁止绕过 `/api/app` 直接写入、更新或删除关联数据）
 
@@ -91,6 +92,7 @@
 | `100003` | 请求体格式错误 | JSON 语法错误、尾随多余 JSON、**传入了未知或只读禁止字段**（如 `id`/`kind`/`use_count`/`from_ref`/`node_type`/`decay_days` 等） |
 | `100004` | 资源不存在 | `channel` 或 `link` 不存在（含激活 `link` 时 `channel` 端点不存在） |
 | `100005` | 资源冲突 | `channel` 活跃重名、`link` 活跃五元组重复、知识 `document_path` 已存在冲突 |
+| `100006` | 未认证 | 检查 `Authorization` 是否唯一、格式正确，并确认记忆服务的 `user_key` 已同步 |
 | `200001` | 记忆不存在 | `memory` 记录不存在或按当前查询规则不可见（如已被软删/硬删） |
 | `200002` | 记忆状态冲突 | `usage` 命中非 `active` 记忆，或激活 `link` 时端点处于非 `active` 状态 |
 | `200003` | 记忆类型不匹配 | 如用 `/events/:id` 修改了一条 `knowledge` 记忆，或用 `/knowledge/:id/content` 读取非 `knowledge` 记忆 |

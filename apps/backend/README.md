@@ -42,4 +42,4 @@ curl -fsS http://127.0.0.1:18092/healthz
 go test ./...
 ```
 
-健康检查只反映进程可以响应。启动 Event RPC 时需要可用的 JetStream。Agent 的 HTTP 接收接口、持久队列和结果回调由 Agent 侧提供。停止 Go 进程后可运行 `docker compose stop` 停止中间件并保留数据。
+健康检查只反映进程可以响应。启动 Event RPC 时需要可用的 JetStream。Agent 通过 HTTP 接收事件，在内存中调度和重试回调；确认接收不代表任务已完成或可在重启后恢复。停止 Go 进程后可运行 `docker compose stop` 停止中间件并保留数据。
