@@ -19,26 +19,19 @@ def test_navigation_icons_align_in_open_and_collapsed_sidebar(page, width, title
     _, emit = gateway(page, sessions=[{'session_id': 'session-1', 'title': title, 'first_user_input': ''}])
     emit('user.message', {'text': '开始对话'})
     expect(page.locator('.chat-title-edit')).to_be_visible()
-    open_sessions(page)
-    for selector in ['.brand-actions', '.collapsed-actions']:
-        if selector == '.collapsed-actions':
+    icons = page.locator('.a-header nav a > svg')
+    for collapsed in (False, True):
+        if collapsed:
+            open_sessions(page)
             page.get_by_role('button', name='收起会话列表', exact=True).click()
-        icons = page.locator(selector + ' .icon-btn > svg')
-        expect(icons.first).to_be_visible()
-        bounds = icons.evaluate_all('nodes => nodes.map(el => { const r = el.getBoundingClientRect(); return { y: r.y, height: r.height, width: r.width }; })')
-        assert len(bounds) >= 2 and all(box == bounds[0] for box in bounds)
-        assert bounds[0]['height'] == 16
-        title_box = page.locator('.chat-title-edit').bounding_box()
-        icon_center = bounds[0]['y'] + bounds[0]['height'] / 2
-        assert abs(title_box['y'] + title_box['height'] / 2 - icon_center) < 1, (title_box, bounds)
-        if width >= 768 or selector == '.collapsed-actions':
-            page.get_by_role('button', name='修改对话标题', exact=True).click()
-            editor = page.get_by_role('textbox', name='修改对话标题', exact=True)
-            box = editor.bounding_box()
-            assert abs(box['y'] + box['height'] / 2 - icon_center) < 1, (box, bounds)
-            editor.press('Escape')
-        page.screenshot(path=f'test-results/header-alignment-{width}-{len(title)}-{selector[1:]}.png',
-                        clip={'x': 0, 'y': 0, 'width': width, 'height': 80})
+        bounds = icons.evaluate_all('nodes => nodes.map(el => { const r = el.getBoundingClientRect(); return [r.y,r.height,r.width] })')
+        assert len(bounds) == 3 and all(box == bounds[0] for box in bounds)
+        assert bounds[0][1] == bounds[0][2] > 0
+        page.get_by_role('button', name='修改对话标题', exact=True).click()
+        editor = page.get_by_role('textbox', name='修改对话标题', exact=True)
+        box = editor.bounding_box()
+        assert 0 <= box['x'] < box['x'] + box['width'] <= width
+        editor.press('Escape')
 
 
 @pytest.mark.parametrize('width', [390, 1440])
@@ -119,23 +112,24 @@ def test_dswui_fields_navigation_and_settings_dropdown(page, theme):
     _, emit = gateway(page, sessions=[dict(row) for row in SESSIONS])
     emit('user.message', {'text': '开始对话'})
     expect(page.locator('.chat-management-links')).to_have_count(0)
-    page.get_by_role('button', name='账户菜单', exact=True).click()
-    menu = page.get_by_role('menu')
-    for label in ('知识库', '记忆', '人物'):
-        expect(menu.get_by_role('menuitem', name=label, exact=True)).to_be_visible()
+    expect(page.get_by_role('button', name='设置', exact=True)).to_be_visible()
+    page.get_by_role('button', name='账户', exact=True).click()
+    menu = page.get_by_role('dialog', name='账户', exact=True)
+    expect(menu.get_by_role('button', name='登录', exact=True)).to_be_visible()
+    expect(menu.get_by_role('button', name='旧版资料', exact=True)).to_have_count(0)
     page.keyboard.press('Escape')
     assert page.locator('.session-region').evaluate('el => parseFloat(getComputedStyle(el).marginTop)') == 12
     expect(page.locator('.brand .icarus-brand-mark')).to_have_attribute('src', '/icarus.svg')
     expect(page.locator('.brand .icarus-wordmark')).to_have_attribute('src', '/icarus-wordmark.svg')
     expect(page.locator('link[rel="icon"]')).to_have_attribute('href', '/icarus.svg')
     expect(page.locator('.chat-workspace-trigger')).to_have_count(0)
-    icons = page.locator('.brand-actions .icon-btn > svg').evaluate_all('''nodes => nodes.map(el => {
+    icons = page.locator('.a-header nav a > svg').evaluate_all('''nodes => nodes.map(el => {
         const box = el.getBoundingClientRect();
         return {y: box.y, height: box.height, width: box.width, display: getComputedStyle(el).display};
     })''')
-    assert len(icons) == 2
+    assert len(icons) == 3
     assert icons[0] == icons[1]
-    assert icons[0]['height'] == 16 and icons[0]['display'] == 'block'
+    assert icons[0]['height'] == icons[0]['width'] > 0 and icons[0]['display'] == 'block'
     page.get_by_role('button', name='搜索对话', exact=True).click()
     search = page.get_by_role('textbox', name='搜索会话…')
     expect(search).to_be_focused()
@@ -148,17 +142,16 @@ def test_dswui_fields_navigation_and_settings_dropdown(page, theme):
     page.get_by_role('menuitem', name='重命名', exact=True).click()
     rename = page.get_by_role('textbox', name='会话标题', exact=True)
     assert rename.evaluate('el => getComputedStyle(el).outlineStyle') == 'none'
-    assert rename.bounding_box()['height'] == 40
     assert rename.evaluate('el => getComputedStyle(el).color') == page.locator('.chat-title-edit').evaluate('el => getComputedStyle(el).color')
     page.screenshot(path=f'test-results/controls-rename-{theme}.png')
     rename.press('Escape')
     page.get_by_role('button', name='修改对话标题', exact=True).click()
     heading = page.get_by_role('textbox', name='修改对话标题', exact=True)
-    assert heading.bounding_box()['height'] == 40
     assert heading.evaluate('el => getComputedStyle(el).outlineStyle') == 'none'
     editor_box = page.locator('.conversation-title-editor').bounding_box()
     assert editor_box['width'] > 26
     assert abs(heading.bounding_box()['x'] - editor_box['x']) < 1
+    assert heading.bounding_box()['height'] == editor_box['height']
     heading.fill('更长的标题用来验证输入框随文字扩展')
     assert page.locator('.conversation-title-editor').bounding_box()['width'] > editor_box['width']
     heading.press('Escape')

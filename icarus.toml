@@ -42,11 +42,6 @@ install_command = ["bash", "{repo_root}/apps/webui/scripts/install.sh"]
 dev_install_command = ["bash", "{repo_root}/apps/webui/scripts/install.sh", "--dev"]
 process_markers = ["server/index.mjs", "scripts/start.sh"]
 probe = { type = "http", path = "/health" }
-# The shell/proxy remains useful when an upstream is down.
-[components.webui.requires.agent]
-required = false
-endpoint_env = "ICARUS_GATEWAY_ENDPOINT"
-
 [components.postgres]
 kind = "middleware"
 provisioning = "compose"

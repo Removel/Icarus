@@ -26,7 +26,7 @@ export {
   Layout,
   Dropdown,
 } from '@douyinfe/semi-ui';
-export { navigate, useHashLocation, useUnsavedChanges } from './navigation';
+export { navigate, returnToList, useHashLocation, useUnsavedChanges } from './navigation';
 export { NavigationDrawer, useNarrowLayout } from './navigation-drawer';
 export { Select } from './Select';
 export { serviceFailure, taskFailure } from './serviceErrors';
@@ -350,3 +350,4 @@ export function SortButton({ descending, onClick }: { descending: boolean; onCli
     </Button>
   );
 }
+export { Workspace, WorkspaceLink, Sheet, type WorkspaceProps } from './workspace';

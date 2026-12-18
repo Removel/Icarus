@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/MemoryApp.tsx"
+    "./unified": "./src/unified/ServiceMemories.tsx",
+    "./navigation": "./src/unified/navigation.ts"
   },
   "dependencies": {
     "@icarus/ui": "workspace:*",

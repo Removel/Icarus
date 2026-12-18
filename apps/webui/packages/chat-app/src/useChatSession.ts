@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { navigate, useUnsavedChanges } from '@icarus/ui';
 import {
+  AgentAccessError,
   Gateway,
   RpcError,
+  accountChanged,
   type History,
   type Session,
   type SessionStatus,
@@ -111,6 +113,11 @@ export default function useChatSession(hash: string) {
     navigate('#/chat?' + new URLSearchParams(fields));
   }
   useEffect(() => {
+    const refresh = () => setVersion((value) => value + 1);
+    window.addEventListener(accountChanged, refresh);
+    return () => window.removeEventListener(accountChanged, refresh);
+  }, []);
+  useEffect(() => {
     setPath(workspace);
     const moving = transfer.current;
     transfer.current = undefined;
@@ -142,22 +149,27 @@ export default function useChatSession(hash: string) {
     }
     if (!workspace) return;
     let stale = false;
+    let opened = false;
     let reconnect: ReturnType<typeof setTimeout>;
+    const retry = () => {
+      reconnect = setTimeout(() => setVersion((value) => value + 1), 2000);
+    };
     const connection = new Gateway(
       (update) => {
         if (!stale) receive.current?.(update);
       },
       () => {
-        if (stale) return;
+        if (stale || !opened) return;
         setConnected(false);
-        setError('对话连接已断开，正在重连并恢复历史。若持续无法连接，请检查 Gateway 服务。');
-        reconnect = setTimeout(() => setVersion((value) => value + 1), 2000);
+        setError('对话连接已断开，正在重新连接 Agent。');
+        retry();
       },
     );
     client.current = connection;
     async function connect() {
       await connection.ready;
       if (stale) return;
+      opened = true;
       setGateway(connection);
       setConnected(true);
       const list = await connection.request<{ sessions: Session[] }>('session.list', {
@@ -174,7 +186,14 @@ export default function useChatSession(hash: string) {
       }
     }
     connect().catch((error) => {
-      if (!stale) setError(error instanceof Error ? error.message : '连接失败');
+      if (stale) return;
+      setError(error instanceof Error ? error.message : '连接失败');
+      if (error instanceof AgentAccessError) {
+        historyCache.current.clear();
+        setSessions([]);
+        setTranscript(emptyTranscript());
+        setLoading(false);
+      } else if (!opened) retry();
     });
     return () => {
       stale = true;

@@ -41,7 +41,7 @@ jobs:
       - name: Fast static checks and production build
         if: matrix.shard == 1
         env:
-          RELA_MEM_API_TOKEN: isolated-build-rela-token
+          ICARUS_SERVICE_USER_KEY: uk_isolated-build-service-token
         run: pnpm lint && pnpm format:check && pnpm typecheck && pnpm build
       - name: Install headless Chromium and system dependencies
         timeout-minutes: 15

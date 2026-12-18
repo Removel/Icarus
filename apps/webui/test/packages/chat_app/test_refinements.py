@@ -83,7 +83,7 @@ def test_markdown_math_line_breaks_and_message_actions(page):
     state, emit = gateway(page)
     emit('user.message', {'text': '最初的问题'})
     expect(page.locator('.chat-title-edit')).to_have_text('测试会话')
-    assert page.locator('.chat-title-edit').evaluate('el => el.getBoundingClientRect().height') <= 22
+    expect(page.locator('.chat-title-edit')).to_have_css('white-space', 'nowrap')
     emit('assistant.message', {'step': 1, 'text': '第一行\n第二行\n\n公式 $x^2$\n\n| 列 |\n| --- |\n| 内容 |'})
     expect(page.locator('.chat-assistant br')).to_have_count(1)
     expect(page.locator('.chat-assistant .katex')).to_be_visible()
@@ -160,7 +160,7 @@ def test_agent_and_model_settings_share_server_configuration(page):
             socket.send(json.dumps({'jsonrpc': '2.0', 'id': call['id'], 'result': snapshot}))
         socket.on_message(receive)
     # Settings reuses the established chat socket; intercept through a fresh page without a workspace.
-    page.route_web_socket('**/rpc', reply)
+    page.route_web_socket('**/api/unified/agent/rpc', reply)
     page.goto(page.url.split('#')[0] + '#/chat')
     open_settings(page)
     settings = page.get_by_role('dialog', name='设置', exact=True)
@@ -194,3 +194,47 @@ def test_agent_and_model_settings_share_server_configuration(page):
     assert set(snapshot['settings']['model_roles'].values()) == {'renamed-main'}
     assert snapshot['settings']['agent']['tool_execution']['default_timeout_seconds'] == 120
     assert snapshot['settings']['agent']['max_steps'] == 64
+
+
+@pytest.mark.parametrize(('width', 'font_size'), [(320, 20), (1440, 14)])
+def test_reply_reading_hierarchy_and_action_feedback(page, width, font_size):
+    page.set_viewport_size({'width': width, 'height': 844})
+    page.add_init_script(f"localStorage.setItem('icarus.chat.fontSize', '{font_size}')")
+    _, emit = gateway(page)
+    emit('user.message', {'text': '本周安排'})
+    emit('assistant.message', {'step': 1, 'text': (
+        '### 明天\n\n先看计划。\n\n> 记得留出时间。\n\n| 时间 | 内容 |\n| --- | --- |\n| 10:00 | 设计讨论 |'
+    )})
+    reply = page.locator('.chat-assistant')
+    expect(reply.locator('.chat-author')).to_be_visible()
+    expect(reply.locator('p').first).to_have_css('font-size', f'{font_size}px')
+    assert reply.locator('h3').evaluate('el => parseFloat(getComputedStyle(el).fontSize)') > font_size
+    assert reply.locator('th').first.evaluate('el => parseFloat(getComputedStyle(el).paddingLeft)') > 0
+    assert reply.locator('td').last.evaluate('el => parseFloat(getComputedStyle(el).paddingRight)') > 0
+    assert page.locator('.chat-transcript').evaluate('el => el.scrollWidth <= el.clientWidth')
+    like = reply.get_by_role('button', name='有帮助', exact=True)
+    like.click()
+    expect(like).to_have_attribute('aria-pressed', 'true')
+    expect(reply.get_by_role('status')).to_contain_text('本页已标记')
+    like.click()
+    expect(like).to_have_attribute('aria-pressed', 'false')
+    expect(reply.get_by_role('status')).to_have_text('已取消标记')
+
+
+def test_draft_refits_after_reflow_without_editing(page):
+    page.set_viewport_size({'width': 1280, 'height': 850})
+    _, emit = gateway(page)
+    emit('user.message', {'text': '调整页面宽度'})
+    expect(page.locator('.chat-user')).to_be_visible()
+    draft = '宽度改变，草稿应该重新换行。' * 3
+    editor = page.get_by_role('textbox', name='发送消息')
+    editor.fill(draft)
+    initial = editor.bounding_box()['height']
+    page.set_viewport_size({'width': 320, 'height': 844})
+    page.wait_for_function('''initial => {
+        const el = document.querySelector('.composer textarea');
+        return el.clientHeight > initial && el.scrollHeight <= el.clientHeight;
+    }''', arg=initial)
+    page.set_viewport_size({'width': 1280, 'height': 850})
+    expect(editor).to_have_css('height', f'{initial:g}px')
+    expect(editor).to_have_value(draft)

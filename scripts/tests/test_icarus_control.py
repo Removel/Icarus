@@ -37,7 +37,7 @@ def test_default_repository_root_and_default_stack_required_closure():
     assert set(order) == {"agent", "webui", "tui"}
     assert order.index("agent") < order.index("tui")
     assert registry.get("agent").provisioning == "process"
-    assert registry.get("webui").requires["agent"].endpoint_env == "ICARUS_GATEWAY_ENDPOINT"
+    assert "agent" not in registry.get("webui").requires
 
 
 def test_legacy_tui_and_explicit_tui_use_same_foreground_path(tmp_path, monkeypatch):

@@ -1,0 +1,318 @@
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Search } from 'lucide-react';
+import type { MemoryReader, MemoryWriter, Row } from './ServiceMemories';
+
+type DetailProps = { row: Row; readDetail: MemoryReader };
+type Attribute = Pick<Row, 'id' | 'status' | 'title' | 'text'>;
+type State<T> = { value?: T; error?: string };
+
+function errorText(error: unknown, fallback: string) {
+  return error instanceof Error && !(error instanceof TypeError) ? error.message : fallback;
+}
+
+function useDetail<T>(
+  { row, readDetail }: DetailProps,
+  section: 'attributes' | 'content',
+  parse: (data: unknown) => T,
+  enabled = true,
+) {
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<State<T>>({});
+  const { id, status } = row;
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    Promise.resolve()
+      .then(() => {
+        signal.throwIfAborted();
+        return readDetail(new URLSearchParams({ section, id, status }), signal);
+      })
+      .then(parse)
+      .then((value) => {
+        if (!signal.aborted) setState({ value });
+      })
+      .catch((error) => {
+        if (!signal.aborted) setState({ error: errorText(error, '暂时无法读取，请重试。') });
+      });
+    return () => controller.abort();
+  }, [attempt, enabled, id, status, readDetail, section, parse]);
+  function reload() {
+    setState({});
+    setAttempt((n) => n + 1);
+  }
+  return { ...state, reload };
+}
+
+function parseContent(data: unknown) {
+  if (!data || typeof data !== 'object' || !('content' in data) || typeof data.content !== 'string')
+    throw new Error('正文响应格式不正确。');
+  return data.content;
+}
+
+export function KnowledgeBody(props: DetailProps) {
+  const [open, setOpen] = useState(false);
+  const detail = useDetail(props, 'content', parseContent, open);
+  return (
+    <section className="a-service-section" aria-label="知识正文">
+      <div className="a-row a-section-head">
+        <h3>知识正文</h3>
+        {!open && (
+          <button className="a-secondary" onClick={() => setOpen(true)}>
+            阅读正文
+          </button>
+        )}
+      </div>
+      {open &&
+        (detail.error ? (
+          <div className="a-note">
+            <p role="alert">{detail.error}</p>
+            <button className="a-secondary" onClick={detail.reload}>
+              重新读取正文
+            </button>
+          </div>
+        ) : detail.value === undefined ? (
+          <p role="status">正在读取正文…</p>
+        ) : detail.value === '' ? (
+          <p className="a-detail-empty">这篇知识没有正文。</p>
+        ) : (
+          <pre className="a-entry-content a-knowledge-body">{detail.value}</pre>
+        ))}
+    </section>
+  );
+}
+
+function parseAttributes(data: unknown): Attribute[] {
+  const items = (data as { attributes?: unknown } | null)?.attributes;
+  if (
+    !Array.isArray(items) ||
+    !items.every(
+      (item) =>
+        item &&
+        typeof item.id === 'string' &&
+        typeof item.title === 'string' &&
+        typeof item.text === 'string' &&
+        ['active', 'archived'].includes(item.status),
+    )
+  )
+    throw new Error('属性响应格式不正确。');
+  return items;
+}
+
+export function AttributeLinks({
+  read,
+  write,
+  editable,
+  ...props
+}: DetailProps & { read: MemoryReader; write: MemoryWriter; editable: boolean }) {
+  const detail = useDetail(props, 'attributes', parseAttributes);
+  const [keyword, setKeyword] = useState('');
+  const [query, setQuery] = useState<{ term: string }>();
+  const [results, setResults] = useState<State<Row[]>>({});
+  const [chosen, setChosen] = useState('');
+  const [detach, setDetach] = useState<Attribute>();
+  const [notice, setNotice] = useState('');
+  const [failure, setFailure] = useState('');
+  const [blocked, setBlocked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+
+  useEffect(() => {
+    if (!query) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const params = new URLSearchParams({ q: query.term, kind: 'entity', status: 'active' });
+    read(params, signal)
+      .then((data) => {
+        if (signal.aborted) return;
+        const items = (data as { items?: Row[] } | null)?.items;
+        if (!Array.isArray(items)) throw new Error('属性搜索响应格式不正确。');
+        setResults({
+          value: items.filter(
+            (row) => row.kind === 'entity' && row.attribute && row.status === 'active',
+          ),
+        });
+      })
+      .catch((error) => {
+        if (!signal.aborted) setResults({ error: errorText(error, '暂时无法搜索属性，请重试。') });
+      });
+    return () => controller.abort();
+  }, [query, read]);
+
+  async function change(action: 'attach' | 'detach', attributeId: string) {
+    if (!attributeId || pending.current || blocked) return;
+    pending.current = true;
+    setBusy(true);
+    setFailure('');
+    setNotice('');
+    try {
+      const result = (await write({
+        kind: 'attribute-link',
+        action,
+        entityId: props.row.id,
+        attributeId,
+      })) as { outcome?: string } | null;
+      if (result?.outcome === 'saved') {
+        setNotice(action === 'attach' ? '属性已关联。' : '关联已解除，属性记录仍保留。');
+        setChosen('');
+        setDetach(undefined);
+      } else if (result?.outcome === 'rejected') {
+        setFailure('未修改关联，请检查属性状态及写入权限后重试。');
+      } else {
+        setBlocked(true);
+        setFailure(
+          result?.outcome === 'graph'
+            ? '数据库已更新，但图同步未确认。请勿重复提交。'
+            : '关联结果未能确认。请勿重复提交；下方会重新读取当前关系。',
+        );
+      }
+    } catch {
+      setBlocked(true);
+      setFailure('关联结果未能确认。请勿重复提交；下方会重新读取当前关系。');
+    } finally {
+      pending.current = false;
+      setBusy(false);
+      detail.reload();
+    }
+  }
+
+  const candidates = results.value?.filter(
+    (item) => !detail.value?.some(({ id }) => id === item.id),
+  );
+  return (
+    <section className="a-service-section" aria-labelledby="service-attribute-title">
+      <h3 id="service-attribute-title">关联属性</h3>
+      {notice && <p role="status">{notice}</p>}
+      {failure && <p role="alert">{failure}</p>}
+      {detail.error ? (
+        <div className="a-note">
+          <p role="alert">{detail.error}</p>
+          <button className="a-secondary" onClick={detail.reload}>
+            重新读取关联
+          </button>
+        </div>
+      ) : !detail.value ? (
+        <p role="status">正在读取关联属性…</p>
+      ) : (
+        <>
+          {!detail.value.length && <p className="a-detail-empty">还没有关联属性。</p>}
+          {!!detail.value.length && (
+            <ul className="a-attr-list">
+              {detail.value.map((item) => (
+                <li className="a-attr-row" key={item.id}>
+                  <span className="a-attr-copy">
+                    <strong>{item.title}</strong>：{item.text}
+                    {item.status === 'archived' && (
+                      <>
+                        {' '}
+                        <span className="a-pill a-pill-muted">已归档</span>
+                      </>
+                    )}
+                  </span>
+                  {editable && !blocked && (
+                    <button
+                      className="a-secondary"
+                      aria-label={`解除关联：${item.title}`}
+                      disabled={busy}
+                      onClick={() => setDetach(item)}
+                    >
+                      解除关联
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {editable &&
+            !blocked &&
+            (detach ? (
+              <div className="a-confirm-inline">
+                <p>解除「{detach.title}」的关联？不会删除属性记录。</p>
+                <div className="a-row-actions">
+                  <button
+                    className="a-primary"
+                    disabled={busy}
+                    onClick={() => void change('detach', detach.id)}
+                  >
+                    确认解除关联
+                  </button>
+                  <button
+                    className="a-secondary"
+                    disabled={busy}
+                    onClick={() => setDetach(undefined)}
+                  >
+                    取消解除
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <form
+                  className="a-finder a-attr-search"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!keyword.trim()) return;
+                    setResults({});
+                    setChosen('');
+                    setQuery({ term: keyword.trim() });
+                  }}
+                >
+                  <div className="a-search">
+                    <Search aria-hidden />
+                    <input
+                      aria-label="搜索已有属性"
+                      placeholder="输入属性关键词"
+                      maxLength={128}
+                      value={keyword}
+                      disabled={busy}
+                      onChange={(event) => setKeyword(event.target.value)}
+                    />
+                  </div>
+                  <button className="a-secondary" disabled={busy || !keyword.trim()}>
+                    搜索属性
+                  </button>
+                </form>
+                {results.error ? (
+                  <p role="alert">{results.error}</p>
+                ) : candidates?.length ? (
+                  <div className="a-attr-attach">
+                    <label>
+                      选择已有属性
+                      <span className="a-select">
+                        <select
+                          value={chosen}
+                          disabled={busy}
+                          onChange={(event) => setChosen(event.target.value)}
+                        >
+                          <option value="">请选择</option>
+                          {candidates.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.title}：{item.text.slice(0, 80)}（{item.id.slice(-8)}）
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown aria-hidden />
+                      </span>
+                    </label>
+                    <button
+                      className="a-primary"
+                      disabled={busy || !candidates.some(({ id }) => id === chosen)}
+                      onClick={() => void change('attach', chosen)}
+                    >
+                      关联所选属性
+                    </button>
+                  </div>
+                ) : results.value ? (
+                  <p className="a-detail-empty">
+                    本次搜索没有可关联的活跃属性，请尝试更具体的关键词。
+                  </p>
+                ) : query ? (
+                  <p role="status">正在搜索属性…</p>
+                ) : null}
+              </>
+            ))}
+        </>
+      )}
+    </section>
+  );
+}

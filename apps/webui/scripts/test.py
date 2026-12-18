@@ -33,13 +33,16 @@ def main() -> int:
         "WEBUI_BASE_URL": f"http://127.0.0.1:{port}",
         # Vite reads the root .env. Explicit process values take precedence, so
         # an unmocked offline request cannot reach a developer's real services.
-        "ICARUS_MEM0_ENDPOINT": "http://127.0.0.1:9",
-        "ICARUS_OPENKB_ENDPOINT": "http://127.0.0.1:9",
-        "ICARUS_GATEWAY_ENDPOINT": "http://127.0.0.1:9",
-        "ICARUS_RELATIONSHIP_ENDPOINT": "http://127.0.0.1:9",
-        "ICARUS_MEM0_API_KEY": "offline-test-only",
-        "ICARUS_OPENKB_API_TOKEN": "offline-test-only",
-        "RELA_MEM_API_TOKEN": "offline-test-only",
+        "ICARUS_SERVICE_MANAGER_ENDPOINT": "",
+        "ICARUS_SERVICE_USER_KEY": "",
+        "ICARUS_EVENT_ENDPOINT": "",
+        "ICARUS_AGENT_TARGET": "",
+        "ICARUS_AGENT_WORKSPACE": "",
+        "ICARUS_LOCAL_LOGIN_USERNAME": "",
+        "ICARUS_LOCAL_LOGIN_PASSWORD": "",
+        "ICARUS_MEMORY_TARGET": "",
+        "ICARUS_MEMORY_WRITE": "",
+        "ICARUS_MEMORY_KNOWLEDGE_WRITE": "",
     })
     results = APP / "test-results"
     results.mkdir(exist_ok=True)

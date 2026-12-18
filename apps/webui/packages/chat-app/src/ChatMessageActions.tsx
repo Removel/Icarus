@@ -79,8 +79,9 @@ export default function ChatMessageActions({
               aria-label={item.label}
               aria-pressed={feedback === item.value}
               onClick={() => {
-                setFeedback(feedback === item.value ? null : item.value);
-                setNotice('评价已在本页标记');
+                const selected = feedback !== item.value;
+                setFeedback(selected ? item.value : null);
+                setNotice(selected ? `本页已标记「${item.label}」` : '已取消标记');
               }}
             >
               <item.icon />
@@ -132,7 +133,7 @@ export default function ChatMessageActions({
         </>
       )}
       {notice && (
-        <span className="msg-meta" role="status">
+        <span className="msg-meta chat-notice" role="status">
           {notice}
         </span>
       )}

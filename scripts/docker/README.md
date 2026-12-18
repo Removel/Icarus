@@ -23,7 +23,6 @@ ICARUS_WEBUI_HOST=0.0.0.0
 ICARUS_WEBUI_PORT=8080
 ICARUS_WEBUI_USER=change-me
 ICARUS_WEBUI_PASSWORD=change-me
-ICARUS_GATEWAY_ENDPOINT=http://agent-host:8765
 ```
 
 ```bash
@@ -37,6 +36,10 @@ docker run -d --name icarus-webui --restart unless-stopped \
 required or the process refuses to start. Endpoints must use addresses reachable
 from the WebUI machine; `127.0.0.1` only works when the dependency is local to
 that container.
+
+For unified Agent, Event and memory access, use the loopback WebUI setup and
+configure Service Manage as described in the
+[WebUI deployment guide](../../apps/webui/docs/deployment.md).
 
 ## Build
 

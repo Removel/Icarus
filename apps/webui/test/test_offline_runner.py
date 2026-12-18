@@ -22,8 +22,9 @@ def test_runner_preserves_exit_code_cleans_server_and_removes_live_optins(monkey
     monkeypatch.setattr(runner.shutil, "which", lambda _: "pnpm")
     monkeypatch.setenv("WEBUI_LIVE_MODEL", "1")
     monkeypatch.setenv("WEBUI_LIVE_TESTS", "1")
-    monkeypatch.setenv("ICARUS_MEM0_ENDPOINT", "https://developer-service.invalid")
-    monkeypatch.setenv("ICARUS_MEM0_API_KEY", "developer-key")
+    monkeypatch.setenv("ICARUS_MEMORY_WRITE", "1")
+    monkeypatch.setenv("ICARUS_EVENT_ENDPOINT", "https://developer-service.invalid")
+    monkeypatch.setenv("ICARUS_SERVICE_USER_KEY", "developer-key")
     monkeypatch.setattr("sys.argv", ["test.py", "--junitxml=result.xml"])
     calls = []
     process = SimpleNamespace(pid=123456, poll=lambda: None, wait=lambda **kwargs: calls.append("wait"))
@@ -32,9 +33,10 @@ def test_runner_preserves_exit_code_cleans_server_and_removes_live_optins(monkey
         assert command[-1] == "--junitxml=result.xml"
         assert not any(key.startswith("WEBUI_LIVE_") for key in kwargs["env"])
         assert kwargs["env"]["WEBUI_BASE_URL"].startswith("http://127.0.0.1:")
-        for service in ("MEM0", "OPENKB", "GATEWAY", "RELATIONSHIP"):
-            assert kwargs["env"][f"ICARUS_{service}_ENDPOINT"] == "http://127.0.0.1:9"
-        assert kwargs["env"]["ICARUS_MEM0_API_KEY"] == "offline-test-only"
+        assert kwargs["env"]["ICARUS_SERVICE_MANAGER_ENDPOINT"] == ""
+        for key in ("ICARUS_EVENT_ENDPOINT", "ICARUS_AGENT_TARGET", "ICARUS_MEMORY_TARGET", "ICARUS_MEMORY_WRITE"):
+            assert kwargs["env"][key] == ""
+        assert kwargs["env"]["ICARUS_SERVICE_USER_KEY"] == ""
         return result
     monkeypatch.setattr(runner.subprocess, "call", call)
     monkeypatch.setattr(runner.subprocess, "run", lambda *args, **kwargs: calls.append("cleanup"))

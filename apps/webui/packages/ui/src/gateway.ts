@@ -27,6 +27,25 @@ export type History = {
   history_cursor: number;
 };
 export class RpcError extends Error {}
+export class AgentAccessError extends Error {}
+
+export const accountChanged = 'icarus-account-changed';
+
+async function agentConnectionError(fallback: string) {
+  try {
+    const response = await fetch('/api/unified/session', {
+      headers: { 'X-Icarus-WebUI': '1' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(3000),
+    });
+    const { data } = await response.json();
+    if (data?.agentEnabled === false) return new AgentAccessError('Agent 服务尚未配置。');
+    if (data?.signedIn === false) return new AgentAccessError('请先在「账户 → 登录」中登录。');
+  } catch {
+    // The original connection error is still available.
+  }
+  return new Error(fallback);
+}
 
 export class Gateway {
   private socket: WebSocket;
@@ -42,11 +61,11 @@ export class Gateway {
   readonly ready: Promise<void>;
   constructor(onUpdate: (update: RuntimeUpdate) => void, onClose: () => void) {
     this.socket = new WebSocket(
-      `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/rpc`,
+      `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/unified/agent/rpc`,
     );
     this.ready = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        reject(new Error('连接对话服务超时，请确认 Gateway 服务已启动后重试。'));
+        void agentConnectionError('连接 Agent 超时，请检查服务状态。').then(reject);
         this.socket.close();
       }, 10000);
       this.socket.addEventListener(
@@ -61,7 +80,7 @@ export class Gateway {
         'close',
         () => {
           clearTimeout(timer);
-          reject(new Error('无法连接对话服务，请检查网络和 Gateway 服务状态。'));
+          void agentConnectionError('无法连接 Agent，请检查服务状态。').then(reject);
         },
         { once: true },
       );
@@ -91,7 +110,7 @@ export class Gateway {
           request.reject(
             new RpcError(
               value.error.code === -32601
-                ? '当前 Gateway 尚未加载此功能，请重启 Gateway 服务后重试。'
+                ? '当前 Agent 未提供此功能。'
                 : String(value.error.message ?? 'Agent 请求失败'),
             ),
           );

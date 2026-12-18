@@ -121,8 +121,8 @@ def make_node_capture(root: Path, capture: Path) -> Path:
         f"  printf 'cwd:%s\\n' \"$PWD\"\n"
         f"  printf 'host:%s\\n' \"$ICARUS_WEBUI_HOST\"\n"
         f"  printf 'port:%s\\n' \"$ICARUS_WEBUI_PORT\"\n"
-        f"  printf 'mem0:%s\\n' \"$ICARUS_MEM0_ENDPOINT\"\n"
-        f"  printf 'openkb:%s\\n' \"$ICARUS_OPENKB_API_TOKEN\"\n"
+        f"  printf 'event:%s\\n' \"$ICARUS_EVENT_ENDPOINT\"\n"
+        f"  printf 'service-key:%s\\n' \"$ICARUS_SERVICE_USER_KEY\"\n"
         f"}} > '{capture}'\n",
     )
     return binary_dir
@@ -170,8 +170,8 @@ def test_launcher_execs_node_with_dotenv_and_process_override(tmp_path):
     launcher = make_launcher_tree(tmp_path)
     (tmp_path / ".env").write_text(
         "ICARUS_WEBUI_PORT=18080\n"
-        "ICARUS_MEM0_ENDPOINT=http://127.0.0.1:9999\n"
-        "ICARUS_OPENKB_API_TOKEN=from-dotenv\n",
+        "ICARUS_EVENT_ENDPOINT=http://127.0.0.1:9999\n"
+        "ICARUS_SERVICE_USER_KEY=from-dotenv\n",
         encoding="utf-8",
     )
     capture = tmp_path / "capture.env"
@@ -192,8 +192,8 @@ def test_launcher_execs_node_with_dotenv_and_process_override(tmp_path):
     assert values["cwd"] == str(tmp_path / "apps" / "webui")
     assert values["host"] == "127.0.0.1"
     assert values["port"] == "19999"
-    assert values["mem0"] == "http://127.0.0.1:9999"
-    assert values["openkb"] == "from-dotenv"
+    assert values["event"] == "http://127.0.0.1:9999"
+    assert values["service-key"] == "from-dotenv"
 
 
 def test_install_help_prints_usage(tmp_path):
