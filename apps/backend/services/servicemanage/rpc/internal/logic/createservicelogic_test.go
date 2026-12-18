@@ -1,9 +1,10 @@
-package main
+package logic_test
 
 import (
 	"bytes"
 	"testing"
 
+	"github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/internal/testutil"
 	pb "github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/servicemanagepb"
 
 	"google.golang.org/grpc/codes"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestManagementLifecycle(t *testing.T) {
-	s, c, r := managementFixture(t)
+	s, c, r := testutil.ManagementFixture(t)
 	ctx := t.Context()
 	created, err := s.CreateService(ctx, &pb.CreateServiceRequest{ServiceName: "sensor"})
 	if err != nil || created.Keys.UserKey != "" || created.Keys.AgentKey != "" {

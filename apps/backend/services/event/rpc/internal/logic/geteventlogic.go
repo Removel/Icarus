@@ -6,6 +6,9 @@ import (
 	pb "github.com/Removel/Icarus/apps/backend/services/event/rpc/eventpb"
 	"github.com/Removel/Icarus/apps/backend/services/event/rpc/internal/svc"
 	sm "github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/servicemanagepb"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type GetEventLogic struct {
@@ -18,7 +21,8 @@ func NewGetEventLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetEvent
 }
 
 func (l *GetEventLogic) GetEvent(in *pb.EventRequest) (*pb.EventDetail, error) {
-	if _, err := verify(l.ctx, l.svcCtx.Services, sm.KeyType_KEY_TYPE_USER); err != nil {
+	identity, err := verify(l.ctx, l.svcCtx.Services, sm.KeyType_KEY_TYPE_USER)
+	if err != nil {
 		return nil, err
 	}
 	id, err := parseID(in.GetEventId())
@@ -28,6 +32,9 @@ func (l *GetEventLogic) GetEvent(in *pb.EventRequest) (*pb.EventDetail, error) {
 	row, err := l.svcCtx.Events.Get(l.ctx, id)
 	if err != nil {
 		return nil, storageError(err)
+	}
+	if row.Kind == "chat" && row.ServiceID != identity.ServiceId {
+		return nil, status.Error(codes.NotFound, "事件不存在")
 	}
 	return detail(row), nil
 }

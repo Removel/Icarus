@@ -66,6 +66,8 @@ func errorCode(err error) (int, string) {
 		return 100007, "无权执行此操作"
 	case codes.NotFound:
 		return 300001, "事件不存在"
+	case codes.AlreadyExists:
+		return 300002, "提交标识已用于不同的请求"
 	case codes.DeadlineExceeded:
 		return 900003, "操作超时"
 	case codes.Internal:

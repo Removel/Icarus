@@ -1,9 +1,10 @@
-package main
+package logic_test
 
 import (
 	"strings"
 	"testing"
 
+	"github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/internal/testutil"
 	pb "github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/servicemanagepb"
 
 	"google.golang.org/grpc/codes"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestProxyServiceName(t *testing.T) {
-	s, _, _ := managementFixture(t)
+	s, _, _ := testutil.ManagementFixture(t)
 	ctx := t.Context()
 	for _, name := range []string{"Agent", "a/b", "a b", "..", "services", "healthz"} {
 		if _, err := s.CreateService(ctx, &pb.CreateServiceRequest{ServiceName: name}); status.Code(err) != codes.InvalidArgument {
@@ -37,7 +38,7 @@ func TestProxyServiceName(t *testing.T) {
 }
 
 func TestManagementValidation(t *testing.T) {
-	s, _, _ := managementFixture(t)
+	s, _, _ := testutil.ManagementFixture(t)
 	ctx := t.Context()
 	for _, req := range []*pb.CreateServiceRequest{
 		{ServiceName: " "}, {ServiceName: strings.Repeat("a", 129)},

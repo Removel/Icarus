@@ -1,4 +1,4 @@
-package main
+package logic_test
 
 import (
 	"testing"
@@ -6,16 +6,47 @@ import (
 
 	pb "github.com/Removel/Icarus/apps/backend/services/event/rpc/eventpb"
 	"github.com/Removel/Icarus/apps/backend/services/event/rpc/internal/server"
+	"github.com/Removel/Icarus/apps/backend/services/event/rpc/internal/testutil"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 )
 
-func TestEventResultBeforeDeliveryAck(t *testing.T) {
-	c, _, _ := fixture(t)
+func TestChatCallbackCannotSwitchTask(t *testing.T) {
+	c, _, _ := testutil.Fixture(t)
 	s := server.NewEventServer(c)
-	in := storeEvent(t, c.Events, uuid.NewString())
-	user, agent := reportContext(t, "uk_test"), reportContext(t, "sk_agent")
+	request := testutil.ChatRequest()
+	out, err := s.ReportEvent(testutil.ReportContext(t, "uk_webui"), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Events.SetTarget(t.Context(), out.EventId, testutil.AgentID); err != nil {
+		t.Fatal(err)
+	}
+	agent := testutil.ReportContext(t, "sk_agent")
+	update := &pb.EventResult{EventId: out.EventId, SessionId: request.SessionId, TaskId: new("task"), Status: "in_progress"}
+	if _, err := s.ReportResult(agent, update); err != nil {
+		t.Fatal(err)
+	}
+	update.TaskId, update.Status, update.Outcome = new("other"), "completed", new("replied")
+	if _, err := s.ReportResult(agent, update); err == nil {
+		t.Fatal("已关联的聊天任务不能被另一任务的终态覆盖")
+	}
+	update.TaskId, update.Outcome, update.Error = new("task"), new("failed"), new("cancelled")
+	if _, err := s.ReportResult(agent, update); err != nil {
+		t.Fatal(err)
+	}
+	row, err := c.Events.Get(t.Context(), out.EventId)
+	if err != nil || row.Result().GetTaskId() != "task" || row.Result().GetError() != "cancelled" || row.Result().GetOutcome() != "failed" {
+		t.Fatal("取消回报应保留任务和取消状态，不保存自由格式的错误信息")
+	}
+}
+
+func TestEventResultBeforeDeliveryAck(t *testing.T) {
+	c, _, _ := testutil.Fixture(t)
+	s := server.NewEventServer(c)
+	in := testutil.StoreEvent(t, c.Events, uuid.NewString())
+	user, agent := testutil.ReportContext(t, "uk_test"), testutil.ReportContext(t, "sk_agent")
 	get := func() *pb.EventDetail {
 		t.Helper()
 		out, err := s.GetEvent(user, &pb.EventRequest{EventId: in.EventId})
@@ -28,7 +59,7 @@ func TestEventResultBeforeDeliveryAck(t *testing.T) {
 	if !proto.Equal(before.Event, in) || before.Result != nil || before.TargetServiceId != nil || before.DeliveryStatus != "pending" || before.DeliveredAt != nil || before.CompletedAt != nil {
 		t.Fatal("跨来源查询应保留完整事件，未回调时不应构造结果")
 	}
-	if err := c.Events.SetTarget(t.Context(), in.EventId, agentID); err != nil {
+	if err := c.Events.SetTarget(t.Context(), in.EventId, testutil.AgentID); err != nil {
 		t.Fatal(err)
 	}
 	for _, state := range []string{"blocked", "in_progress"} {
@@ -54,7 +85,7 @@ func TestEventResultBeforeDeliveryAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	early := get()
-	if !proto.Equal(early.Result, final) || early.GetTargetServiceId() != agentID || early.CompletedAt == nil || early.DeliveredAt != nil || early.DeliveryStatus != "pending" {
+	if !proto.Equal(early.Result, final) || early.GetTargetServiceId() != testutil.AgentID || early.CompletedAt == nil || early.DeliveredAt != nil || early.DeliveryStatus != "pending" {
 		t.Fatal("提前到达的终态回调不应替代投递确认")
 	}
 	if err := c.Events.MarkDelivered(t.Context(), in.EventId); err != nil {

@@ -1,4 +1,4 @@
-package main
+package logic_test
 
 import (
 	"testing"
@@ -38,6 +38,12 @@ func TestResolveEventTarget(t *testing.T) {
 	out := resolve("agent", codes.OK)
 	if out.ServiceId != target.Service.ServiceId || out.Url != target.Service.Url {
 		t.Fatal("没有控制权限或工具的在线服务也应能作为事件投递目标")
+	}
+	if _, err := client.UpdateService(user, &pb.UpdateServiceRequest{ServiceId: out.ServiceId, AllowUserControl: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if out.AllowUserControl || !resolve("agent", codes.OK).AllowUserControl {
+		t.Fatal("投递器需要区分普通事件目标和允许用户聊天的目标")
 	}
 	r.FastForward(91 * time.Second)
 	resolve("agent", codes.FailedPrecondition)

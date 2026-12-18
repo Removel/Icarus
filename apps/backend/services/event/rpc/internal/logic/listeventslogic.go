@@ -22,13 +22,14 @@ func NewListEventsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ListEv
 }
 
 func (l *ListEventsLogic) ListEvents(in *pb.ListEventsRequest) (*pb.EventList, error) {
-	if _, err := verify(l.ctx, l.svcCtx.Services, sm.KeyType_KEY_TYPE_USER); err != nil {
+	identity, err := verify(l.ctx, l.svcCtx.Services, sm.KeyType_KEY_TYPE_USER)
+	if err != nil {
 		return nil, err
 	}
 	if in == nil || in.Page < 0 || in.PageSize < 0 || in.PageSize > 100 {
 		return nil, status.Error(codes.InvalidArgument, "分页参数无效，每页最多 100 条")
 	}
-	// 来源是查询条件，不限于提供 user_key 的服务。
+	// 观测事件允许跨来源查询；聊天可见范围在存储层与查询条件取交集。
 	filter := &pb.ListEventsRequest{Page: in.Page, PageSize: in.PageSize, DeliveryStatus: in.DeliveryStatus, Status: in.Status}
 	if in.ServiceId != nil {
 		id, err := parseID(*in.ServiceId)
@@ -51,7 +52,7 @@ func (l *ListEventsLogic) ListEvents(in *pb.ListEventsRequest) (*pb.EventList, e
 			return nil, status.Error(codes.InvalidArgument, "处理状态无效")
 		}
 	}
-	rows, total, err := l.svcCtx.Events.List(l.ctx, filter)
+	rows, total, err := l.svcCtx.Events.List(l.ctx, filter, identity.ServiceId)
 	if err != nil {
 		return nil, storageError(err)
 	}

@@ -35,5 +35,7 @@ func (l *ResolveEventTargetLogic) ResolveEventTarget(in *pb.ResolveEventTargetRe
 	if err := checkTarget(l.ctx, l.svcCtx.Statuses, target); err != nil {
 		return nil, err
 	}
-	return &pb.ResolveEventTargetResponse{ServiceId: target.ServiceID, Url: *target.URL}, nil
+	return &pb.ResolveEventTargetResponse{
+		ServiceId: target.ServiceID, Url: *target.URL, AllowUserControl: target.AllowUserControl,
+	}, nil
 }

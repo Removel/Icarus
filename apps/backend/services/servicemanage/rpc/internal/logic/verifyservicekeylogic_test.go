@@ -1,8 +1,9 @@
-package main
+package logic_test
 
 import (
 	"testing"
 
+	"github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/internal/testutil"
 	pb "github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/servicemanagepb"
 
 	"google.golang.org/grpc/codes"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestVerifyServiceKey(t *testing.T) {
-	s, _, _ := managementFixture(t)
+	s, _, _ := testutil.ManagementFixture(t)
 	ctx := t.Context()
 	created, err := s.CreateService(ctx, &pb.CreateServiceRequest{ServiceName: "client", AllowUserControl: true, AllowAgentControl: true, Url: "https://example.test"})
 	if err != nil {

@@ -1,10 +1,12 @@
-package main
+package server_test
 
 import (
 	"context"
 	"testing"
 
 	"github.com/Removel/Icarus/apps/backend/common/serviceauth"
+	"github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/internal/server"
+	"github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/internal/testutil"
 	pb "github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/servicemanagepb"
 
 	"google.golang.org/grpc"
@@ -14,7 +16,7 @@ import (
 )
 
 func TestManagementAuthorization(t *testing.T) {
-	s, c, _ := managementFixture(t)
+	s, c, _ := testutil.ManagementFixture(t)
 	register := func(name string) *pb.CreateServiceResponse {
 		t.Helper()
 		out, err := s.CreateService(t.Context(), &pb.CreateServiceRequest{ServiceName: name, AllowUserControl: true})
@@ -25,7 +27,7 @@ func TestManagementAuthorization(t *testing.T) {
 	}
 	web, other := register("webui"), register("other")
 	id := web.Service.ServiceId
-	auth := serviceAuth(c.Services)
+	auth := server.ServiceAuth(c.Services)
 	check := func(method, key, wantID string, want codes.Code) {
 		t.Helper()
 		ctx := t.Context()

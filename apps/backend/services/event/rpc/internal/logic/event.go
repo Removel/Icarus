@@ -64,6 +64,10 @@ func detail(row *model.Event) *pb.EventDetail {
 		Result: row.Result(), TargetServiceId: row.TargetServiceID, DeliveryStatus: row.DeliveryStatus,
 		CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}
+	out.Event.Kind = row.Kind
+	if row.Kind == "chat" {
+		out.Event.WorkspaceKey, out.Event.SessionId, out.Event.SubmissionId = row.WorkspaceKey, row.SessionID, row.SubmissionID
+	}
 	if row.DeliveredAt != nil {
 		out.DeliveredAt = new(row.DeliveredAt.UTC().Format(time.RFC3339Nano))
 	}

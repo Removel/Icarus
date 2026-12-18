@@ -1,4 +1,4 @@
-package main
+package svc_test
 
 import (
 	"testing"
@@ -12,7 +12,7 @@ import (
 
 func TestLocalRPCConfig(t *testing.T) {
 	var c config.Config
-	if err := conf.Load("etc/servicemanage.yaml", &c); err != nil {
+	if err := conf.Load("../../etc/servicemanage.yaml", &c); err != nil {
 		t.Fatal(err)
 	}
 	if c.StatusTTL != 90*time.Second || c.RedisAddr == "" || c.PostgresDSN == "" {

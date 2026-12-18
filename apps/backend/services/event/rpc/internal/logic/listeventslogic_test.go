@@ -1,31 +1,32 @@
-package main
+package logic_test
 
 import (
 	"testing"
 
 	pb "github.com/Removel/Icarus/apps/backend/services/event/rpc/eventpb"
 	"github.com/Removel/Icarus/apps/backend/services/event/rpc/internal/server"
+	"github.com/Removel/Icarus/apps/backend/services/event/rpc/internal/testutil"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 )
 
 func TestEventListFilters(t *testing.T) {
-	c, _, _ := fixture(t)
+	c, _, _ := testutil.Fixture(t)
 	s := server.NewEventServer(c)
-	user := reportContext(t, "uk_test")
+	user := testutil.ReportContext(t, "uk_test")
 	other := uuid.NewString()
 	for range 20 {
-		storeEvent(t, c.Events, sourceID)
+		testutil.StoreEvent(t, c.Events, testutil.SourceID)
 	}
-	in := storeEvent(t, c.Events, other)
-	if err := c.Events.SetTarget(t.Context(), in.EventId, agentID); err != nil {
+	in := testutil.StoreEvent(t, c.Events, other)
+	if err := c.Events.SetTarget(t.Context(), in.EventId, testutil.AgentID); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Events.MarkDelivered(t.Context(), in.EventId); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReportResult(reportContext(t, "sk_agent"), &pb.EventResult{EventId: in.EventId, Status: "completed", Outcome: new("failed"), Error: new("超时")}); err != nil {
+	if _, err := s.ReportResult(testutil.ReportContext(t, "sk_agent"), &pb.EventResult{EventId: in.EventId, Status: "completed", Outcome: new("failed"), Error: new("超时")}); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.ListEvents(user, &pb.ListEventsRequest{})

@@ -19,10 +19,16 @@ const (
 )
 
 var ErrTargetConflict = errors.New("事件投递目标与已记录的目标不一致")
+var ErrTaskConflict = errors.New("聊天回调与已关联的任务不一致")
 
 type Event struct {
-	EventID      string `gorm:"type:uuid;primaryKey"`
-	ServiceID    string `gorm:"type:uuid;not null"`
+	EventID      string  `gorm:"type:uuid;primaryKey"`
+	ServiceID    string  `gorm:"type:uuid;not null;uniqueIndex:idx_event_chat_submission,priority:1,where:kind = 'chat'"`
+	Kind         string  `gorm:"default:observation;not null"`
+	WorkspaceKey *string `gorm:"uniqueIndex:idx_event_chat_submission,priority:2"`
+	SubmissionID *string `gorm:"uniqueIndex:idx_event_chat_submission,priority:4"`
+	RequestHash  *string
+	QueuedAt     *time.Time
 	Source       string
 	IdentityType string
 	Sender       string
@@ -35,7 +41,7 @@ type Event struct {
 	DeliveryStatus  string
 
 	ChannelID       *string
-	SessionID       *string
+	SessionID       *string `gorm:"uniqueIndex:idx_event_chat_submission,priority:3"`
 	TaskID          *string
 	Status          *string
 	Outcome         *string
@@ -57,8 +63,39 @@ type Store struct{ db *gorm.DB }
 
 func NewStore(db *gorm.DB) *Store { return &Store{db: db} }
 
-// Create 返回是否首次入库。重复消费时保留原始内容和已有进度。
+// ReserveChat 先登记无正文的投递记录。唯一索引串行化同一提交的并发请求。
+func (s *Store) ReserveChat(ctx context.Context, in *pb.IncomingEvent, fingerprint string) (*Event, error) {
+	occurredAt, err := time.Parse(time.RFC3339Nano, in.OccurredAt)
+	if err != nil {
+		return nil, err
+	}
+	row := Event{
+		EventID: in.EventId, ServiceID: in.ServiceId, Source: in.Source, IdentityType: in.IdentityType,
+		Kind: "chat", Sender: in.Source, Priority: in.Priority, Metadata: map[string]string{},
+		WorkspaceKey: in.WorkspaceKey, SessionID: in.SessionId, SubmissionID: in.SubmissionId,
+		RequestHash: &fingerprint, OccurredAt: occurredAt.UTC(), DeliveryStatus: DeliveryPending,
+	}
+	db := s.db.WithContext(ctx)
+	result := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+	if result.Error != nil || result.RowsAffected == 1 {
+		return &row, result.Error
+	}
+	var previous Event
+	err = db.Where("kind = 'chat' AND service_id = ? AND workspace_key = ? AND session_id = ? AND submission_id = ?",
+		in.ServiceId, in.GetWorkspaceKey(), in.GetSessionId(), in.GetSubmissionId()).Take(&previous).Error
+	return &previous, err
+}
+
+func (s *Store) MarkQueued(ctx context.Context, id string) error {
+	return s.db.WithContext(ctx).Model(&Event{}).Where("event_id = ? AND queued_at IS NULL", id).
+		Update("queued_at", time.Now().UTC()).Error
+}
+
+// Create 仅用于观测事件。聊天已在发布前登记，不能再次写入原始载荷。
 func (s *Store) Create(ctx context.Context, in *pb.IncomingEvent) (bool, error) {
+	if in.Kind == "chat" {
+		return false, nil
+	}
 	occurredAt, err := time.Parse(time.RFC3339Nano, in.GetOccurredAt())
 	if err != nil {
 		return false, err
@@ -86,8 +123,9 @@ func (s *Store) Get(ctx context.Context, id string) (*Event, error) {
 }
 
 // List 先统计匹配总数，再按入库时间倒序分页。同一时间以事件 ID 确定顺序。
-func (s *Store) List(ctx context.Context, in *pb.ListEventsRequest) ([]Event, int64, error) {
-	query := s.db.WithContext(ctx).Model(&Event{})
+func (s *Store) List(ctx context.Context, in *pb.ListEventsRequest, viewerServiceID string) ([]Event, int64, error) {
+	// 权限过滤必须早于计数和分页，不能通过 service_id 筛选绕过。
+	query := s.db.WithContext(ctx).Model(&Event{}).Where("(kind <> 'chat' OR service_id = ?)", viewerServiceID)
 	if in.ServiceId != nil {
 		query = query.Where(map[string]any{"service_id": *in.ServiceId})
 	}
@@ -161,6 +199,9 @@ func (s *Store) UpdateResult(ctx context.Context, result *pb.EventResult) error 
 		if row.Status != nil && (*row.Status == "completed" || proto.Equal(row.Result(), result)) {
 			return nil
 		}
+		if row.Kind == "chat" && row.TaskID != nil && *row.TaskID != result.GetTaskId() {
+			return ErrTaskConflict
+		}
 		update := Event{
 			ChannelID: result.ChannelId, SessionID: result.SessionId, TaskID: result.TaskId,
 			Status: &result.Status, Outcome: result.Outcome, Summary: &result.Summary,
@@ -169,8 +210,14 @@ func (s *Store) UpdateResult(ctx context.Context, result *pb.EventResult) error 
 		if result.Status == "completed" {
 			update.CompletedAt = new(time.Now().UTC())
 		}
-		return tx.Select("ChannelID", "SessionID", "TaskID", "Status", "Outcome", "Summary",
-			"DraftReply", "ApprovalRequest", "Error", "CompletedAt").Updates(&update).Error
+		fields := []string{"ChannelID", "SessionID", "TaskID", "Status", "Outcome", "Summary",
+			"DraftReply", "ApprovalRequest", "Error", "CompletedAt"}
+		if row.Kind == "chat" && row.DeliveryStatus != DeliveryDelivered {
+			// HTTP accepted 只代表内存登记，任务关联（或明确的终态）才确认聊天投递。
+			update.DeliveryStatus, update.DeliveredAt = DeliveryDelivered, new(time.Now().UTC())
+			fields = append(fields, "DeliveryStatus", "DeliveredAt")
+		}
+		return tx.Select(fields).Updates(&update).Error
 	})
 }
 

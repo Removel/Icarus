@@ -29,7 +29,8 @@ type ServiceContext struct {
 
 func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	q := c.Queue
-	if q.URL == "" || q.Stream == "" || q.Subject == "" || q.Consumer == "" || q.MaxAttempts < 1 || q.RetryDelay <= 0 {
+	if q.URL == "" || q.Stream == "" || q.Subject == "" || q.Consumer == "" || q.MaxAttempts < 1 || q.RetryDelay <= 0 ||
+		q.UrgentSubject == "" || q.UrgentConsumer == "" || q.Subject == q.UrgentSubject || q.Consumer == q.UrgentConsumer {
 		return nil, errors.New("事件队列配置无效")
 	}
 	db, err := common.OpenPostgres(c.PostgresDSN, os.Getenv("ICARUS_BACKEND_POSTGRES_PASSWORD"))
@@ -48,7 +49,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	queue, err := nats.Open(ctx, q.URL, jetstream.StreamConfig{
-		Name: q.Stream, Subjects: []string{q.Subject}, Storage: jetstream.FileStorage,
+		Name: q.Stream, Subjects: []string{q.Subject, q.UrgentSubject}, Storage: jetstream.FileStorage,
 		Retention: jetstream.WorkQueuePolicy, Discard: jetstream.DiscardNew,
 	})
 	if err != nil {

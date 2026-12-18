@@ -1,4 +1,4 @@
-package main
+package logic_test
 
 import (
 	"bytes"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/internal/testutil"
 	pb "github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/servicemanagepb"
 )
 
@@ -27,7 +28,7 @@ func checkKey(t *testing.T, key, prefix string) {
 }
 
 func TestManagementKeys(t *testing.T) {
-	s, c, _ := managementFixture(t)
+	s, c, _ := testutil.ManagementFixture(t)
 	ctx := t.Context()
 	created, err := s.CreateService(ctx, &pb.CreateServiceRequest{ServiceName: " weather ", Url: "https://example.test", AllowUserControl: true, AllowAgentControl: true})
 	if err != nil {

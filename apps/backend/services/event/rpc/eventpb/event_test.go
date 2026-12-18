@@ -1,4 +1,4 @@
-package main
+package eventpb
 
 import (
 	"testing"
@@ -25,9 +25,14 @@ func TestEventContract(t *testing.T) {
 		}
 	}
 	report := methods.ByName("ReportEvent").Input().Fields()
-	for _, name := range []protoreflect.Name{"event_id", "service_id", "source", "identity_type", "allowed_actions", "workspace_path", "channel_id", "session_id"} {
+	for _, name := range []protoreflect.Name{"event_id", "service_id", "source", "identity_type", "allowed_actions", "workspace_path", "channel_id"} {
 		if report.ByName(name) != nil {
 			t.Errorf("上报方不得指定 %s", name)
+		}
+	}
+	for _, name := range []protoreflect.Name{"kind", "workspace_key", "session_id", "submission_id", "resources", "request_options"} {
+		if report.ByName(name) == nil {
+			t.Errorf("聊天上报缺少 %s", name)
 		}
 	}
 	result := methods.ByName("ReportResult").Input()

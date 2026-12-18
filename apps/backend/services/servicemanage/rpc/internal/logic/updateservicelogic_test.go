@@ -1,8 +1,9 @@
-package main
+package logic_test
 
 import (
 	"testing"
 
+	"github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/internal/testutil"
 	pb "github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/servicemanagepb"
 
 	"google.golang.org/grpc/codes"
@@ -10,7 +11,7 @@ import (
 )
 
 func TestManagementGrantRollback(t *testing.T) {
-	s, c, r := managementFixture(t)
+	s, c, r := testutil.ManagementFixture(t)
 	ctx := t.Context()
 	created, err := s.CreateService(ctx, &pb.CreateServiceRequest{ServiceName: "events"})
 	if err != nil {

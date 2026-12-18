@@ -14,12 +14,30 @@ service Event {
 }
 
 message ReportEventRequest {
-  string priority = 1; // normal（默认）或 urgent。
+  string priority = 1; // 聊天默认 urgent，观测默认 normal。
   string content = 2;
   string sender = 3;
   optional string user_id = 4;
   map<string, string> metadata = 5;
   optional string occurred_at = 6; // RFC 3339，省略时使用后端接收时间。
+  string kind = 7; // observation（默认）或 chat。以下字段仅用于聊天。
+  optional string workspace_key = 8;
+  optional string session_id = 9;
+  optional string submission_id = 10;
+  repeated ResourceRef resources = 11;
+  RequestOptions request_options = 12;
+}
+
+message ResourceRef {
+  string resource_id = 1;
+  optional string media_type = 2;
+}
+
+message RequestOptions {
+  optional bool web_search = 1;
+  optional bool deep_search = 2;
+  optional string local_time = 3;
+  optional string time_zone = 4;
 }
 
 message ReportEventResponse {
@@ -38,6 +56,12 @@ message IncomingEvent {
   optional string user_id = 8;
   map<string, string> metadata = 9;
   string occurred_at = 10; // RFC 3339。
+  string kind = 11;
+  optional string workspace_key = 12;
+  optional string session_id = 13;
+  optional string submission_id = 14;
+  repeated ResourceRef resources = 15;
+  RequestOptions request_options = 16;
 }
 
 message EventResult {

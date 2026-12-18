@@ -1,4 +1,4 @@
-package main
+package logic_test
 
 import (
 	"strings"
@@ -6,6 +6,7 @@ import (
 
 	pb "github.com/Removel/Icarus/apps/backend/services/event/rpc/eventpb"
 	"github.com/Removel/Icarus/apps/backend/services/event/rpc/internal/server"
+	"github.com/Removel/Icarus/apps/backend/services/event/rpc/internal/testutil"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -13,9 +14,9 @@ import (
 )
 
 func TestInvalidEventQueriesAndResults(t *testing.T) {
-	c, _, _ := fixture(t)
+	c, _, _ := testutil.Fixture(t)
 	s := server.NewEventServer(c)
-	user, agent := reportContext(t, "uk_test"), reportContext(t, "sk_agent")
+	user, agent := testutil.ReportContext(t, "uk_test"), testutil.ReportContext(t, "sk_agent")
 	for id, want := range map[string]codes.Code{"bad": codes.InvalidArgument, uuid.NewString(): codes.NotFound} {
 		if _, err := s.GetEvent(user, &pb.EventRequest{EventId: id}); status.Code(err) != want {
 			t.Fatalf("查询错误码：%v", err)
@@ -29,8 +30,8 @@ func TestInvalidEventQueriesAndResults(t *testing.T) {
 			t.Fatalf("应拒绝无效筛选：%v", err)
 		}
 	}
-	id := storeEvent(t, c.Events, sourceID).EventId
-	if err := c.Events.SetTarget(t.Context(), id, agentID); err != nil {
+	id := testutil.StoreEvent(t, c.Events, testutil.SourceID).EventId
+	if err := c.Events.SetTarget(t.Context(), id, testutil.AgentID); err != nil {
 		t.Fatal(err)
 	}
 	for _, result := range []*pb.EventResult{

@@ -3,6 +3,7 @@ package envelope
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,7 +26,19 @@ func Validate(event *pb.IncomingEvent) error {
 	if !identifier(event.Sender) || (event.UserId != nil && !identifier(*event.UserId)) {
 		return errors.New("发送者或用户标识无效")
 	}
-	if strings.TrimSpace(event.Content) == "" || strings.ContainsRune(event.Content, 0) {
+	switch event.Kind {
+	case "", "observation": // 兼容升级前已经入队的事件。
+		if event.WorkspaceKey != nil || event.SessionId != nil || event.SubmissionId != nil || len(event.Resources) != 0 || event.RequestOptions != nil {
+			return errors.New("观测事件不能指定聊天参数")
+		}
+	case "chat":
+		if err := validateChat(event); err != nil {
+			return err
+		}
+	default:
+		return errors.New("事件种类无效")
+	}
+	if (strings.TrimSpace(event.Content) == "" && len(event.Resources) == 0) || strings.ContainsRune(event.Content, 0) {
 		return errors.New("事件内容无效")
 	}
 	for k, v := range event.Metadata {
@@ -35,6 +48,33 @@ func Validate(event *pb.IncomingEvent) error {
 	}
 	if _, err := time.Parse(time.RFC3339Nano, event.OccurredAt); err != nil {
 		return errors.New("事件发生时间应为 RFC 3339 格式")
+	}
+	return nil
+}
+
+var segment = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+
+func safeSegment(value string) bool {
+	return value != "." && value != ".." && segment.MatchString(value)
+}
+
+func validateChat(event *pb.IncomingEvent) error {
+	if event.Source != "webui" || event.IdentityType != "user" {
+		return errors.New("聊天来源无效")
+	}
+	if !identifier(event.GetWorkspaceKey()) || !safeSegment(event.GetWorkspaceKey()) ||
+		!identifier(event.GetSessionId()) || !safeSegment(event.GetSessionId()) || !identifier(event.GetSubmissionId()) {
+		return errors.New("聊天需要有效的工作区、会话和提交标识")
+	}
+	for _, resource := range event.Resources {
+		for _, part := range strings.Split(resource.GetResourceId(), "/") {
+			if !safeSegment(part) {
+				return errors.New("聊天资源引用无效")
+			}
+		}
+	}
+	if opts := event.RequestOptions; utf8.RuneCountInString(opts.GetLocalTime()) > 100 || utf8.RuneCountInString(opts.GetTimeZone()) > 100 {
+		return errors.New("本地时间或时区过长")
 	}
 	return nil
 }

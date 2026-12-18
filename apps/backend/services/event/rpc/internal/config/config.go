@@ -14,10 +14,12 @@ type Config struct {
 }
 
 type QueueConfig struct {
-	URL         string
-	Stream      string
-	Subject     string
-	Consumer    string
-	MaxAttempts int
-	RetryDelay  time.Duration
+	URL            string
+	Stream         string
+	Subject        string
+	Consumer       string
+	UrgentSubject  string `json:",default=icarus.event.urgent"`
+	UrgentConsumer string `json:",default=event_dispatcher_urgent"`
+	MaxAttempts    int
+	RetryDelay     time.Duration
 }

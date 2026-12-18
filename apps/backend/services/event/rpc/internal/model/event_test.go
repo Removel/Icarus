@@ -196,7 +196,7 @@ func TestListFiltersAndPagination(t *testing.T) {
 	var first Event
 	for page := int32(1); page <= 3; page++ {
 		filter.Page = page
-		rows, total, err := s.List(ctx, filter)
+		rows, total, err := s.List(ctx, filter, service)
 		if err != nil || total != 2 || (page <= 2 && len(rows) != 1) || (page == 3 && len(rows) != 0) {
 			t.Fatalf("第 %d 页：总数 %d，返回 %d 条，错误 %v", page, total, len(rows), err)
 		}
@@ -207,7 +207,7 @@ func TestListFiltersAndPagination(t *testing.T) {
 			t.Fatal("应按创建时间倒序，分页不能重复")
 		}
 	}
-	if rows, total, err := s.List(ctx, &pb.ListEventsRequest{}); err != nil || total != 5 || len(rows) != 5 {
+	if rows, total, err := s.List(ctx, &pb.ListEventsRequest{}, service); err != nil || total != 5 || len(rows) != 5 {
 		t.Fatalf("默认分页查询失败：%v", err)
 	}
 }

@@ -1,4 +1,4 @@
-package main
+package logic_test
 
 import (
 	"context"

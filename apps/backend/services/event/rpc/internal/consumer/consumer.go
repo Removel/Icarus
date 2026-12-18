@@ -3,6 +3,7 @@ package consumer
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	pb "github.com/Removel/Icarus/apps/backend/services/event/rpc/eventpb"
@@ -20,8 +21,16 @@ import (
 // Run 随 RPC 进程运行。订阅中断时复用同一持久消费者恢复未确认消息。
 func Run(ctx context.Context, c *svc.ServiceContext) {
 	q := c.QueueConfig
+	var wg sync.WaitGroup
+	wg.Go(func() { consume(ctx, c, q.Subject, q.Consumer) })
+	wg.Go(func() { consume(ctx, c, q.UrgentSubject, q.UrgentConsumer) })
+	wg.Wait()
+}
+
+func consume(ctx context.Context, c *svc.ServiceContext, subject, name string) {
+	q := c.QueueConfig
 	cfg := jetstream.ConsumerConfig{
-		Durable: q.Consumer, FilterSubject: q.Subject, AckWait: 30 * time.Second,
+		Durable: name, FilterSubject: subject, AckWait: 30 * time.Second,
 		// 由投递逻辑决定何时终止，不能让数据库故障导致消息在记录终态前停止重投。
 		MaxDeliver: -1,
 	}
@@ -67,9 +76,19 @@ func handle(ctx context.Context, c *svc.ServiceContext, msg jetstream.Msg) error
 		if row.DeliveryStatus != model.DeliveryPending {
 			return msg.DoubleAck(attempt)
 		}
+		// 上一次 HTTP 已受理，仍未收到任务关联或失败回报。给最后一次投递留出完整回报窗口。
+		if event.Kind == "chat" && row.TargetServiceID != nil && meta.NumDelivered > uint64(c.QueueConfig.MaxAttempts) {
+			if err := c.Events.MarkDeliveryFailed(attempt, id); err != nil {
+				return retryStorage(c, msg, id, err)
+			}
+			return msg.DoubleAck(attempt)
+		}
 	}
 
 	target, err := c.Services.ResolveEventTarget(attempt, &sm.ResolveEventTargetRequest{ServiceName: "agent"})
+	if err == nil && event.Kind == "chat" && !target.AllowUserControl {
+		err = errors.New("目标未开放用户控制")
+	}
 	if err == nil {
 		// 先绑定目标，允许 Agent 的结果回调先于 HTTP 接收确认到达。
 		err = c.Events.SetTarget(attempt, id, target.ServiceId)
@@ -81,6 +100,17 @@ func handle(ctx context.Context, c *svc.ServiceContext, msg jetstream.Msg) error
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if event.Kind == "chat" && err == nil {
+		// 不阻塞下一条聊天。由回调事务确认投递；未确认时保留原消息，延迟后检查或重投。
+		row, readErr := c.Events.Get(attempt, id)
+		if readErr != nil {
+			return retryStorage(c, msg, id, readErr)
+		}
+		if row.DeliveryStatus == model.DeliveryPending {
+			return msg.NakWithDelay(c.QueueConfig.RetryDelay)
+		}
+		return msg.DoubleAck(attempt)
 	}
 	record := c.Events.MarkDelivered
 	if err != nil {

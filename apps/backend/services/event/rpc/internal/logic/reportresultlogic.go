@@ -2,9 +2,11 @@ package logic
 
 import (
 	"context"
+	"errors"
 
 	pb "github.com/Removel/Icarus/apps/backend/services/event/rpc/eventpb"
 	"github.com/Removel/Icarus/apps/backend/services/event/rpc/internal/envelope"
+	"github.com/Removel/Icarus/apps/backend/services/event/rpc/internal/model"
 	"github.com/Removel/Icarus/apps/backend/services/event/rpc/internal/svc"
 	sm "github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/servicemanagepb"
 
@@ -42,11 +44,32 @@ func (l *ReportResultLogic) ReportResult(in *pb.EventResult) (*pb.Empty, error) 
 	if err := envelope.ValidateResult(in); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	if in.EventId != id {
+	if row.Kind == "chat" {
+		// 聊天正文只属于 Agent。禁止把回复、异常详情或审批草稿写回事件表。
+		if row.SessionID == nil || in.GetSessionId() != *row.SessionID || in.ChannelId != nil || in.ApprovalRequest != nil ||
+			(in.Status != "in_progress" && in.Status != "completed") ||
+			(in.Status == "completed" && in.GetOutcome() != "replied" && in.GetOutcome() != "failed") ||
+			(in.TaskId == nil && in.GetOutcome() != "failed") {
+			return nil, status.Error(codes.InvalidArgument, "聊天回调与目标会话或任务状态不匹配")
+		}
+		result := &pb.EventResult{EventId: id, SessionId: row.SessionID, TaskId: in.TaskId, Status: in.Status, Outcome: in.Outcome}
+		if in.GetOutcome() == "failed" {
+			switch in.GetError() {
+			case "cancelled", "interrupted", "task_timeout":
+				result.Error = in.Error
+			default:
+				result.Error = new("failed")
+			}
+		}
+		in = result
+	} else if in.EventId != id {
 		in = proto.CloneOf(in)
 		in.EventId = id
 	}
 	if err := l.svcCtx.Events.UpdateResult(l.ctx, in); err != nil {
+		if errors.Is(err, model.ErrTaskConflict) {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
 		return nil, storageError(err)
 	}
 	return &pb.Empty{}, nil

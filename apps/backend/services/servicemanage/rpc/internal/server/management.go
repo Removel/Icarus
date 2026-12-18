@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"google.golang.org/grpc"
 )
 
-func serviceAuth(services *model.Store) grpc.UnaryServerInterceptor {
+func ServiceAuth(services *model.Store) grpc.UnaryServerInterceptor {
 	return serviceauth.Unary(func(ctx context.Context, key string) (*pb.ServiceIdentity, error) {
 		return logic.VerifyKey(ctx, services, key)
 	}, map[string]pb.KeyType{

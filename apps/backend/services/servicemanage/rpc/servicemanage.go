@@ -35,7 +35,7 @@ func main() {
 			reflection.Register(grpcServer)
 		}
 	})
-	s.AddUnaryInterceptors(serviceAuth(ctx.Services))
+	s.AddUnaryInterceptors(server.ServiceAuth(ctx.Services))
 	defer s.Stop()
 
 	logx.Infof("%s zRPC %s", c.Name, c.ListenOn)

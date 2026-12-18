@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 从全新环境初始化本地后端，不升级旧表，也不启动常驻的 Go 进程。
+# 初始化本地后端并应用当前的增量迁移，不启动常驻的 Go 进程。
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 umask 077
@@ -31,8 +31,8 @@ fi
 
 docker compose up -d --wait postgres redis nats
 
-# 只执行当前两张表的建表部分，绝不向 psql 传递 Down 段。
-for file in migrations/00001_service.sql migrations/00002_event.sql; do
+# 初始化 service、event 及聊天投递索引，只执行 Up 段。
+for file in migrations/00001_service.sql migrations/00002_event.sql migrations/00003_event_chat.sql; do
     sql=$(<"$file")
     [[ $sql == '-- +goose Up'* && $sql == *'-- +goose Down'* ]] || { printf '建表文件格式错误：%s\n' "$file" >&2; exit 1; }
     printf '%s\n' "${sql%%-- +goose Down*}"

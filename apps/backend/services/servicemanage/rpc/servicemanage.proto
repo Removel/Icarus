@@ -37,6 +37,7 @@ message ResolveEventTargetRequest {
 message ResolveEventTargetResponse {
   string service_id = 1;
   string url = 2;
+  bool allow_user_control = 3; // 仅聊天投递要求目标允许用户控制。
 }
 
 message ResolveProxyRequest {
