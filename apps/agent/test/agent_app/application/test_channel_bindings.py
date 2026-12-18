@@ -47,6 +47,10 @@ def test_binding_uses_local_owner_or_routed_event_not_reported_user(tmp_path):
         await state.reserve_run(urgent)
         await state.save_dispatch('u', 'urgent', 'alert', ())
         assert await resolve(SessionIdentity.create(tmp_path, 'urgent')) is None
+        chat = IncomingEvent('c', 'webui', 'urgent', 'hello', 'webui', str(tmp_path),
+                             kind='chat', session_id='first', submission_id='send-1', user_id='bob')
+        await state.reserve_run(chat)
+        assert await resolve(first) == personal
         restarted = ChannelBindings(InMemoryBackendState(), memory, 'alice')
         assert await restarted(first) == personal
         assert len(memory.channels) == 2

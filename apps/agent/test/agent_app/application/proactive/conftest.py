@@ -24,6 +24,8 @@ class Submission:
     task_id: str
     prompt: str
     submission_id: str
+    resources: tuple = ()
+    request_options: dict | None = None
 
     @property
     def session_id(self):
@@ -84,11 +86,12 @@ class Sessions:
                 assert earlier.prompt == prompt
                 return InputAccepted(earlier.task_id, 0)
         task_id = f"runtime-task-{len(self.submissions) + 1}"
-        submission = Submission(identity, task_id, prompt, submission_id)
+        submission = Submission(identity, task_id, prompt, submission_id,
+                                options.get("resources", ()), options.get("request_options"))
         self.submissions.append(submission)
         self.statuses[identity] = "running"
         self.tasks[task_id] = (identity, "running")
-        await self.publish(submission, "user.message", {"text": prompt})
+        await self.publish(submission, "user.message", {"text": prompt, "submission_id": submission_id})
         self.arrivals.put_nowait(submission)
         if self.finish_on_submit is not None:
             await self.finish(submission, self.finish_on_submit)

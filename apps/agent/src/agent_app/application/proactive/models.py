@@ -4,7 +4,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
+from icarus.core.resource_ref import ResourceRef
 
+
+EventKind = Literal["observation", "chat"]
 EventPriority = Literal["urgent", "normal"]
 OutcomeType = Literal["ignored", "silent_noted", "replied", "needs_user", "failed"]
 EventResultStatus = Literal["completed", "waiting_approval", "blocked", "in_progress"]
@@ -38,6 +41,10 @@ class IncomingEvent:
     metadata: dict[str, str] = field(default_factory=dict)
     occurred_at: datetime | None = None
     user_id: str | None = None
+    kind: EventKind = "observation"
+    submission_id: str | None = None
+    resources: tuple[ResourceRef, ...] = ()
+    request_options: dict[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _require_identifiers(
@@ -46,6 +53,12 @@ class IncomingEvent:
         )
         if self.priority not in ("urgent", "normal"):
             raise ValueError("invalid event priority")
+        if self.kind == "chat":
+            _require_identifiers(session_id=self.session_id or "", submission_id=self.submission_id or "")
+            if self.channel_id is not None or not (self.content.strip() or self.resources):
+                raise ValueError("Chat requires user input and cannot specify a Channel")
+        elif self.kind != "observation":
+            raise ValueError("invalid event kind")
         if self.user_id is not None:
             _require_identifiers(user_id=self.user_id)
 
@@ -175,6 +188,7 @@ class ActiveRunRecord:
     created_at: datetime
     updated_at: datetime
     user_id: str | None = None
+    kind: EventKind = "observation"
 
 
 @dataclass(frozen=True)

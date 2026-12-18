@@ -223,10 +223,11 @@ class ProactiveOrchestrator:
 
     async def _route(self, event: IncomingEvent) -> EventResult | None:
         channel_id, session_id = event.channel_id, event.session_id
-        steer = event.priority == "normal" and channel_id is not None and session_id is not None
+        route_observation = event.kind == "observation" and event.priority == "normal"
+        steer = route_observation and channel_id is not None and session_id is not None
         title = ""
         dependencies: tuple[str, ...] = ()
-        if event.priority == "normal" and (channel_id is None or session_id is None):
+        if route_observation and (channel_id is None or session_id is None):
             channels = tuple(
                 channel for channel in await self._memory.list_channels()
                 if channel.status == "active" and not channel.name.startswith("personal-")
@@ -323,6 +324,14 @@ class ProactiveOrchestrator:
                 run, "failed", "Agent task timed out.", error="task_timeout",
             ), task_status="failed")
         run = await self._run(event_id)
+        if run.kind == "chat":
+            # The session stream already delivered the answer, even when it looks like an action JSON.
+            if task_status.lifecycle == "completed":
+                return await self._finish(self._result(run, "replied", "Chat turn completed."))
+            return await self._finish(self._result(
+                run, "failed", f"Chat turn {task_status.lifecycle}.",
+                error=task_status.error_code or task_status.lifecycle,
+            ), task_status="cancelled" if task_status.lifecycle == "cancelled" else "failed")
         extracted = await self._extractor.extract(state.event, final_text, task_status, payload)
         if task_status.lifecycle != "completed" or extracted.outcome == "failed":
             status: TaskBoardStatus = "cancelled" if task_status.lifecycle == "cancelled" else "failed"
@@ -338,6 +347,10 @@ class ProactiveOrchestrator:
         try:
             if run.session_id is not None and run.task_id is not None:
                 session_id, task_id, replay = run.session_id, run.task_id, True
+            elif run.kind == "chat":
+                session_id, task_id, replay = await self.coordinator.start_chat_task(state.event)
+                self._callbacks.enqueue(self._current(await self._run(run.event_id)))
+                await self.flush_pending_callbacks()
             else:
                 instruction = (
                     self._extractor.instruction

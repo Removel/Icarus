@@ -10,10 +10,15 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from agent_app.application import ResourceRef
 from agent_app.application.proactive import (
     ApprovalAlreadyResolvedError, ApprovalNotFoundError, ApprovalReply,
-    EventResult, IncomingEvent, ProactiveOrchestrator,
+    EventPriority, EventResult, IncomingEvent, ProactiveOrchestrator,
 )
+from agent_app.application.proactive.models import EventKind
+from agent_app.transport.protocol.methods import RequestOptions
+from agent_app.transport.protocol.models import ResourceRefModel
+from icarus.core.identity import SessionIdentity
 
 
 class Delivery(BaseModel):
@@ -22,8 +27,14 @@ class Delivery(BaseModel):
     service_id: UUID
     identity_type: Literal['service', 'user']
     source: str = Field(pattern=r'\S')
-    priority: Literal['normal', 'urgent']
-    content: str = Field(pattern=r'\S')
+    priority: EventPriority
+    kind: EventKind = 'observation'
+    content: str
+    workspace_key: str | None = Field(default=None, pattern=r'\S')
+    session_id: str | None = Field(default=None, pattern=r'^[A-Za-z0-9._-]+$')
+    submission_id: str | None = Field(default=None, pattern=r'\S')
+    resources: tuple[ResourceRefModel, ...] = ()
+    request_options: RequestOptions | None = None
     sender: str = Field(pattern=r'\S')
     user_id: str | None = Field(default=None, pattern=r'\S')
     metadata: dict[str, str] = Field(default_factory=dict)
@@ -46,11 +57,28 @@ def event_routes(worker: ProactiveOrchestrator, workspace: str, user_key: str,
         # Go 投递器不携带用户凭据。仅接收指定的直连对端，拒绝通过用户代理伪造投递。
         if not request.client or request.client.host != backend_ip or 'authorization' in request.headers:
             raise HTTPException(403)
-        event = IncomingEvent(
-            str(body.event_id), body.source, body.priority, body.content, body.sender, workspace,
-            occurred_at=body.occurred_at, user_id=body.user_id,
-            metadata={**body.metadata, 'service_id': str(body.service_id), 'identity_type': body.identity_type},
-        )
+        if body.kind == 'chat':
+            # 来源和身份由 Backend 鉴权确定，不能用 sender、metadata 或优先级授权。
+            if body.identity_type != 'user' or body.source != 'webui':
+                raise HTTPException(403)
+            if not body.workspace_key or not body.session_id:
+                raise HTTPException(422, 'Chat requires workspace_key and session_id')
+            if body.workspace_key != SessionIdentity.create(workspace, body.session_id).workspace_key:
+                raise HTTPException(403)
+        elif (not body.content.strip() or body.workspace_key or body.session_id or body.submission_id
+              or body.resources or body.request_options is not None):
+            raise HTTPException(422, 'Observations require text and cannot specify chat fields')
+        try:
+            event = IncomingEvent(
+                str(body.event_id), body.source, body.priority, body.content, body.sender, workspace,
+                kind=body.kind, session_id=body.session_id, submission_id=body.submission_id,
+                resources=tuple(ResourceRef(item.resource_id, item.media_type) for item in body.resources),
+                request_options=body.request_options.model_dump(exclude_unset=True) if body.request_options else {},
+                occurred_at=body.occurred_at, user_id=body.user_id,
+                metadata={**body.metadata, 'service_id': str(body.service_id), 'identity_type': body.identity_type},
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         await worker.accept_event(event)
         return {'event_id': event.event_id, 'accepted': True}
 

@@ -157,9 +157,17 @@ def test_callback_queue_deduplicates_replaces_and_removes_success():
     now = datetime(2026, 12, 9, tzinfo=UTC)
     queue = CallbackRetryQueue()
     result = EventResult("event", None, "silent_noted", "first")
+    progress = EventResult("event", None, None, "Accepted", status="in_progress",
+                           session_id="chat", task_id="task-1")
+    queue.enqueue(progress, now=now)
+    pending, = queue.due(now)
     queue.enqueue(result, now=now)
+    queue.enqueue(progress, now=now)
+    assert queue.list_callbacks()[0].payload == result
+    queue.record_attempt(pending, now, error="offline", max_attempts=3, backoff_sec=2)
     queue.enqueue(result, now=now)
     first, = queue.due(now)
+    assert first.payload == result
     latest = replace(result, summary="final")
     queue.enqueue(latest, now=now)
     queue.record_attempt(first, now, error=None, max_attempts=3, backoff_sec=2)

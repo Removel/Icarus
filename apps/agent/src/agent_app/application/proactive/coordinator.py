@@ -44,11 +44,18 @@ class TeamCoordinator:
         self, event: IncomingEvent, channel_id: str | None, session_id: str,
     ) -> None:
         identity = SessionIdentity.create(event.workspace_path, session_id)
-        memberships = {
-            run.channel_id for run in await self._backend_state.list_runs()
-            if run.event_id != event.event_id and run.channel_id is not None
+        observations = (
+            run for run in await self._backend_state.list_runs()
+            if run.kind == "observation" and run.event_id != event.event_id
             and run.session_id == session_id
             and SessionIdentity.create(run.workspace_path, session_id) == identity
+        )
+        if event.kind == "chat":
+            if any(observations):
+                raise ValueError("Chat cannot target an observation session")
+            return
+        memberships = {
+            run.channel_id for run in observations if run.channel_id is not None
             and (run.task_id is not None or run.status in ("running", "waiting_approval"))
         }
         if channel_id is not None and memberships - {channel_id}:
@@ -91,6 +98,25 @@ class TeamCoordinator:
             snippets.extend(await self._memory.recall_shallow(channel_id, mode="turn"))
         inbox = self._inbox.unread(channel_id, status.session_id)
         return tuple({item.memory_id: item for item in snippets}.values()), inbox, bootstrap
+
+    async def start_chat_task(self, event: IncomingEvent) -> tuple[str, str, bool]:
+        """Submit user input unchanged. Only an existing session can receive a chat turn."""
+        session_id = event.session_id
+        assert session_id is not None and event.submission_id is not None
+        async with self._lock(event.workspace_path, session_id):
+            await self._sessions.get_session_status(event.workspace_path, session_id)
+            accepted = await self._sessions.submit(
+                event.workspace_path, session_id, event.content, submission_id=event.submission_id,
+                resources=event.resources, request_options=event.request_options,
+            )
+            task_id = accepted.task_id
+            await self._backend_state.mark_running(event.event_id, session_id, task_id)
+            # An idempotent submit may return a task that finished before this subscription.
+            try:
+                task = self._sessions.get_task_status(event.workspace_path, session_id, task_id)
+            except KeyError:
+                return session_id, task_id, True
+            return session_id, task_id, task.lifecycle not in ("accepted", "running")
 
     async def start_peer_task(
         self, state: DispatchState, *, instruction: str = "",

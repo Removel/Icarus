@@ -295,6 +295,7 @@ class SessionApi:
                                 task_id=accepted.task_id,
                                 type="user.message",
                                 payload={
+                                    "submission_id": submission_id,
                                     "text": (
                                         prompt
                                         if display_text is None

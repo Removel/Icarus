@@ -8,6 +8,7 @@ from agent_app.application.proactive import (
     MemorySnippet, MemoryWriteResult, RouteDecision,
 )
 from agent_app.application.runtime_update_stream import RuntimeUpdateStream
+from icarus.core.resource_ref import ResourceRef
 
 
 def begin(orchestrator, event):
@@ -16,6 +17,95 @@ def begin(orchestrator, event):
 
 def final(outcome="silent_noted", summary="Done", **fields):
     return json.dumps({"outcome": outcome, "summary": summary, **fields})
+
+
+def test_chat_uses_existing_session_and_reports_task_without_interpreting_reply(harness):
+    async def run():
+        image = ResourceRef("client/input.png", "image/png")
+        event = harness.event(
+            "chat-1", kind="chat", source="webui", priority="urgent", session_id="my-session",
+            submission_id="submit-1", content="请返回 JSON", resources=(image,), request_options={"web_search": True},
+        )
+        await harness.sessions.create_session(event.workspace_path, event.session_id, load_runtime=False)
+        orchestrator = harness.orchestrator()
+        await orchestrator.start()
+        try:
+            task = begin(orchestrator, event)
+            turn = await harness.sessions.next_submission()
+            assert (turn.session_id, turn.submission_id, turn.prompt) == ("my-session", "submit-1", "请返回 JSON")
+            assert turn.resources == (image,) and turn.request_options == {"web_search": True}
+            progress = await harness.callbacks.wait_for(event.event_id, None)
+            assert (progress.status, progress.session_id, progress.task_id) == ("in_progress", "my-session", turn.task_id)
+            assert (await orchestrator.handle_event(event)).task_id == turn.task_id
+            reply = final("needs_user", "private", required_action="publish", draft_reply="draft")
+            await harness.sessions.finish(turn, reply)
+            result = await task
+            assert (result.status, result.outcome, result.task_id) == ("completed", "replied", turn.task_id)
+            assert result.approval_request is None and result.draft_reply is None and "private" not in result.summary
+            assert harness.callbacks.delivered == [progress, result]
+            assert await orchestrator.handle_event(event) == result
+            assert len(harness.sessions.submissions) == 1
+        finally:
+            await orchestrator.stop()
+
+    asyncio.run(run())
+
+
+def test_chat_retry_tracks_submission_not_message_text(harness):
+    async def run():
+        def chat(event_id, submission_id):
+            return harness.event(event_id, source="webui", kind="chat", session_id="mine",
+                                 content="继续", submission_id=submission_id, priority="normal")
+
+        first = chat("first", "same")
+        await harness.sessions.create_session(first.workspace_path, "mine")
+        harness.sessions.finish_on_submit = "answer"
+        orchestrator = harness.orchestrator(task_timeout_sec=1)
+        await orchestrator.start()
+        try:
+            completed = await orchestrator.handle_event(first)
+            assert completed.outcome == "replied"
+            retry = await orchestrator.handle_event(chat("retry", "same"))
+            assert retry.outcome == "replied" and retry.task_id == completed.task_id
+            again = await orchestrator.handle_event(chat("again", "new"))
+            assert again.outcome == "replied" and again.task_id != completed.task_id
+            assert len(harness.sessions.submissions) == 2
+            assert not harness.classifier.seen and not harness.sessions.steers
+        finally:
+            await orchestrator.stop()
+
+    asyncio.run(run())
+
+
+def test_chat_rejects_observation_session_and_reports_cancellation(harness):
+    async def run():
+        orchestrator = harness.orchestrator(task_timeout_sec=1)
+        await orchestrator.start()
+        try:
+            background = begin(orchestrator, harness.event("sensor", priority="urgent"))
+            peer = await harness.sessions.next_submission()
+            await harness.sessions.finish(peer, "notice")
+            assert (await background).status == "waiting_approval"
+            rejected = await orchestrator.handle_event(harness.event(
+                "wrong", source="webui", kind="chat", priority="urgent", session_id=peer.session_id,
+                submission_id="bad",
+            ))
+            assert rejected.outcome == "failed" and len(harness.sessions.submissions) == 1
+            event = harness.event("chat", source="webui", kind="chat", priority="urgent",
+                                  session_id="mine", submission_id="new")
+            await harness.sessions.create_session(event.workspace_path, "mine")
+            task = begin(orchestrator, event)
+            turn = await harness.sessions.next_submission()
+            await harness.sessions.finish(turn, status="cancelled")
+            result = await task
+            assert (result.outcome, result.error, result.task_id) == ("failed", "cancelled", turn.task_id)
+            assert [item.status for item in harness.callbacks.delivered if item.event_id == "chat"] == [
+                "in_progress", "completed",
+            ]
+        finally:
+            await orchestrator.stop()
+
+    asyncio.run(run())
 
 
 def test_unbound_urgent_bypasses_classifier_when_normal_slots_are_full(harness):

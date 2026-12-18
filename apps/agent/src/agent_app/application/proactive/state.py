@@ -52,9 +52,10 @@ class InMemoryBackendState:
             if event_id in self._runs:
                 return self._runs[event_id], False
             now = datetime.now(UTC)
-            event = replace(event, allowed_actions=frozenset(event.allowed_actions), metadata=dict(event.metadata))
+            event = replace(event, allowed_actions=frozenset(event.allowed_actions),
+                            metadata=dict(event.metadata), request_options=dict(event.request_options))
             run = self._runs[event_id] = ActiveRunRecord(
-                event_id=event_id, source=event.source, priority=event.priority,
+                event_id=event_id, kind=event.kind, source=event.source, priority=event.priority,
                 workspace_path=event.workspace_path, channel_id=event.channel_id,
                 session_id=event.session_id, task_id=None, sender=event.sender,
                 allowed_actions=event.allowed_actions, status="pending", outcome=None, result=None,
@@ -82,7 +83,8 @@ class InMemoryBackendState:
     ) -> tuple[ChannelTaskRecord, ...]:
         async with self._lock:
             return tuple(
-                replace(task, event=replace(task.event, metadata=dict(task.event.metadata)))
+                replace(task, event=replace(task.event, metadata=dict(task.event.metadata),
+                                           request_options=dict(task.event.request_options)))
                 for task in self._tasks.values()
                 if task.channel_id is not None
                 and (channel_id is None or task.channel_id == channel_id)
@@ -94,7 +96,7 @@ class InMemoryBackendState:
             run, dispatch = self._runs[event_id], self._dispatch[event_id]
             return replace(dispatch, event=replace(
                 dispatch.event, channel_id=run.channel_id, session_id=run.session_id,
-                metadata=dict(dispatch.event.metadata),
+                metadata=dict(dispatch.event.metadata), request_options=dict(dispatch.event.request_options),
             ))
 
     async def prepare_route(
@@ -291,8 +293,12 @@ class CallbackRetryQueue:
         self._ids = count(1)
 
     def enqueue(self, result: EventResult, *, now: datetime | None = None) -> None:
-        _require_reportable(result)
         previous = self._callbacks.get(result.event_id)
+        if result.status == "in_progress" and result.session_id and result.task_id and result.approval_request is None:
+            if previous is not None and previous.payload.status != "in_progress":
+                return
+        else:
+            _require_reportable(result)
         if previous is not None and previous.payload == result:
             return
         now = _utc(now) if now is not None else datetime.now(UTC)

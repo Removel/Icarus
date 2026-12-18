@@ -19,7 +19,8 @@ class ChannelBindings:
 
     async def __call__(self, identity: SessionIdentity) -> MemoryChannelBinding | None:
         for run in reversed(await self.state.list_runs()):
-            if run.session_id != identity.session_id:
+            # 通过事件投递的用户输入不改变会话原有的记忆归属。
+            if run.kind == 'chat' or run.session_id != identity.session_id:
                 continue
             if SessionIdentity.create(run.workspace_path, run.session_id) != identity:
                 continue

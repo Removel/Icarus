@@ -71,6 +71,46 @@ def test_ack_deduplicates_and_retries_callback_in_memory(tmp_path):
     asyncio.run(run())
 
 
+def test_chat_delivery_requires_trusted_user_and_preserves_session_input(tmp_path):
+    from agent_app.transport.events import event_routes
+    from icarus.core.identity import SessionIdentity
+    from icarus.core.resource_ref import ResourceRef
+
+    received = []
+
+    class Receiver:
+        async def accept_event(self, event):
+            received.append(event)
+
+    async def run():
+        app = FastAPI()
+        app.include_router(event_routes(Receiver(), str(tmp_path), 'test-user'))
+        identity = SessionIdentity.create(tmp_path, 'existing')
+        chat = {
+            **EVENT, 'kind': 'chat', 'identity_type': 'user', 'source': 'webui', 'priority': 'urgent',
+            'workspace_key': identity.workspace_key, 'session_id': 'existing', 'submission_id': 'submit-1',
+            'content': '', 'resources': [{'resource_id': 'client/input.png', 'media_type': 'image/png'}],
+            'request_options': {'web_search': True, 'time_zone': 'Asia/Shanghai'},
+        }
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://agent') as api:
+            response = await api.post('/events', json=chat)
+            assert response.json() == {'event_id': EVENT['event_id'], 'accepted': True}
+            for invalid in ({'identity_type': 'service'}, {'source': 'sensor'}, {'workspace_key': 'other'}):
+                assert (await api.post('/events', json=chat | invalid)).status_code == 403
+            for invalid in ({'kind': 'observation'}, {'session_id': None}, {'submission_id': ' '},
+                            {'resources': []}, {'resources': [{'resource_id': '../input.png'}]},
+                            {'request_options': {'web_search': 'yes'}}):
+                assert (await api.post('/events', json=chat | invalid)).status_code == 422
+            assert (await api.post('/events', json=EVENT | {'session_id': 'existing'})).status_code == 422
+        event, = received
+        assert (event.kind, event.priority, event.session_id, event.submission_id) == ('chat', 'urgent', 'existing', 'submit-1')
+        assert event.workspace_path == str(tmp_path) and event.content == ''
+        assert event.resources == (ResourceRef('client/input.png', 'image/png'),)
+        assert event.request_options == {'web_search': True, 'time_zone': 'Asia/Shanghai'}
+
+    asyncio.run(run())
+
+
 def test_agent_lifespan_uses_two_keys_and_serves_both_protocols(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from agent_app.transport.main import build_app
