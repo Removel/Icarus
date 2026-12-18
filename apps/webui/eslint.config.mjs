@@ -27,6 +27,7 @@ export default tseslint.config(
         fetch: 'readonly',
         WebSocket: 'readonly',
         AbortSignal: 'readonly',
+        AbortController: 'readonly',
       },
     },
   },
