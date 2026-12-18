@@ -1,6 +1,6 @@
 // dswui Composer / ComposerToolbar presentation, using Icarus's controlled draft.
 import { useLayoutEffect, useRef, useState } from 'react';
-import { FolderOpen } from 'lucide-react';
+import { ChevronDown, FolderOpen, Clock3, Zap } from 'lucide-react';
 import type useChatSession from './useChatSession';
 import { IconArrowUp, IconPaperclip, IconPencil, IconStop, IconTrash } from './dswui/Icons';
 import { AnimatedToggleIcon } from './dswui/AnimatedToggleIcon';
@@ -100,6 +100,7 @@ export default function DswComposer({
                 <li key={item.id}>
                   <span className="chat-queue-number">{index + 1}</span>
                   <span className="chat-queue-text" title={item.text}>
+                    {item.priority === 'normal' && '后台 · '}
                     {item.text || '图片消息'}
                     {item.resources?.length ? ` · ${item.resources.length} 张图片` : ''}
                   </span>
@@ -257,6 +258,31 @@ export default function DswComposer({
               >
                 <IconPaperclip />
               </button>
+              {!unknown && (
+                <label
+                  className={`composer-mode${chat.priority === 'normal' ? ' background' : ''}`}
+                  title="直接发送优先处理，后台执行按普通优先级投递"
+                >
+                  {chat.priority === 'normal' ? (
+                    <Clock3 size={15} aria-hidden />
+                  ) : (
+                    <Zap size={15} aria-hidden />
+                  )}
+                  <span aria-hidden>{chat.priority === 'normal' ? '后台执行' : '直接发送'}</span>
+                  <ChevronDown size={14} aria-hidden />
+                  <select
+                    aria-label="发送方式"
+                    value={chat.priority}
+                    disabled={busy || loading}
+                    onChange={(event) =>
+                      chat.setPriority(event.target.value === 'normal' ? 'normal' : 'urgent')
+                    }
+                  >
+                    <option value="urgent">直接发送</option>
+                    <option value="normal">后台执行</option>
+                  </select>
+                </label>
+              )}
               {running && (
                 <button
                   type="button"

@@ -128,7 +128,7 @@ def test_search_preferences_are_captured_per_queued_message_and_time_is_local(pa
     editor.fill("关闭搜索的第一条")
     editor.press("Enter")
     expect(page.locator(".chat-user")).to_contain_text("关闭搜索的第一条")
-    first = next(call for call in state["calls"] if call["method"] == "session.submit")
+    first = next(call for call in state["calls"] if call["method"] == "POST /events")
     assert first["params"]["request_options"].get("web_search") == (None if initially_enabled else False)
     clock = page.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone")
     assert first["params"]["request_options"]["time_zone"] == clock
@@ -140,10 +140,10 @@ def test_search_preferences_are_captured_per_queued_message_and_time_is_local(pa
     toggle.click()
     emit("task.finished", {"status": "completed"})
     expect(page.locator(".chat-user")).to_contain_text(["关闭搜索的第一条", "开启搜索的排队消息"])
-    calls = [call for call in state["calls"] if call["method"] == "session.submit"]
+    calls = [call for call in state["calls"] if call["method"] == "POST /events"]
     assert len(calls) == 2
     assert calls[1]["params"]["request_options"].get("web_search") == (False if initially_enabled else None)
-    assert calls[0]["params"]["prompt"] == "关闭搜索的第一条"
+    assert calls[0]["params"]["content"] == "关闭搜索的第一条"
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -181,7 +181,7 @@ def test_auto_web_default_ignores_old_key_and_saves_new_choice(page, legacy):
     editor.fill("自动联网默认")
     editor.press("Enter")
     expect(page.locator(".chat-user")).to_contain_text("自动联网默认")
-    first = next(c for c in state["calls"] if c["method"] == "session.submit")
+    first = next(c for c in state["calls"] if c["method"] == "POST /events")
     assert "web_search" not in first["params"]["request_options"]
     emit("task.finished", {"status": "completed"})
     toggle.click()
@@ -191,7 +191,7 @@ def test_auto_web_default_ignores_old_key_and_saves_new_choice(page, legacy):
     editor.fill("明确关闭")
     editor.press("Enter")
     expect(page.locator(".chat-user")).to_contain_text("明确关闭")
-    calls = [c for c in state["calls"] if c["method"] == "session.submit"]
+    calls = [c for c in state["calls"] if c["method"] == "POST /events"]
     assert calls[-1]["params"]["request_options"]["web_search"] is False
     emit("task.finished", {"status": "completed"}, task_id="task-2")
     toggle.click()
@@ -205,7 +205,7 @@ def test_first_message_in_new_session_uses_auto_web(page):
     editor.fill("新会话自动联网")
     editor.press("Enter")
     expect(page.locator(".chat-user")).to_contain_text("新会话自动联网")
-    submitted = next(c for c in state["calls"] if c["method"] == "session.submit")
+    submitted = next(c for c in state["calls"] if c["method"] == "POST /events")
     assert "web_search" not in submitted["params"]["request_options"]
     assert submitted["params"]["request_options"]["deep_search"] is False
 
@@ -221,14 +221,14 @@ def test_unknown_submit_retry_preserves_search_options_and_clock(page):
     editor.press("Enter")
     expect(page.get_by_role("button", name="重试发送")).to_be_visible()
     expect(page.get_by_text("已连接", exact=True)).to_be_visible(timeout=10000)
-    first = next(c for c in state["calls"] if c["method"] == "session.submit")["params"]
+    first = next(c for c in state["calls"] if c["method"] == "POST /events")["params"]
     assert first["request_options"]["web_search"] is False
     assert first["request_options"]["deep_search"] is True
     assert first["request_options"]["local_time"]
     assert first["request_options"]["time_zone"]
     page.get_by_role("button", name="重试发送").click()
     expect(editor).to_have_value("")
-    calls = [c["params"] for c in state["calls"] if c["method"] == "session.submit"]
+    calls = [c["params"] for c in state["calls"] if c["method"] == "POST /events"]
     assert len(calls) == 2 and calls[0] == calls[1]
 
 

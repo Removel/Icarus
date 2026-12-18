@@ -32,6 +32,82 @@ function eventResult(result) {
   return { status, code: result.code };
 }
 
+function onlyFields(value, names) {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).every((key) => names.includes(key))
+  );
+}
+
+function safeSegment(value) {
+  return typeof value === 'string' && value !== '.' && value !== '..' && /^[\w.-]+$/.test(value);
+}
+
+function validResource(resource) {
+  return (
+    onlyFields(resource, ['resource_id', 'media_type']) &&
+    typeof resource.resource_id === 'string' &&
+    resource.resource_id.split('/').every(safeSegment) &&
+    (resource.media_type === undefined ||
+      ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(resource.media_type))
+  );
+}
+
+function validOptions(options) {
+  return (
+    onlyFields(options, ['web_search', 'deep_search', 'local_time', 'time_zone']) &&
+    Object.entries(options).every(([key, value]) =>
+      key === 'web_search' || key === 'deep_search'
+        ? typeof value === 'boolean'
+        : typeof value === 'string' && [...value].length <= 100,
+    )
+  );
+}
+
+function eventBody(body) {
+  if (
+    typeof body?.content !== 'string' ||
+    body.content.includes('\0') ||
+    !['normal', 'urgent'].includes(body.priority)
+  )
+    return;
+  const content = body.content.trim();
+  const fields = ['kind', 'content', 'priority'];
+  if (body.kind === undefined || body.kind === 'observation') {
+    if (!onlyFields(body, fields) || !content || content.length > 3000) return;
+    return { ...body, content, sender: 'webui' };
+  }
+  const { workspace_key, session_id, submission_id, resources = [], request_options } = body;
+  if (
+    body.kind !== 'chat' ||
+    !onlyFields(body, [
+      ...fields,
+      'workspace_key',
+      'session_id',
+      'submission_id',
+      'resources',
+      'request_options',
+    ]) ||
+    !safeSegment(workspace_key) ||
+    workspace_key.length > 128 ||
+    !safeSegment(session_id) ||
+    session_id.length > 128 ||
+    typeof submission_id !== 'string' ||
+    !submission_id.trim() ||
+    submission_id.includes('\0') ||
+    [...submission_id].length > 128 ||
+    !Array.isArray(resources) ||
+    !resources.every(validResource) ||
+    (!content && !resources.length) ||
+    (request_options !== undefined && !validOptions(request_options))
+  )
+    return;
+  // The backend fingerprints the original text and distinguishes false from omitted options.
+  return { ...body, sender: 'webui' };
+}
+
 export async function handleEventRequest({
   method,
   path,
@@ -92,18 +168,10 @@ export async function handleEventRequest({
     return eventResult(await event(`/events?${params}`));
   }
   if (path === '/events') {
-    const body = await readBody();
-    const content = typeof body?.content === 'string' ? body.content.trim() : '';
-    if (
-      !content ||
-      content.length > 3000 ||
-      content.includes('\0') ||
-      !['normal', 'urgent'].includes(body.priority)
-    )
-      return badRequest;
-    const result = eventResult(
-      await event('/events', 'POST', { sender: 'webui', content, priority: body.priority }),
-    );
+    if (params.size) return badRequest;
+    const body = eventBody(await readBody());
+    if (!body) return badRequest;
+    const result = eventResult(await event('/events', 'POST', body));
     if (result.code === 0 && !eventPath.test(`/events/${result.data?.event_id}`))
       return { status: 502, code: -1 };
     return result;

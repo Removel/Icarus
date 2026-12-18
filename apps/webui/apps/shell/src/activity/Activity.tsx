@@ -1,13 +1,11 @@
-import { Download, PackageCheck, Plug, Radio, Rss, Send } from 'lucide-react';
-import { useState } from 'react';
-import { Workspace, WorkspaceLink, navigate, type WorkspaceProps } from '@icarus/ui';
-import { EventRecord, Feed, SubmitEvent, feedPath, idPattern, sendPath } from './Events';
+import { Download, PackageCheck, Plug, Radio, Rss } from 'lucide-react';
+import { Workspace, WorkspaceLink, type WorkspaceProps } from '@icarus/ui';
+import { EventRecord, Feed, feedPath, idPattern } from './Events';
 import { ServiceForm, ServiceRecord, Services, servicesPath } from './Services';
 import './activity.css';
 
 export const activityLinks = [
   { href: feedPath, name: '动态', icon: Rss, group: '' },
-  { href: sendPath, name: '发送指令', icon: Send, group: '' },
   { href: '#/activity/connect', name: '添加连接', icon: Plug, group: '' },
   { href: servicesPath, name: '服务状态', icon: Radio, group: '服务' },
   { href: '#/activity/discover', name: '发现与安装', icon: Download, group: '平台管理' },
@@ -22,7 +20,6 @@ export default function Activity({ hash, ...workspace }: WorkspaceProps) {
   const params = new URLSearchParams(query);
   const id = params.get('id') ?? '';
   const source = params.get('source') ?? '';
-  const [queued, setQueued] = useState('');
   return (
     <Workspace
       {...workspace}
@@ -40,13 +37,6 @@ export default function Activity({ hash, ...workspace }: WorkspaceProps) {
       <div className="activity-page">
         {(id && !idPattern.test(id)) || (source && !idPattern.test(source)) ? (
           <p role="alert">链接中的记录 ID 无效。</p>
-        ) : page.href === sendPath ? (
-          <SubmitEvent
-            onQueued={(eventId) => {
-              setQueued(eventId);
-              navigate(feed.href + '?id=' + eventId);
-            }}
-          />
         ) : page.href === connectPath ? (
           <ServiceForm />
         ) : page.href === servicesPath ? (
@@ -57,7 +47,7 @@ export default function Activity({ hash, ...workspace }: WorkspaceProps) {
           )
         ) : page === feed ? (
           id ? (
-            <EventRecord key={id} id={id} queued={id === queued} />
+            <EventRecord key={id} id={id} />
           ) : (
             <Feed key={source} initialSource={source} />
           )

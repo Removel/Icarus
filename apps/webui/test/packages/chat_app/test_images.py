@@ -34,7 +34,7 @@ def pick(page):
     expect(page.locator('.chat-image-input').get_by_role('status')).to_have_text('已上传')
 
 
-def submitted(state, method='session.submit'):
+def submitted(state, method='POST /events'):
     return [call['params'] for call in state['calls'] if call['method'] == method]
 
 
@@ -62,7 +62,7 @@ def test_pure_image_first_message_creates_session_and_sends(page):
     pick(page)
     page.get_by_role('button', name='发送', exact=True).click()
     expect(page.locator('.chat-user img')).to_be_visible()
-    assert submitted(state)[0]['prompt'] == ''
+    assert submitted(state)[0]['content'] == ''
     assert submitted(state)[0]['resources'] == [RESOURCE]
     assert len([call for call in state['calls'] if call['method'] == 'session.create']) == 1
 
@@ -124,7 +124,7 @@ def test_rejected_submit_restores_image_and_draft(page):
     pick(page)
     page.get_by_role('textbox', name='发送消息').fill('不要丢图')
     page.get_by_role('button', name='发送', exact=True).click()
-    expect(page.get_by_role('alert')).to_contain_text('工作区不可用')
+    expect(page.get_by_role('alert')).to_contain_text('请检查请求')
     expect(page.get_by_role('textbox', name='发送消息')).to_have_value('不要丢图')
     expect(page.locator('.chat-image-input')).to_have_count(1)
 
@@ -156,7 +156,7 @@ def test_history_image_edit_restages_asset_before_sending(page):
     page.get_by_role('button', name='发送', exact=True).click()
     expect(page.locator('.chat-user')).to_have_count(2)
     assert submitted(state)[0]['resources'] == [RESOURCE]
-    assert submitted(state)[0]['prompt'] == ''
+    assert submitted(state)[0]['content'] == ''
 
 
 @pytest.mark.parametrize('prompt', ['', '解释这张图片'])
@@ -177,7 +177,7 @@ def test_ask_again_restores_image_prompt_and_restages_asset(page, prompt):
     assert calls == [PNG]
     page.get_by_role('button', name='发送', exact=True).click()
     expect(page.locator('.chat-user')).to_have_count(2)
-    assert submitted(state)[0]['prompt'] == prompt
+    assert submitted(state)[0]['content'] == prompt
     assert submitted(state)[0]['resources'] == [RESOURCE]
 
 

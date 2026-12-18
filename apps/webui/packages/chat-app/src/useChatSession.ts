@@ -5,6 +5,9 @@ import {
   Gateway,
   RpcError,
   accountChanged,
+  submitChatEvent,
+  type ChatPriority,
+  type EventRequest,
   type History,
   type Session,
   type SessionStatus,
@@ -24,13 +27,18 @@ type Submission = {
   text: string;
   workspace: string;
   session: string;
+  priority: ChatPriority;
   taskId?: string;
   cancelRequested?: boolean;
   requestOptions?: RequestOptions;
   resources?: ImageResource[];
 };
 
-export default function useChatSession(hash: string) {
+export default function useChatSession(hash: string, requestEvent: EventRequest) {
+  const [priority, setPriority] = useState<ChatPriority>('urgent');
+  const [queued, setQueued] = useState(false);
+  const delivery = useRef<ReturnType<typeof submitChatEvent> | undefined>(undefined);
+  const workspaceKey = useRef('');
   const params = new URLSearchParams(hash.split('?')[1]);
   const workspace = params.get('workspace') ?? '';
   const sessionId = params.get('session') ?? '';
@@ -119,6 +127,7 @@ export default function useChatSession(hash: string) {
   }, []);
   useEffect(() => {
     setPath(workspace);
+    setPriority('urgent');
     const moving = transfer.current;
     transfer.current = undefined;
     if (moving?.workspace === workspace && moving.sessionId === sessionId) {
@@ -160,6 +169,7 @@ export default function useChatSession(hash: string) {
       },
       () => {
         if (stale || !opened) return;
+        delivery.current?.abort();
         setConnected(false);
         setError('对话连接已断开，正在重新连接 Agent。');
         retry();
@@ -206,6 +216,8 @@ export default function useChatSession(hash: string) {
   useLayoutEffect(() => {
     const cacheKey = workspace + '\u0000' + sessionId;
     const cached = historyCache.current.get(cacheKey);
+    workspaceKey.current = '';
+    readySelection.current = '';
     setTranscript(cached ?? emptyTranscript());
     receive.current = undefined;
     setLoading(Boolean(workspace && sessionId));
@@ -226,6 +238,7 @@ export default function useChatSession(hash: string) {
         (key && update.workspace_key !== key)
       )
         return;
+      delivery.current?.receive(update);
       if (!ready) buffered.push(update);
       else {
         setTranscript((previous) => applyUpdate(previous, update, true));
@@ -273,6 +286,7 @@ export default function useChatSession(hash: string) {
             setSessions((items) => touchSession(items, sessionId, update.occurred_at!));
         }
       ready = true;
+      workspaceKey.current = key;
       readySelection.current = workspace + '\u0000' + sessionId;
       setTranscript(state);
       void saveHistory(cacheKey, state);
@@ -308,6 +322,7 @@ export default function useChatSession(hash: string) {
           historyCache.current.delete(historyCache.current.keys().next().value!);
       }
       stale = true;
+      delivery.current?.abort();
       receive.current = undefined;
       if (key)
         void gateway
@@ -388,6 +403,7 @@ export default function useChatSession(hash: string) {
             ? {
                 id: crypto.randomUUID(),
                 text: firstText ?? '',
+                priority,
                 resources,
                 workspace,
                 session: session.session_id,
@@ -496,6 +512,7 @@ export default function useChatSession(hash: string) {
         return;
       working.current = true;
       setSubmitting(true);
+      if (!fromQueue && !submission.taskId) setPriority('urgent');
       setError('');
       pending.current = submission;
       const previousSession = sessions.find((item) => item.session_id === submission.session);
@@ -546,23 +563,36 @@ export default function useChatSession(hash: string) {
       }));
       const gateway = client.current;
       try {
-        if (!submission.taskId) {
-          submission.requestOptions ??= { deep_search: false };
-          if (!submission.requestOptions.local_time)
-            Object.assign(submission.requestOptions, localClock());
-        }
-        const result = await gateway.request<{ task_id: string; status?: string }>(
-          submission.taskId ? 'session.steer' : 'session.submit',
-          {
+        let result: { task_id: string; status?: string; completed?: boolean };
+        if (submission.taskId) {
+          result = await gateway.request('session.steer', {
             workspace_path: submission.workspace,
             session_id: submission.session,
             prompt: submission.text,
             submission_id: submission.id,
+            task_id: submission.taskId,
             ...(submission.resources?.length ? { resources: submission.resources } : {}),
-            ...(submission.taskId ? { task_id: submission.taskId } : {}),
-            ...(!submission.taskId ? { request_options: submission.requestOptions } : {}),
-          },
-        );
+          });
+        } else {
+          if (!workspaceKey.current) throw new RpcError('尚未订阅当前会话，请重新连接。');
+          submission.requestOptions ??= { deep_search: false };
+          if (!submission.requestOptions.local_time)
+            Object.assign(submission.requestOptions, localClock());
+          delivery.current = submitChatEvent(
+            requestEvent,
+            {
+              priority: submission.priority,
+              workspace_key: workspaceKey.current,
+              session_id: submission.session,
+              submission_id: submission.id,
+              content: submission.text,
+              ...(submission.resources?.length ? { resources: submission.resources } : {}),
+              request_options: submission.requestOptions,
+            },
+            () => setQueued(true),
+          );
+          result = await delivery.current.receipt;
+        }
         if (
           client.current !== gateway ||
           selection.current.workspace !== submission.workspace ||
@@ -579,6 +609,11 @@ export default function useChatSession(hash: string) {
           );
         pending.current = undefined;
         setUnknown(false);
+        // A fast task may already have completed while the WebSocket was reconnecting.
+        if (result.completed && !transcriptRef.current.finished.has(result.task_id)) {
+          setVersion((value) => value + 1);
+          return;
+        }
         setTranscript((previous) => ({
           ...previous,
           items: previous.items.map((item) =>
@@ -612,7 +647,11 @@ export default function useChatSession(hash: string) {
         );
         if (!sessions.find((item) => item.session_id === submission.session)?.title)
           requestTitle(gateway, submission.session, submission.workspace);
-        if (submission.cancelRequested && !submission.taskId) {
+        if (
+          submission.cancelRequested &&
+          !submission.taskId &&
+          !transcriptRef.current.finished.has(result.task_id)
+        ) {
           try {
             await gateway.request('session.cancel', {
               workspace_path: submission.workspace,
@@ -637,6 +676,7 @@ export default function useChatSession(hash: string) {
           return;
         const uncertain = !(error instanceof RpcError);
         setUnknown(uncertain);
+        if (!submission.taskId) setPriority(submission.priority);
         setQueuePaused(true);
         if (!uncertain && previousSession && !previousSession.first_user_input)
           setSessions((items) =>
@@ -653,17 +693,18 @@ export default function useChatSession(hash: string) {
           items: previous.items.filter((item) => item.id !== optimisticId),
         }));
         setError(
-          uncertain
-            ? '发送结果尚未确认。重连后请核对历史；重试将复用原提交标识，避免同一进程内重复执行。'
-            : error.message,
+          uncertain ? '发送结果尚未确认。请先核对会话历史，重试将复用原提交标识。' : error.message,
         );
         if (!uncertain) pending.current = undefined;
       } finally {
+        delivery.current = undefined;
         working.current = false;
+        setQueued(false);
         setSubmitting(false);
       }
     },
     [
+      requestEvent,
       connected,
       loading,
       sessionId,
@@ -699,9 +740,56 @@ export default function useChatSession(hash: string) {
     void dispatch(first);
   }, [connected, loading, busy, submitting, error, workspace, sessionId, dispatch]);
 
+  // A disconnect or lost event receipt may precede the matching message in live or replayed history.
+  useEffect(() => {
+    const submission = pending.current;
+    if (
+      !unknown ||
+      !connected ||
+      loading ||
+      !gateway ||
+      client.current !== gateway ||
+      !submission ||
+      submission.taskId ||
+      submission.session !== sessionId ||
+      submission.workspace !== workspace ||
+      readySelection.current !== workspace + '\u0000' + sessionId
+    )
+      return;
+    const message = transcript.items.find(
+      (item) => item.kind === 'user' && !item.pending && item.submissionId === submission.id,
+    );
+    if (!message?.taskId) return;
+    pending.current = undefined;
+    setUnknown(false);
+    setError('');
+    setPriority('urgent');
+    setDraft((current) =>
+      current === submission.text
+        ? ''
+        : current.startsWith(submission.text + '\n')
+          ? current.slice(submission.text.length + 1)
+          : current,
+    );
+    consumeImages(submission.resources ?? []);
+    if (submission.cancelRequested && !transcript.finished.has(message.taskId)) {
+      void gateway
+        .request('session.cancel', {
+          workspace_path: workspace,
+          session_id: sessionId,
+          task_id: message.taskId,
+        })
+        .catch((error) => {
+          if (client.current === gateway && selection.current.sessionId === sessionId)
+            setError(error instanceof Error ? error.message : '停止失败');
+        });
+    }
+  }, [unknown, connected, loading, gateway, sessionId, workspace, transcript, consumeImages]);
+
   useEffect(() => {
     if (
       queue.length &&
+      readySelection.current === workspace + '\u0000' + sessionId &&
       !queuePaused &&
       !unknown &&
       !error &&
@@ -716,6 +804,8 @@ export default function useChatSession(hash: string) {
       void dispatch(queue[0], true);
   }, [
     queue,
+    workspace,
+    sessionId,
     queuePaused,
     unknown,
     error,
@@ -753,6 +843,7 @@ export default function useChatSession(hash: string) {
     const submission: Submission = {
       id: crypto.randomUUID(),
       text: draft.trim(),
+      priority,
       resources,
       workspace,
       session: sessionId,
@@ -761,6 +852,7 @@ export default function useChatSession(hash: string) {
     };
     if (!steer && (submitting || transcript.tasks.length || queue.length)) {
       setQueue((items) => [...items, submission]);
+      setPriority('urgent');
       setDraft('');
       clearImages();
     } else await dispatch(submission);
@@ -824,6 +916,9 @@ export default function useChatSession(hash: string) {
     imagesReady,
     busy,
     submitting,
+    queued,
+    priority,
+    setPriority,
     unknown,
     queue,
     queuePaused,
@@ -837,6 +932,7 @@ export default function useChatSession(hash: string) {
       const item = queue.find((item) => item.id === id);
       if (!item) return;
       setQueuePaused(true);
+      setPriority(item.priority);
       setQueue((items) => items.filter((item) => item.id !== id));
       setDraft((current) => (current ? current + '\n' + item.text : item.text));
       restoreImages(item.resources ?? [], item.workspace, item.session);

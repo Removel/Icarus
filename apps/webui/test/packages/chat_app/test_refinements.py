@@ -97,7 +97,7 @@ def test_markdown_math_line_breaks_and_message_actions(page):
     assert page.evaluate('navigator.clipboard.readText()') == '最初的问题'
     page.get_by_role('button', name='编辑为新消息', exact=True).click()
     expect(page.get_by_role('textbox', name='发送消息')).to_have_value('最初的问题')
-    assert not any(call['method'] == 'session.submit' for call in state['calls'])
+    assert not any(call['method'] == 'POST /events' for call in state['calls'])
 
 
 def test_session_switch_reuses_cache_and_requests_only_updates(page):

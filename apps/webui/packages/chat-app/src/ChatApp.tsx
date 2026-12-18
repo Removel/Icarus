@@ -8,7 +8,7 @@ import {
 } from 'react';
 import { Sparkles } from 'lucide-react';
 import { InfoTip, Select, useNarrowLayout } from '@icarus/ui';
-import type { History, Session } from './gateway';
+import type { EventRequest, History, Session } from './gateway';
 import { pickWelcomeMessage } from './dswui/welcomeMessages';
 import { applyUpdate, emptyTranscript } from './updates';
 import useChatPreference from './useChatPreference';
@@ -41,8 +41,10 @@ export default function ChatApp({
   footer,
   onTopics,
   actionsRef,
+  requestEvent,
   ...settings
 }: {
+  requestEvent: EventRequest;
   hash: string;
   active: boolean;
   sidebarOpen: boolean;
@@ -53,7 +55,7 @@ export default function ChatApp({
   onTopics: () => void;
   actionsRef?: MutableRefObject<{ newChat: () => void; search: () => void } | null>;
 } & ChatSettingsProps) {
-  const chat = useChatSession(hash);
+  const chat = useChatSession(hash, requestEvent);
   const narrow = useNarrowLayout();
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -321,7 +323,11 @@ export default function ChatApp({
           <div className="chat-statuses">
             {(chat.submitting || chat.transcript.tasks.length > 0) && (
               <span className="chat-running" role="status">
-                正在执行
+                {chat.submitting && !chat.transcript.tasks.length
+                  ? chat.queued
+                    ? '等待投递'
+                    : '正在投递'
+                  : '正在执行'}
               </span>
             )}
             <span className="chat-connection-status" role="status">

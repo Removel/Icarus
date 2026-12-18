@@ -53,18 +53,19 @@ def test_global_tools_in_mobile_drawer_do_not_claim_service_access(page):
 @pytest.mark.parametrize('bookmark', [
     pytest.param('/#/activity/feed?type=observe&item=received', id='old-detail'),
     pytest.param('/#/activity/platform/mail/history', id='old-platform'),
+    pytest.param('/#/activity/send', id='retired-send'),
 ])
 def test_activity_bookmarks_open_current_workspace_without_demo_content(page, bookmark):
     page.goto(bookmark)
     expect(page).to_have_url(re.compile(r'/#/activity/feed$'))
     expect(page.get_by_role('dialog')).to_have_count(0)
-    page.get_by_role('link', name='发送指令', exact=True).click()
-    expect(page.get_by_label('指令内容')).to_be_visible()
+    expect(page.get_by_role('link', name='发送指令', exact=True)).to_have_count(0)
+    expect(page.get_by_label('指令内容')).to_have_count(0)
     page.get_by_role('link', name='服务状态', exact=True).click()
     expect(page.get_by_text('Service Manage 尚未配置。')).to_be_visible()
     expect(page.get_by_role('button', name='安装平台')).to_have_count(0)
     page.go_back()
-    expect(page.get_by_role('heading', name='发送指令')).to_be_visible()
+    expect(page.get_by_role('heading', name='动态', exact=True)).to_be_visible()
 
 
 def test_settings_open_from_memory_without_session_or_navigation(page):

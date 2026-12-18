@@ -75,9 +75,14 @@ def unified_server(request):
                 state.topic.update(body)
                 return self.respond(0, {'channel': state.topic})
             if self.path == '/events':
+                stored = body.copy()
+                if body.get('kind') == 'chat':
+                    for field in ('content', 'resources', 'request_options'):
+                        stored.pop(field, None)
                 state.event = {
                     'event': {'event_id': EVENT_ID, 'source': 'webui', 'service_id': SERVICE_ID,
-                              'occurred_at': '2026-12-17T02:00:00Z', **body},
+                              'identity_type': 'user', 'kind': 'observation',
+                              'occurred_at': '2026-12-17T02:00:00Z', **stored},
                     'delivery_status': 'pending', 'result': None,
                     'created_at': '2026-12-17T02:00:00Z',
                 }
@@ -357,7 +362,7 @@ def test_login_read_only_check_and_logout(unified):
     assert len(state.calls) == before
 
 
-def test_event_submission_filters_details_approval_and_service_status(unified):
+def open_activity(unified):
     page, state, _ = unified
     page.goto('/#/activity/feed', wait_until='domcontentloaded')
     expect(page.get_by_role('alert')).to_contain_text('请先')
@@ -371,12 +376,93 @@ def test_event_submission_filters_details_approval_and_service_status(unified):
     expect(account).to_contain_text('已登录 WebUI')
     page.keyboard.press('Escape')
     expect(page.get_by_text('没有符合条件的事件。')).to_be_visible()
-    page.get_by_role('link', name='发送指令', exact=True).click()
-    page.get_by_label('指令内容').fill('整理今日事项')
-    page.get_by_label('优先级').select_option('urgent')
-    page.get_by_role('button', name='发送', exact=True).click()
+    return page, state
+
+
+def post_event(page, body, path='events'):
+    return page.evaluate('''async ([path, body]) => {
+        const response = await fetch('/api/unified/' + path, {
+            method: 'POST', headers: {'X-Icarus-WebUI': '1', 'Content-Type': 'application/json'},
+            body: JSON.stringify(body),
+        });
+        return [response.status, await response.json()];
+    }''', [path, body])
+
+
+def test_chat_event_forwards_original_text_options_and_image_only_messages(unified):
+    page, state = open_activity(unified)
+    chat = {
+        'kind': 'chat', 'workspace_key': '0cc06f422b5151d4', 'session_id': 'session-1',
+        'submission_id': 'submit-1', 'priority': 'urgent', 'content': '  ' + '原文\n' * 6000,
+        'request_options': {'web_search': False, 'deep_search': True,
+                            'local_time': '2026-12-19T08:00:00', 'time_zone': 'Asia/Shanghai'},
+    }
+    image = {
+        'kind': 'chat', 'workspace_key': '0cc06f422b5151d4', 'session_id': 'session-1',
+        'submission_id': 'submit-2', 'priority': 'normal', 'content': '',
+        'resources': [{'resource_id': 'webui/image.png', 'media_type': 'image/png'},
+                      {'resource_id': 'webui/image2.jpg'}],
+    }
+    for body in (chat, image):
+        assert post_event(page, body) == [200, {'code': 0, 'data': {'event_id': EVENT_ID}}]
+    posts = [call for call in state.calls if call[1] == '/events']
+    assert [call[3] for call in posts] == [{**chat, 'sender': 'webui'}, {**image, 'sender': 'webui'}]
+    assert all(call[2]['Authorization'] == f'Bearer {KEY}' and not call[2].get('Cookie') for call in posts)
+
+
+def test_chat_event_rejects_untrusted_fields_and_invalid_references_before_forwarding(unified):
+    page, state = open_activity(unified)
+    chat = {'kind': 'chat', 'workspace_key': '0cc06f422b5151d4', 'session_id': 'session-1',
+            'submission_id': 'submit-1', 'priority': 'urgent', 'content': '原始内容'}
+    for fields in [
+        {'sender': 'other'}, {'identity_type': 'service'}, {'workspace_path': '/other'},
+        {'metadata': {'role': 'admin'}}, {'session_id': '..'}, {'submission_id': ' '},
+        {'content': '  ', 'resources': []}, {'resources': [{'resource_id': '../image.png'}]},
+        {'resources': [{'resource_id': 'webui/image.png', 'url': 'file:///other'}]},
+        {'request_options': {'allow_user_control': True}}, {'request_options': {'web_search': 'false'}},
+        {'kind': 'observation'},
+    ]:
+        assert post_event(page, {**chat, **fields})[0] == 400, fields
+    assert not any(path == '/events' for _, path, *_ in state.calls)
+
+
+@pytest.mark.parametrize(('priority', 'mode', 'workspace_key', 'linked'), [
+    # The Agent hashes the resolved native path F:\project\workspace-fixture.
+    ('urgent', '直接发送', '0cc06f422b5151d4', True),
+    ('normal', '后台执行', '1111111111111111', False),
+])
+def test_chat_event_record_links_only_the_current_workspace(unified, priority, mode, workspace_key, linked):
+    page, state = open_activity(unified)
+    chat = {'kind': 'chat', 'priority': priority, 'workspace_key': workspace_key,
+            'session_id': 'session-1', 'submission_id': 'submit-1', 'content': '不会保存在事件记录里'}
+    assert post_event(page, chat)[0] == 200
+    page.get_by_role('button', name='刷新', exact=True).click()
+    event_link = page.get_by_role('link', name=re.compile('会话消息'))
+    expect(event_link).to_contain_text(mode)
+    event_link.click()
+    expect(page.get_by_role('heading', name='会话消息', exact=True)).to_be_visible()
+    expect(page.get_by_text(mode, exact=True)).to_be_visible()
+    expect(page.get_by_text('session-1', exact=True)).to_be_visible()
+    expect(page.get_by_role('main')).not_to_contain_text('undefined')
+    expect(page.get_by_role('main')).not_to_contain_text(chat['content'])
+    session = page.get_by_role('link', name='查看会话')
+    if linked:
+        expect(session).to_have_attribute('href', '#/chat?workspace=F%3A%2Fproject%2Fworkspace-fixture&session=session-1')
+    else:
+        expect(session).to_have_count(0)
+    assert any(path == f'/events/{EVENT_ID}' for _, path, *_ in state.calls)
+
+
+def test_event_submission_filters_details_approval_and_service_status(unified):
+    page, state = open_activity(unified)
+    assert post_event(page, {'content': ' 整理今日事项 ', 'priority': 'urgent'}) == [
+        200, {'code': 0, 'data': {'event_id': EVENT_ID}},
+    ]
+    page.get_by_role('button', name='刷新', exact=True).click()
+    page.get_by_role('link', name='整理今日事项').click()
     expect(page.get_by_role('heading', name='事件详情')).to_be_visible()
-    expect(page.get_by_text('事件已入队，正在等待投递。')).to_be_visible()
+    expect(page.get_by_text('整理今日事项', exact=True)).to_be_visible()
+    expect(page.get_by_text('待投递', exact=True).first).to_be_visible()
     assert page.url.endswith('/#/activity/feed?id=' + EVENT_ID)
     post = next(call for call in state.calls if call[1] == '/events')
     assert post[2]['Authorization'] == f'Bearer {KEY}' and not post[2].get('Cookie')
@@ -394,6 +480,9 @@ def test_event_submission_filters_details_approval_and_service_status(unified):
     expect(link).to_contain_text('待审批')
     assert any('status=waiting_approval' in path for _, path, *_ in state.calls)
     link.click()
+    assert post_event(page, {'request_id': 'old-request', 'decision': 'allow'},
+                      f'events/{EVENT_ID}/approval') == [409, {'code': 300003, 'data': None}]
+    assert all(path != '/proxy/agent/events/approval' for _, path, *_ in state.calls)
     page.get_by_label('审批备注（可选）').fill('留待稍后处理')
     page.get_by_role('button', name='拒绝').click()
     expect(page.get_by_text('审批已处理')).to_be_visible()

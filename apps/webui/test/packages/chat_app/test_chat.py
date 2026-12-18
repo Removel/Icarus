@@ -37,7 +37,7 @@ def gateway(page, *, reject=False, disconnect=False, records=None, sessions=None
             if method == 'session.list':
                 result = {'sessions': state['sessions']}
             elif method in ('session.get', 'session.create'):
-                result = {'workspace_key': 'workspace-key', 'session_id': params.get('session_id', 'session-1'), 'active_task_ids': []}
+                result = {'workspace_key': 'workspace-key', 'session_id': params.get('session_id', 'session-1'), 'active_task_ids': state.get('active_task_ids', [])}
                 if method == 'session.create':
                     if reject_create:
                         socket.send(json.dumps({'jsonrpc': '2.0', 'id': call['id'], 'error': {'code': -32000, 'message': '创建失败'}}))
@@ -77,17 +77,7 @@ def gateway(page, *, reject=False, disconnect=False, records=None, sessions=None
                     state['sessions'] = [item for item in state['sessions'] if item['session_id'] != params['session_id']]
                 result = {'status': status}
             elif method == 'session.submit':
-                if hold_submit:
-                    state['pending_submit'] = (socket, call['id'])
-                    return
-                if reject:
-                    socket.send(json.dumps({'jsonrpc': '2.0', 'id': call['id'], 'error': {'code': -32000, 'message': '工作区不可用'}}))
-                    return
-                result = {'task_id': 'task-' + str(sum(item['method'] == 'session.submit' for item in state['calls']))}
-                if state['disconnect']:
-                    state['disconnect'] = False
-                    socket.close()
-                    return
+                pytest.fail('WebUI 不应绕过事件队列直接提交给 Agent')
             elif method == 'session.steer':
                 if hold_steer:
                     state['pending_steer'] = (socket, call['id'])
@@ -108,6 +98,41 @@ def gateway(page, *, reject=False, disconnect=False, records=None, sessions=None
         state['records'].append(record)
         (socket or state['sockets'][-1]).send(json.dumps({'jsonrpc': '2.0', 'method': 'runtime.update', 'params': record}))
 
+    events = {}
+
+    def post_event(route):
+        assert route.request.method == 'POST'
+        body = route.request.post_data_json
+        assert body['kind'] == 'chat' and body['workspace_key'] == 'workspace-key'
+        assert 'workspace_path' not in body and 'task_id' not in body
+        state['calls'].append({'method': 'POST /events', 'params': body})
+        number = len(events) + 1
+        event_id = f'c3164db1-873c-4dfe-a752-{number:012d}'
+        events[event_id] = (body, f'task-{number}')
+        if hold_submit:
+            state['pending_submit'] = (route, event_id)
+        elif reject:
+            route.fulfill(status=400, json={'code': 100001, 'data': None})
+        elif state['disconnect']:
+            state['disconnect'] = False
+            route.abort()
+            state['sockets'][-1].close()
+        else:
+            route.fulfill(json={'code': 0, 'data': {'event_id': event_id}})
+
+    def read_event(route):
+        event_id = route.request.url.rsplit('/', 1)[-1]
+        body, task_id = events[event_id]
+        record = {'event': {key: body[key] for key in ('kind', 'session_id', 'workspace_key', 'submission_id')},
+                  'delivery_status': state.get('delivery_status', 'delivered')}
+        record['event']['event_id'] = event_id
+        if record['delivery_status'] == 'delivered':
+            record['result'] = {'event_id': event_id, 'status': state.pop('result_status', 'in_progress'),
+                                'task_id': task_id, 'session_id': body['session_id']}
+        route.fulfill(json={'code': 0, 'data': record})
+
+    page.route('**/api/unified/events', post_event)
+    page.route('**/api/unified/events/*', read_event)
     page.route_web_socket('**/api/unified/agent/rpc', route)
     # Re-registering a mock must replace an existing connection, including when
     # a test calls gateway twice. A blank document avoids bootstrapping Memory.
@@ -118,6 +143,77 @@ def gateway(page, *, reject=False, disconnect=False, records=None, sessions=None
     # A connected socket precedes session subscription and history hydration.
     expect(page.get_by_role('textbox', name='发送消息')).to_be_enabled()
     return state, emit
+
+
+def test_background_chat_waits_for_matching_submission_and_keeps_next_message_urgent(page):
+    state, emit = gateway(page)
+    state['delivery_status'] = 'pending'
+    mode = page.get_by_role('combobox', name='发送方式')
+    mode.select_option('normal')
+    editor = page.get_by_role('textbox', name='发送消息')
+    editor.fill('后台整理')
+    editor.press('Enter')
+    expect(page.get_by_text('等待投递', exact=True)).to_be_visible()
+    first = next(call['params'] for call in state['calls'] if call['method'] == 'POST /events')
+    assert first['priority'] == 'normal' and first['content'] == '后台整理'
+    expect(mode).to_have_value('urgent')
+    editor.fill('下一条')
+    editor.press('Enter')
+    expect(page.locator('.chat-queue-text')).to_have_text('下一条')
+    emit('user.message', {'text': '后台整理', 'submission_id': first['submission_id']})
+    expect(page.get_by_text('正在执行', exact=True)).to_be_visible()
+    expect(page.locator('.chat-user')).to_have_count(1)
+    state['delivery_status'] = 'failed'
+    emit('task.finished', {'status': 'completed'})
+    expect(page.get_by_role('alert')).to_contain_text('投递失败')
+    expect(editor).to_have_value('下一条')
+    assert [call['params']['priority'] for call in state['calls'] if call['method'] == 'POST /events'] == ['normal', 'urgent']
+
+
+def test_early_stop_recovers_the_matching_submission_after_reconnect(page):
+    state, _ = gateway(page)
+    state['delivery_status'] = 'pending'
+    editor = page.get_by_role('textbox', name='发送消息')
+    editor.fill('只停止这一条')
+    editor.press('Enter')
+    expect(page.get_by_text('等待投递', exact=True)).to_be_visible()
+    body = next(call['params'] for call in state['calls'] if call['method'] == 'POST /events')
+    page.get_by_role('button', name='停止执行').click()
+    state['active_task_ids'] = ['other', 'target']
+    state['records'].append({'workspace_key': 'workspace-key', 'session_id': 'session-1', 'task_id': 'target',
+                             'type': 'user.message', 'sequence': 1,
+                             'payload': {'text': body['content'], 'submission_id': body['submission_id']}})
+    state['sockets'][-1].close()
+    expect(page.get_by_text('已连接', exact=True)).to_have_count(0)
+    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=10000)
+    expect(page.locator('.chat-user')).to_have_count(1)
+    expect(editor).to_have_value('')
+    assert [c['params']['task_id'] for c in state['calls'] if c['method'] == 'session.cancel'] == ['target']
+    assert sum(c['method'] == 'POST /events' for c in state['calls']) == 1
+
+
+def test_completed_event_before_websocket_finish_reloads_before_next_send(page):
+    state, _ = gateway(page, hold_submit=True)
+    editor = page.get_by_role('textbox', name='发送消息')
+    editor.fill('第一条')
+    editor.press('Enter')
+    expect(page.get_by_text('正在投递', exact=True)).to_be_visible()
+    editor.fill('后一条')
+    editor.press('Enter')
+    expect(page.locator('.chat-queue-text')).to_have_text('后一条')
+    body = next(call['params'] for call in state['calls'] if call['method'] == 'POST /events')
+    state['result_status'] = 'completed'
+    for kind, payload in [('user.message', {'text': '第一条', 'submission_id': body['submission_id']}),
+                          ('task.finished', {'status': 'completed'})]:
+        state['records'].append({'workspace_key': 'workspace-key', 'session_id': 'session-1', 'task_id': 'task-1',
+                                 'type': kind, 'sequence': len(state['records']) + 1, 'payload': payload})
+    route, event_id = state.pop('pending_submit')
+    route.fulfill(json={'code': 0, 'data': {'event_id': event_id}})
+    expect(page.locator('.chat-user')).to_have_count(2, timeout=10000)
+    methods = [call['method'] for call in state['calls']]
+    assert methods.count('POST /events') == 2
+    assert methods.index('session.get_history', methods.index('POST /events')) < len(methods) - 1
+    expect(editor).to_have_value('')
 
 
 def test_stream_tools_cancel_and_history_reload(page):
@@ -158,7 +254,7 @@ def test_rpc_error_preserves_editable_draft(page):
     editor = page.get_by_role('textbox', name='发送消息')
     editor.fill('保留输入')
     page.get_by_role('button', name='发送', exact=True).click()
-    expect(page.get_by_role('alert')).to_contain_text('工作区不可用')
+    expect(page.get_by_role('alert')).to_contain_text('请检查请求')
     expect(editor).to_have_value('保留输入')
     expect(editor).to_be_enabled()
 
@@ -170,7 +266,7 @@ def test_pending_send_is_immediate_editable_and_reconciles_once(page, event_befo
     editor.fill('立即显示的问题')
     editor.press('Enter')
     expect(page.locator('.chat-user')).to_have_text('你立即显示的问题')
-    expect(page.get_by_text('正在执行', exact=True)).to_be_visible()
+    expect(page.get_by_text('正在投递', exact=True)).to_be_visible()
     expect(page.get_by_text('正在思考中', exact=True)).to_be_visible()
     expect(page.get_by_role('button', name='排队发送', exact=True)).not_to_be_visible()
     expect(page.get_by_role('button', name='停止执行', exact=True)).to_be_enabled()
@@ -178,11 +274,11 @@ def test_pending_send_is_immediate_editable_and_reconciles_once(page, event_befo
     expect(editor).to_have_value('')
     expect(editor).to_be_enabled()
     editor.fill('正在编辑下一条')
-    assert len([call for call in state['calls'] if call['method'] == 'session.submit']) == 1
-    socket, request_id = state['pending_submit']
+    assert len([call for call in state['calls'] if call['method'] == 'POST /events']) == 1
+    route, event_id = state.pop('pending_submit')
     if event_before_response:
         emit('user.message', {'text': '立即显示的问题'})
-    socket.send(json.dumps({'jsonrpc': '2.0', 'id': request_id, 'result': {'task_id': 'task-1'}}))
+    route.fulfill(json={'code': 0, 'data': {'event_id': event_id}})
     expect(page.get_by_role('button', name='停止执行', exact=True)).to_be_enabled()
     if not event_before_response:
         emit('user.message', {'text': '立即显示的问题'})
@@ -203,9 +299,9 @@ def test_pending_send_rejection_restores_both_submitted_message_and_new_draft(pa
     editor.press('Enter')
     expect(page.locator('.chat-user')).to_have_count(1)
     editor.fill('新草稿')
-    socket, request_id = state['pending_submit']
-    socket.send(json.dumps({'jsonrpc': '2.0', 'id': request_id, 'error': {'code': -32000, 'message': '工作区不可用'}}))
-    expect(page.get_by_role('alert')).to_contain_text('工作区不可用')
+    route, event_id = state.pop('pending_submit')
+    route.fulfill(status=400, json={'code': 100001, 'data': None})
+    expect(page.get_by_role('alert')).to_contain_text('请检查请求')
     expect(editor).to_have_value('需要重试的问题\n新草稿')
     expect(editor).to_be_enabled()
     expect(page.locator('.chat-user')).to_have_count(0)
@@ -225,8 +321,8 @@ def test_thinking_placeholder_is_immediate_and_replaced_by_first_response(page, 
     placeholder = page.get_by_text('正在思考中', exact=True)
     expect(placeholder).to_be_visible()
     expect(editor).to_be_enabled()
-    socket, request_id = state['pending_submit']
-    socket.send(json.dumps({'jsonrpc': '2.0', 'id': request_id, 'result': {'task_id': 'task-1'}}))
+    route, event_id = state.pop('pending_submit')
+    route.fulfill(json={'code': 0, 'data': {'event_id': event_id}})
     expect(placeholder).to_be_visible()
     emit(kind, payload)
     expect(placeholder).to_have_count(0)
@@ -245,8 +341,8 @@ def test_stop_during_submit_cancels_when_task_is_accepted(page):
     expect(stop).to_be_enabled()
     stop.click()
     assert not any(call['method'] == 'session.cancel' for call in state['calls'])
-    socket, request_id = state['pending_submit']
-    socket.send(json.dumps({'jsonrpc': '2.0', 'id': request_id, 'result': {'task_id': 'task-1'}}))
+    route, event_id = state.pop('pending_submit')
+    route.fulfill(json={'code': 0, 'data': {'event_id': event_id}})
     expect(stop).to_have_count(0)
     cancel = [call for call in state['calls'] if call['method'] == 'session.cancel']
     assert len(cancel) == 1
@@ -262,9 +358,9 @@ def test_first_prompt_title_updates_before_acceptance_and_reverts_on_rejection(p
     editor.press('Enter')
     expect(page.locator('.chat-conversation-heading h2')).to_have_text('即时会话标题')
     expect(page.locator('.chat-session')).to_have_text('即时会话标题')
-    socket, request_id = state['pending_submit']
-    socket.send(json.dumps({'jsonrpc': '2.0', 'id': request_id, 'error': {'code': -32000, 'message': '暂时不可用'}}))
-    expect(page.get_by_role('alert')).to_contain_text('暂时不可用')
+    route, event_id = state.pop('pending_submit')
+    route.fulfill(status=400, json={'code': 100001, 'data': None})
+    expect(page.get_by_role('alert')).to_contain_text('请检查请求')
     expect(page.locator('.chat-conversation-heading h2')).to_have_text('')
     expect(page.locator('.chat-conversation-heading h2')).to_have_attribute('title', '新会话')
     expect(editor).to_have_value('即时会话标题')
@@ -334,11 +430,11 @@ def test_disconnect_does_not_resubmit_and_manual_retry_reuses_id(page):
     page.get_by_role('button', name='发送', exact=True).click()
     expect(page.get_by_role('button', name='重试发送')).to_be_visible()
     expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=10000)
-    calls = [call for call in state['calls'] if call['method'] == 'session.submit']
+    calls = [call for call in state['calls'] if call['method'] == 'POST /events']
     assert len(calls) == 1
     page.get_by_role('button', name='重试发送').click()
     expect(page.get_by_role('textbox', name='发送消息')).to_have_value('')
-    calls = [call for call in state['calls'] if call['method'] == 'session.submit']
+    calls = [call for call in state['calls'] if call['method'] == 'POST /events']
     assert len(calls) == 2
     assert calls[0]['params']['submission_id'] == calls[1]['params']['submission_id']
 
@@ -419,7 +515,7 @@ def test_enter_queues_messages_and_dispatches_in_order_after_finish(page):
     editor = page.get_by_role('textbox', name='发送消息')
     editor.fill('下一条消息')
     editor.press('Enter')
-    assert not any(call['method'] == 'session.submit' for call in state['calls'])
+    assert not any(call['method'] == 'POST /events' for call in state['calls'])
     expect(editor).to_have_value('')
     expect(page.locator('.chat-queue-text')).to_have_text('下一条消息')
     editor.fill('第三条消息')
@@ -428,12 +524,12 @@ def test_enter_queues_messages_and_dispatches_in_order_after_finish(page):
     emit('task.finished', {'status': 'completed'}, task_id='task-0')
     expect(page.locator('.chat-user')).to_have_text('你下一条消息')
     expect(page.locator('.chat-queue li')).to_have_count(1)
-    assert len([call for call in state['calls'] if call['method'] == 'session.submit']) == 1
+    assert len([call for call in state['calls'] if call['method'] == 'POST /events']) == 1
     emit('task.finished', {'status': 'completed'})
     expect(page.locator('.chat-user').last).to_have_text('你第三条消息')
     expect(page.locator('.chat-queue')).to_have_count(0)
-    submissions = [call['params'] for call in state['calls'] if call['method'] == 'session.submit']
-    assert [item['prompt'] for item in submissions] == ['下一条消息', '第三条消息']
+    submissions = [call['params'] for call in state['calls'] if call['method'] == 'POST /events']
+    assert [item['content'] for item in submissions] == ['下一条消息', '第三条消息']
     assert len({item['submission_id'] for item in submissions}) == 2
     emit('task.finished', {'status': 'completed'}, task_id='task-2')
     expect(page.get_by_role('button', name='停止执行')).to_have_count(0)
@@ -484,8 +580,8 @@ def test_created_session_is_listed_and_first_prompt_updates_title(page):
     expect(selected).to_contain_text('新会话的首条问题')
     group = selected.locator('xpath=../..').locator('.session-group-title span')
     expect(group).to_have_text('今天')
-    socket, request_id = state['pending_submit']
-    socket.send(json.dumps({'jsonrpc': '2.0', 'id': request_id, 'result': {'task_id': 'task-1'}}))
+    route, event_id = state.pop('pending_submit')
+    route.fulfill(json={'code': 0, 'data': {'event_id': event_id}})
     expect(group).to_have_text('今天')
     expect(page.locator('.chat-conversation-heading h2')).to_have_text('新会话的首条问题')
 
@@ -499,10 +595,10 @@ def test_enter_shift_enter_and_ime_composition(page):
     editor.press('a')
     expect(editor).to_have_value('第一行\na')
     editor.dispatch_event('keydown', {'key': 'Enter', 'isComposing': True})
-    assert not any(call['method'] == 'session.submit' for call in state['calls'])
+    assert not any(call['method'] == 'POST /events' for call in state['calls'])
     editor.press('Enter')
     expect(editor).to_have_value('')
-    assert len([call for call in state['calls'] if call['method'] == 'session.submit']) == 1
+    assert len([call for call in state['calls'] if call['method'] == 'POST /events']) == 1
 
 
 def test_switch_and_creation_reuse_socket_and_do_not_reload_list(page):
@@ -692,17 +788,17 @@ def test_queue_during_preparation_is_editable_and_stop_pauses_dispatch(page):
     expect(editor).to_have_value('第二条')
     expect(page.locator('.chat-queue-text')).to_have_text('第三条')
     page.get_by_role('button', name='停止执行').click()
-    socket, request_id = state['pending_submit']
-    socket.send(json.dumps({'jsonrpc': '2.0', 'id': request_id, 'result': {'task_id': 'task-1'}}))
+    route, event_id = state.pop('pending_submit')
+    route.fulfill(json={'code': 0, 'data': {'event_id': event_id}})
     expect(page.get_by_role('button', name='停止执行')).to_have_count(0)
     expect(page.get_by_text('待发送 · 1 · 已暂停', exact=True)).to_be_visible()
-    assert len([call for call in state['calls'] if call['method'] == 'session.submit']) == 1
+    assert len([call for call in state['calls'] if call['method'] == 'POST /events']) == 1
     page.get_by_role('button', name='继续队列').click()
     expect(page.locator('.chat-user').last).to_have_text('你第三条')
     expect(editor).to_have_value('第二条')
     page.get_by_role('button', name='停止执行').click()
-    socket, request_id = state['pending_submit']
-    socket.send(json.dumps({'jsonrpc': '2.0', 'id': request_id, 'result': {'task_id': 'task-2'}}))
+    route, event_id = state.pop('pending_submit')
+    route.fulfill(json={'code': 0, 'data': {'event_id': event_id}})
     expect(page.get_by_role('button', name='停止执行')).to_have_count(0)
 
 
@@ -723,13 +819,13 @@ def test_queue_is_protected_on_navigation_and_can_be_discarded(page):
     emit('task.finished', {'status': 'completed'})
     expect(page.get_by_role('button', name='停止执行')).to_have_count(0)
     expect(page.locator('.chat-queue li')).to_have_count(1)
-    assert not any(call['method'] == 'session.submit' for call in state['calls'])
+    assert not any(call['method'] == 'POST /events' for call in state['calls'])
     dialog.get_by_role('button', name='放弃', exact=True).click()
     follow_link(page, '对话')
     expect(editor).to_have_value('')
     expect(page.locator('.chat-queue')).to_have_count(0)
     emit('task.finished', {'status': 'completed'})
-    assert not any(call['method'] == 'session.submit' for call in state['calls'])
+    assert not any(call['method'] == 'POST /events' for call in state['calls'])
 
 
 def test_queue_failure_restores_message_and_pauses_remaining_queue(page):
@@ -741,10 +837,10 @@ def test_queue_failure_restores_message_and_pauses_remaining_queue(page):
         editor.press('Enter')
     editor.fill('继续编辑的草稿')
     emit('task.finished', {'status': 'completed'})
-    expect(page.get_by_role('alert')).to_contain_text('工作区不可用')
+    expect(page.get_by_role('alert')).to_contain_text('请检查请求')
     expect(editor).to_have_value('需要恢复\n继续编辑的草稿')
     expect(page.get_by_text('待发送 · 1 · 已暂停', exact=True)).to_be_visible()
-    assert len([call for call in state['calls'] if call['method'] == 'session.submit']) == 1
+    assert len([call for call in state['calls'] if call['method'] == 'POST /events']) == 1
     page.get_by_role('button', name='删除待发送消息 1', exact=True).click()
     expect(page.locator('.chat-queue')).to_have_count(0)
 
@@ -773,7 +869,7 @@ def test_steer_uses_active_task_and_applied_event_reconciles_once(page, event_be
     assert call['params']['task_id'] == 'task-1'
     assert call['params']['prompt'] == '换一个方向'
     assert call['params']['submission_id']
-    assert not any(call['method'] == 'session.submit' for call in state['calls'])
+    assert not any(call['method'] == 'POST /events' for call in state['calls'])
 
 
 @pytest.mark.parametrize('status', ['not_running', 'already_cancelling'])
@@ -786,7 +882,7 @@ def test_rejected_steer_restores_draft_without_creating_another_task(page, statu
     expect(editor).to_have_value('迟到的引导')
     expect(page.get_by_role('alert')).to_contain_text('消息已恢复')
     expect(page.locator('.chat-user')).to_have_count(0)
-    assert not any(call['method'] == 'session.submit' for call in state['calls'])
+    assert not any(call['method'] == 'POST /events' for call in state['calls'])
 
 
 def test_steer_disconnection_never_replays_automatically_and_retry_reuses_id(page):
@@ -804,7 +900,7 @@ def test_steer_disconnection_never_replays_automatically_and_retry_reuses_id(pag
     calls = [call for call in state['calls'] if call['method'] == 'session.steer']
     assert len(calls) == 2
     assert calls[0]['params'] == calls[1]['params']
-    assert not any(call['method'] == 'session.submit' for call in state['calls'])
+    assert not any(call['method'] == 'POST /events' for call in state['calls'])
 
 
 def test_unapplied_steer_is_marked_when_task_stops(page):
@@ -926,6 +1022,8 @@ def test_ai_title_is_background_and_full_title_time_are_available_on_hover(page)
     expect(page.get_by_role('button', name='停止执行')).to_be_visible()
     expect(editor).to_have_value('')
     expect(page.locator('.chat-conversation-heading h2')).to_have_text('整理项目文档')
+    # Title generation starts after the event is linked to a real task, not on the optimistic echo.
+    expect(page.get_by_text('正在执行', exact=True)).to_be_visible()
     socket, request_id = state['pending_title']
     socket.send(json.dumps({'jsonrpc': '2.0', 'id': request_id, 'result': {'title': title}}))
     expect(page.locator('.chat-conversation-heading h2')).to_have_text(title)
@@ -1021,7 +1119,7 @@ def test_message_copy_keeps_raw_markdown_and_does_not_submit_or_scroll(page):
     page.get_by_role('button', name='复制回答', exact=True).click()
     expect(page.get_by_role('button', name='已复制回答', exact=True)).to_be_visible()
     assert page.evaluate('navigator.clipboard.readText()').replace('\r\n', '\n') == answer
-    assert not any(call['method'] in {'session.submit', 'session.steer'} for call in state['calls'])
+    assert not any(call['method'] in {'POST /events', 'session.steer'} for call in state['calls'])
 
 
 @pytest.mark.parametrize('previous_success', [False, True])

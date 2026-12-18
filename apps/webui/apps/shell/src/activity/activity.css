@@ -247,21 +247,8 @@
   width: 100%;
 }
 
-.activity-form textarea,
 .activity-note textarea {
   resize: vertical;
-}
-
-.activity-form-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.activity-priority-field {
-  min-width: 150px;
 }
 
 .activity-form label > span:has(input[type='checkbox']) {

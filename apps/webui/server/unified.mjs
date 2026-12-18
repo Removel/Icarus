@@ -241,7 +241,7 @@ export function createUnifiedApi(env, origin) {
           method: req.method,
           path: relativePath,
           params: new URL(req.url, expected).searchParams,
-          readBody: () => jsonBody(req, 16384),
+          readBody: () => jsonBody(req, route === 'POST /events' ? 256 * 1024 : 16384),
           event:
             eventEndpoint &&
             ((path, method = 'GET', body) =>

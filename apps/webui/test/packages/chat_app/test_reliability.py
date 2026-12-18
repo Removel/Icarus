@@ -81,7 +81,7 @@ def test_rejected_submission_does_not_promote_an_old_session(page):
     gateway(page, sessions=rows, reject=True)
     page.get_by_role('textbox', name='发送消息').fill('会被拒绝')
     page.get_by_role('button', name='发送', exact=True).click()
-    expect(page.get_by_role('alert')).to_contain_text('工作区不可用')
+    expect(page.get_by_role('alert')).to_contain_text('请检查请求')
     expect(page.locator('.chat-session')).to_have_text(['较新会话', '当前会话'])
 
 

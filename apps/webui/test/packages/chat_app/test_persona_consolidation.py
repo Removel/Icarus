@@ -28,7 +28,7 @@ def test_new_chat_requests_old_identity_without_waiting_or_showing_errors(page, 
     editor.fill('新会话消息')
     page.get_by_role('button', name='发送', exact=True).click()
     expect(page.get_by_role('button', name='停止执行')).to_be_visible()
-    assert any(call['method'] == 'session.submit' for call in state['calls'])
+    assert any(call['method'] == 'POST /events' for call in state['calls'])
     expect(page.get_by_role('alert')).to_have_count(0)
 
 

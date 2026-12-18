@@ -1,12 +1,12 @@
 import { ArrowLeft, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { WorkspaceLink } from '@icarus/ui';
-import { request, UnifiedError } from '../unifiedClient';
+import { request, unifiedRequest } from '../unifiedClient';
 import { message, ReadStatus, time, useRead } from './activityRead';
 import type { ServiceList } from './Services';
 
 export const feedPath = '#/activity/feed';
-export const sendPath = '#/activity/send';
+const chatModes = { urgent: '直接发送', normal: '后台执行' };
 
 const pageSize = 20;
 const deliveryStatus: Record<string, string> = {
@@ -46,9 +46,13 @@ type EventDetail = {
   event: {
     event_id: string;
     source: string;
+    identity_type?: 'service' | 'user';
     sender: string;
-    content: string;
-    priority: string;
+    kind?: 'chat' | 'observation';
+    content?: string;
+    priority: 'urgent' | 'normal';
+    workspace_key?: string;
+    session_id?: string;
     occurred_at: string;
   };
   delivery_status: string;
@@ -195,8 +199,9 @@ export function Feed({ initialSource = '' }: { initialSource?: string }) {
                   href={feedPath + '?id=' + item.event.event_id}
                 >
                   <span>
-                    <strong>{item.event.content}</strong>
+                    <strong>{item.event.kind === 'chat' ? '会话消息' : item.event.content}</strong>
                     <small className="activity-meta">
+                      {item.event.kind === 'chat' && <span>{chatModes[item.event.priority]}</span>}
                       <span className="activity-meta-source">{item.event.source}</span>
                       <span aria-hidden="true">·</span>
                       <span>{time(item.created_at)}</span>
@@ -233,13 +238,49 @@ export function Feed({ initialSource = '' }: { initialSource?: string }) {
   );
 }
 
-export function EventRecord({ id, queued }: { id: string; queued: boolean }) {
+function ChatSessionLink({ workspaceKey, sessionId }: { workspaceKey: string; sessionId: string }) {
+  const [workspace, setWorkspace] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    async function matchWorkspace() {
+      const session = await unifiedRequest('session', controller.signal);
+      if (!session || !('workspace' in session) || !session.signedIn || !session.workspace) return;
+      // SessionIdentity hashes the resolved path in the Agent host's native spelling.
+      const path = session.workspace;
+      const windows = /^[a-z]:[\\/]/i.test(path);
+      if (!windows && !path.startsWith('/')) return;
+      const native = windows ? path.replaceAll('/', '\\') : path;
+      const normalized = native.length > (windows ? 3 : 1) ? native.replace(/[\\/]+$/, '') : native;
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalized));
+      const key = Array.from(new Uint8Array(hash, 0, 8), (byte) =>
+        byte.toString(16).padStart(2, '0'),
+      ).join('');
+      if (!controller.signal.aborted && key === workspaceKey) setWorkspace(path);
+    }
+    void matchWorkspace().catch(() => {});
+    return () => controller.abort();
+  }, [workspaceKey]);
+  if (!workspace) return null;
+  return (
+    <WorkspaceLink
+      className="a-secondary"
+      href={'#/chat?' + new URLSearchParams({ workspace, session: sessionId })}
+    >
+      查看会话
+    </WorkspaceLink>
+  );
+}
+
+export function EventRecord({ id }: { id: string }) {
   const record = useRead<EventDetail>(`events/${id}`, '', 4000);
   const [deciding, setDeciding] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [submitted, setSubmitted] = useState('');
   const [note, setNote] = useState({ requestId: '', text: '' });
+  const event = record.data?.event;
   const result = record.data?.result;
+  const chat = event?.kind === 'chat';
+  const sessionId = chat ? event.session_id : result?.session_id;
   const approval = result?.approval_request;
   async function decide(decision: 'allow' | 'deny') {
     if (!approval || deciding) return;
@@ -284,34 +325,48 @@ export function EventRecord({ id, queued }: { id: string; queued: boolean }) {
           </div>
         )}
       </div>
-      {queued && (!record.data || record.data.delivery_status === 'pending') && (
-        <p className="activity-status-banner" role="status">
-          事件已入队，正在等待投递。
-        </p>
-      )}
-      {!record.data ? (
-        !(queued && record.error instanceof UnifiedError && record.error.code === 300001) && (
-          <ReadStatus {...record} />
-        )
+      {!record.data || !event ? (
+        <ReadStatus {...record} />
       ) : (
         <>
-          <section className="activity-card" aria-label="指令内容">
-            <h2 className="activity-card-title">事件内容</h2>
-            <p className="activity-content">{record.data.event.content}</p>
-          </section>
+          {chat ? (
+            <section className="activity-card a-row">
+              <div>
+                <h2 className="activity-card-title">会话消息</h2>
+                <p className="activity-content">{chatModes[event.priority]}</p>
+              </div>
+              {!record.error &&
+                !record.refreshing &&
+                event.source === 'webui' &&
+                event.identity_type === 'user' &&
+                event.workspace_key &&
+                sessionId && (
+                  <ChatSessionLink
+                    key={event.workspace_key}
+                    workspaceKey={event.workspace_key}
+                    sessionId={sessionId}
+                  />
+                )}
+            </section>
+          ) : (
+            <section className="activity-card" aria-label="事件内容">
+              <h2 className="activity-card-title">事件内容</h2>
+              <p className="activity-content">{event.content}</p>
+            </section>
+          )}
           <dl className="activity-details">
             <dt>来源</dt>
             <dd>
-              {record.data.event.source} · {record.data.event.sender}
+              {event.source} · {event.sender}
             </dd>
             <dt>发生时间</dt>
-            <dd>{time(record.data.event.occurred_at)}</dd>
+            <dd>{time(event.occurred_at)}</dd>
             <dt>优先级</dt>
             <dd>
               <span
-                className={`a-pill ${record.data.event.priority === 'urgent' ? 'a-pill-danger' : 'a-pill-muted'}`}
+                className={`a-pill ${event.priority === 'urgent' ? 'a-pill-danger' : 'a-pill-muted'}`}
               >
-                {record.data.event.priority === 'urgent' ? '紧急' : '普通'}
+                {event.priority === 'urgent' ? '紧急' : '普通'}
               </span>
             </dd>
             <dt>投递状态</dt>
@@ -324,10 +379,10 @@ export function EventRecord({ id, queued }: { id: string; queued: boolean }) {
                 <dd>{outcomes[result.outcome] ?? result.outcome}</dd>
               </>
             )}
-            {result?.session_id && (
+            {sessionId && (
               <>
                 <dt>会话 ID</dt>
-                <dd className="activity-mono">{result.session_id}</dd>
+                <dd className="activity-mono">{sessionId}</dd>
               </>
             )}
             {result?.task_id && (
@@ -397,74 +452,6 @@ export function EventRecord({ id, queued }: { id: string; queued: boolean }) {
           {feedback}
         </p>
       )}
-    </>
-  );
-}
-
-export function SubmitEvent({ onQueued }: { onQueued: (id: string) => void }) {
-  const [content, setContent] = useState('');
-  const [priority, setPriority] = useState('normal');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || !content.trim()) return;
-    setBusy(true);
-    setError('');
-    try {
-      const result = await request('events', AbortSignal.timeout(16000), { content, priority });
-      if (
-        !result ||
-        typeof result !== 'object' ||
-        !('event_id' in result) ||
-        typeof result.event_id !== 'string' ||
-        !idPattern.test(result.event_id)
-      )
-        throw new Error('Invalid event ID');
-      onQueued(result.event_id);
-    } catch (cause) {
-      setError(
-        cause instanceof UnifiedError && cause.code !== -1
-          ? cause.message
-          : '入队结果未确认，请先在动态中核对再重试。',
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <>
-      <h1>发送指令</h1>
-      <p className="a-subtitle">将异步指令提交至后台队列，提交后可实时追踪投递与处理状态。</p>
-      <form className="activity-form activity-card" onSubmit={submit}>
-        <label>
-          指令内容
-          <textarea
-            required
-            maxLength={3000}
-            rows={5}
-            placeholder="输入要交给后台处理的指令内容…"
-            value={content}
-            onChange={(event) => setContent(event.target.value)}
-          />
-        </label>
-        <div className="activity-form-footer">
-          <label className="activity-priority-field">
-            优先级
-            <span className="a-select">
-              <select value={priority} onChange={(event) => setPriority(event.target.value)}>
-                <option value="normal">普通</option>
-                <option value="urgent">紧急</option>
-              </select>
-              <ChevronDown size={15} aria-hidden="true" />
-            </span>
-          </label>
-          <button className="a-primary" disabled={busy || !content.trim()}>
-            {busy ? '正在提交…' : '发送'}
-          </button>
-        </div>
-      </form>
-      {error && <p role="alert">{error}</p>}
     </>
   );
 }

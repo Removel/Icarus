@@ -23,7 +23,13 @@ import {
 } from '@icarus/ui';
 import { accountChanged } from '@icarus/ui/gateway';
 import { memoryLinks, memoryPaths, memoryRoot, memorySection } from '@icarus/memory-app/navigation';
-import { readMemories, readMemoryDetail, unifiedRequest, writeMemory } from './unifiedClient';
+import {
+  readMemories,
+  readMemoryDetail,
+  request,
+  unifiedRequest,
+  writeMemory,
+} from './unifiedClient';
 import { useTheme } from './theme';
 import GlobalPanel, { type Panel } from './GlobalPanel';
 import Activity, { activityLinks } from './activity/Activity';
@@ -295,6 +301,7 @@ export default function App() {
           {(chatSide || visited.has('chat') || panel === '设置') && (
             <Suspense fallback={loading}>
               <ChatApp
+                requestEvent={request}
                 hash={paths.chat}
                 active={route === 'chat'}
                 theme={theme}

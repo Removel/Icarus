@@ -55,7 +55,9 @@ export class UnifiedError extends Error {
           ? 'Event 服务或审批代理尚未配置。'
           : 'Service Manage 尚未配置。';
       if (status === 404 && code === 300001) reason = '记录尚未可见或已不存在。';
-      if (status === 409 && code === 300002) reason = '该服务名称已被使用。';
+      if (status === 409 && code === 300002)
+        reason =
+          action === 'events' ? '提交标识已用于其他消息，请核对会话记录。' : '该服务名称已被使用。';
       if (action.startsWith('services') && code === 100007)
         reason = '当前 WebUI 凭据没有服务管理权限。';
       if (action.startsWith('services') && code === 100006 && status === 502)
