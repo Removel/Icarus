@@ -37,8 +37,8 @@ node --env-file=.env.local server/index.mjs
 | `ICARUS_WEBUI_USER` / `ICARUS_WEBUI_PASSWORD` | 配对设置的入口 Basic 账号密码；用户名不可含冒号 |
 | `ICARUS_SERVICE_MANAGER_ENDPOINT` | 新版 Service Manage，例如 `http://127.0.0.1:18090` |
 | `ICARUS_SERVICE_USER_KEY` | 后端初始化生成的 WebUI `USER_KEY` |
-| `ICARUS_EVENT_ENDPOINT` | Event 服务，例如 `http://127.0.0.1:18092` |
-| `ICARUS_AGENT_WORKSPACE` | 可选，Agent 主机上的绝对路径。WebUI 登录后用它打开没有指定工作区的新会话。 |
+| `ICARUS_EVENT_ENDPOINT` | 聊天发送必需的 Event 服务，例如 `http://127.0.0.1:18092`；未配置时不会退回直接 RPC 提交 |
+| `ICARUS_AGENT_WORKSPACE` | Agent 主机上已解析的绝对路径，与 Agent 启动配置一致，登录后自动打开。聊天只能投递到该 Agent 接受的工作区。 |
 | `ICARUS_AGENT_TARGET` / `ICARUS_MEMORY_TARGET` | 已注册的服务名，通常为 `agent` 和 `mem` |
 | `ICARUS_LOCAL_LOGIN_USERNAME` / `ICARUS_LOCAL_LOGIN_PASSWORD` | WebUI 本地账号，密码至少 16 字符，与服务 Key 分开 |
 | `ICARUS_MEMORY_WRITE` / `ICARUS_MEMORY_KNOWLEDGE_WRITE` | 设为 `1` 启用写入／知识文件写入，先配置好 icarus-mem 对应存储和 embedding |

@@ -42,9 +42,9 @@
 | 方法及路径 | 凭据 | 语义 |
 |---|---|---|
 | `POST /events` | `service_key` 或 `user_key` | 普通事件或用户指令，确认入队后返回 `event_id` |
-| `GET /events/:event_id` | `user_key` | 原始事件、投递状态、Agent 处理结果及时间 |
+| `GET /events/:event_id` | `user_key` | 事件记录、投递状态、Agent 处理结果及时间；聊天仅来源服务可查 |
 | `GET /events` | `user_key` | 按 `service_id`、`delivery_status`、`status` 筛选，返回 `items`、`total` |
-| `POST /events/result` | 投递目标的 `service_key` | 提交 Agent 结果快照，不改变投递状态 |
+| `POST /events/result` | 投递目标的 `service_key` | 提交 Agent 结果快照；聊天以任务回报确认投递，观测事件独立确认 |
 
 上报示例：
 
@@ -52,9 +52,22 @@
 {"sender":"传感器","content":"温度过高","priority":"normal","metadata":{"room":"A"}}
 ```
 
-`priority` 默认 `normal`，也支持 `urgent`。`user_id` 和 RFC 3339 格式的 `occurred_at` 可省略。`metadata` 为字符串键值对。来源和身份由后端确定。入队成功不代表落库或投递完成，立即查询可能暂时返回 `300001`。列表默认 `page=1&page_size=20`，每页最多 100 条。任一有效 `user_key` 都能跨服务查询。
+省略 `kind` 或指定 `observation` 时为观测事件，`priority` 默认 `normal`，也支持 `urgent`。`user_id` 和 RFC 3339 格式的 `occurred_at` 可省略。`metadata` 为字符串键值对。来源和身份由后端确定。观测事件异步入库，立即查询可能暂时返回 `300001`。列表默认 `page=1&page_size=20`，每页最多 100 条。观测事件可跨来源查询，不能携带会话参数。
 
-结果回调示例：
+WebUI 聊天示例（使用 `webui` 服务的 `user_key`）：
+
+```json
+{"kind":"chat","content":"继续分析","workspace_key":"a1b2c3d4e5f60718","session_id":"session-1","submission_id":"submit-1","request_options":{"web_search":false}}
+```
+
+- `workspace_key`、`session_id` 从 Agent 已有会话获取，`submission_id` 由客户端为每次新提交生成。聊天默认 `urgent`，显式 `normal` 仍使用指定会话。目标 Agent 必须开放用户控制。
+- `resources` 复用图片上传返回的 `resource_id`、`media_type` 对象数组，有图片时 `content` 可以为空。`request_options` 可包含 `web_search`、`deep_search`、`local_time`、`time_zone`，不传表示沿用 Agent 默认值。
+- 收到 `event_id` 表示已入队，不表示已完成。超时或未获发布确认时，用同一提交标识和原始请求重试。相同来源、工作区和会话中复用提交标识却改变请求，返回 `300002`。已标记投递失败的事件不会因重复提交自动重启。
+- 聊天记录仅来源服务可查，其他来源查询详情返回 `300001`，列表及计数不包含该记录。事件表只记录标识、请求指纹和状态，不留聊天正文、图片引用、请求选项或模型回复。完整消息从 Agent 的会话历史和实时流获取。
+
+聊天回调只接受目标会话的 `in_progress` 和 `completed`。任务建立后必须沿用同一 `task_id`；任务创建前失败可省略任务 ID。终态为 `replied` 或 `failed`。失败时仅保存 `cancelled`、`interrupted`、`task_timeout` 或统一的 `failed`，不记录原始错误与回复。
+
+观测事件结果回调示例：
 
 ```json
 {"event_id":"550e8400-e29b-41d4-a716-446655440000","status":"completed","outcome":"replied","summary":"已处理","draft_reply":"已收到告警"}
@@ -64,4 +77,4 @@
 
 ## 业务码
 
-`0` 成功；`100001` 参数不合法；`100002` 缺少参数；`100003` 请求体格式错误；`100006` 未认证；`100007` 无权限；`300001` 记录不存在；`300002` 服务或凭据冲突；`300003` 操作条件不满足；`900001` 内部错误；`900002` 暂不可用；`900003` 超时。
+`0` 成功；`100001` 参数不合法；`100002` 缺少参数；`100003` 请求体格式错误；`100006` 未认证；`100007` 无权限；`300001` 记录不存在；`300002` 服务、凭据或提交标识冲突；`300003` 操作条件不满足；`900001` 内部错误；`900002` 暂不可用；`900003` 超时。
