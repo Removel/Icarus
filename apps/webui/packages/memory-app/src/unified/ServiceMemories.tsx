@@ -1,0 +1,740 @@
+import { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  Box,
+  CalendarDays,
+  ChevronDown,
+  ChevronRight,
+  LayoutGrid,
+  List,
+  RefreshCw,
+  ScrollText,
+  Search,
+  X,
+} from 'lucide-react';
+import {
+  navigate,
+  returnToList,
+  Sheet,
+  Workspace,
+  WorkspaceLink,
+  type WorkspaceProps,
+} from '@icarus/ui';
+
+import ServiceEditor, { type Edit } from './ServiceEditor';
+import KnowledgeFileEditor from './KnowledgeFileEditor';
+import { AttributeLinks, KnowledgeBody } from './ServiceDetails';
+import ServiceGraph, { graphLink } from './ServiceGraph';
+import ServiceTrash, { DeleteMemory } from './ServiceTrash';
+import ServiceTopics from './ServiceTopics';
+import {
+  graphPath,
+  memoryGroups,
+  memoryRoot as root,
+  memorySection,
+  topicsPath,
+  trashPath,
+} from './navigation';
+
+const kinds = { event: '事件', rule: '规则', entity: '实体与属性', knowledge: '知识' };
+const icons = { event: CalendarDays, rule: ScrollText, entity: Box, knowledge: BookOpen };
+const tiers = { short: '短期', mid: '中期', long: '长期' };
+const searchModes = { keyword: '关键词搜索', vector: '语义搜索', hybrid: '混合搜索' };
+export type MemoryReader = (params: URLSearchParams, signal: AbortSignal) => Promise<unknown>;
+export type MemoryWriter = (body: object) => Promise<unknown>;
+export type Row = {
+  id: string;
+  kind: keyof typeof kinds;
+  tier: keyof typeof tiers;
+  status: 'active' | 'archived';
+  source: string;
+  title?: string;
+  text: string;
+  context?: string | null;
+  timeText?: string | null;
+  attribute?: boolean;
+  attrValue?: unknown;
+};
+type Page = {
+  writable: boolean;
+  knowledgeWritable: boolean;
+  items: Row[];
+  total: number;
+  limit: number;
+};
+
+function isRow(value: unknown): value is Row {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as Partial<Row>;
+  return (
+    typeof row.id === 'string' &&
+    !!row.id &&
+    typeof row.kind === 'string' &&
+    Object.hasOwn(kinds, row.kind) &&
+    typeof row.tier === 'string' &&
+    Object.hasOwn(tiers, row.tier) &&
+    ['active', 'archived'].includes(row.status ?? '') &&
+    typeof row.source === 'string' &&
+    typeof row.text === 'string' &&
+    (row.title === undefined || typeof row.title === 'string') &&
+    (row.context == null || typeof row.context === 'string')
+  );
+}
+function parsePage(value: unknown): Page {
+  const data = value as Partial<Page> | null;
+  if (
+    !data ||
+    !Array.isArray(data.items) ||
+    !data.items.every(isRow) ||
+    typeof data.total !== 'number' ||
+    !Number.isSafeInteger(data.total) ||
+    data.total < data.items.length ||
+    typeof data.limit !== 'number' ||
+    !Number.isSafeInteger(data.limit) ||
+    data.limit < 1
+  )
+    throw new Error('记忆服务返回的数据格式不正确。');
+  return {
+    writable: data.writable === true,
+    knowledgeWritable: data.knowledgeWritable === true,
+    items: data.items,
+    total: data.total,
+    limit: data.limit,
+  };
+}
+
+function useRead(read: MemoryReader, query: string) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ query?: string; page?: Page; error?: string }>({});
+  const [refreshing, setRefreshing] = useState(false);
+  function retry() {
+    setRefreshing(true);
+    setAttempt((n) => n + 1);
+  }
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setRefreshing(true);
+    // Skip a mount cancelled immediately by React StrictMode before issuing the request.
+    Promise.resolve()
+      .then(() => {
+        signal.throwIfAborted();
+        return read(new URLSearchParams(query), signal);
+      })
+      .then(parsePage)
+      .then((page) => {
+        if (!signal.aborted) {
+          setResult({ query, page });
+          setRefreshing(false);
+        }
+      })
+      .catch((error) => {
+        if (!signal.aborted) {
+          setResult({
+            query,
+            error:
+              error instanceof Error && !(error instanceof TypeError)
+                ? error.message
+                : '暂时无法连接记忆服务。',
+          });
+          setRefreshing(false);
+        }
+      });
+    return () => controller.abort();
+  }, [read, query, attempt]);
+  const current = result.query === query ? result : undefined;
+  return { page: current?.page, error: current?.error, refreshing, retry };
+}
+
+function label(row: Row) {
+  return row.kind === 'entity' ? (row.attribute ? '属性' : '实体') : kinds[row.kind];
+}
+type EditProps = { edit?: (value: Edit) => void; replaceKnowledge?: (row: Row) => void };
+type DetailProps = EditProps & {
+  read: MemoryReader;
+  readDetail: MemoryReader;
+  write: MemoryWriter;
+  remove?: (row: Row) => void;
+};
+function RecordDetail({
+  row,
+  edit,
+  replaceKnowledge,
+  read,
+  readDetail,
+  write,
+  remove,
+}: { row: Row } & DetailProps) {
+  const Icon = icons[row.kind];
+  return (
+    <>
+      <div className="a-memory-scroll">
+        <header className="a-profile">
+          <span className={`a-profile-mark a-cat-${row.kind}`}>
+            <Icon aria-hidden />
+          </span>
+          <div className="a-profile-head">
+            <div className="a-detail-pills">
+              <span className={`a-pill ${row.status === 'active' ? 'a-pill-ok' : 'a-pill-muted'}`}>
+                {row.status === 'active' ? '活跃' : '已归档'}
+              </span>
+              <span className="a-pill a-pill-muted">{label(row)}</span>
+              <span className="a-pill a-pill-muted">{tiers[row.tier]}</span>
+            </div>
+            <h2>{row.title || label(row)}</h2>
+          </div>
+        </header>
+        {row.context && (
+          <p className="a-condition">
+            <b>{row.kind === 'rule' ? '适用条件' : '事件时间'}</b>
+            {row.context}
+          </p>
+        )}
+        {row.kind === 'knowledge' && <p className="a-field-label">知识摘要</p>}
+        <p className="a-entry-content">
+          {row.kind === 'entity' && !row.attribute && row.text && '实体类型：'}
+          {row.text}
+        </p>
+        <dl className="a-detail-meta">
+          <div>
+            <dt>来源</dt>
+            <dd>{row.source || '未提供'}</dd>
+          </div>
+          <div>
+            <dt>ID</dt>
+            <dd>
+              <code className="a-mono-id">{row.id}</code>
+            </dd>
+          </div>
+        </dl>
+        <div className="a-row-actions a-detail-links">
+          <WorkspaceLink className="a-secondary" href={graphLink(row.id, 'memory', row.status)}>
+            {row.status === 'active' ? '查看关系图谱' : '查看演化链'}
+          </WorkspaceLink>
+        </div>
+        {row.kind === 'knowledge' && <KnowledgeBody row={row} readDetail={readDetail} />}
+        {row.kind === 'entity' && !row.attribute && (
+          <AttributeLinks
+            row={row}
+            read={read}
+            readDetail={readDetail}
+            write={write}
+            editable={!!edit && row.status === 'active'}
+          />
+        )}
+      </div>
+      {(edit || replaceKnowledge || remove) && (
+        <footer className="a-memory-actions">
+          <div className="a-row-actions">
+            {remove && (
+              <button className="a-secondary a-btn-subtle-danger" onClick={() => remove(row)}>
+                移至回收站
+              </button>
+            )}
+            {edit && row.kind !== 'knowledge' && (
+              <button className="a-secondary" onClick={() => edit({ action: 'status', row })}>
+                {row.status === 'active' ? '归档记忆' : '恢复记忆'}
+              </button>
+            )}
+          </div>
+          <div className="a-row-actions">
+            {edit && row.kind !== 'knowledge' && row.status === 'active' && (
+              <button className="a-primary" onClick={() => edit({ action: 'edit', row })}>
+                编辑记忆
+              </button>
+            )}
+            {replaceKnowledge && row.kind === 'knowledge' && row.status === 'active' && (
+              <button className="a-primary" onClick={() => replaceKnowledge(row)}>
+                替换知识文件
+              </button>
+            )}
+          </div>
+        </footer>
+      )}
+    </>
+  );
+}
+function Message({
+  error,
+  retry,
+  searching,
+}: {
+  error?: string;
+  retry: () => void;
+  searching?: boolean;
+}) {
+  return error ? (
+    <div className="a-note">
+      <p role="alert">{error}</p>
+      <button className="a-secondary" onClick={retry}>
+        重新读取
+      </button>
+    </div>
+  ) : (
+    <div
+      className="a-memory-skeleton"
+      role="status"
+      aria-label={searching ? '正在搜索服务端记忆' : '正在读取服务端记忆'}
+    >
+      <span className="visually-hidden">
+        {searching ? '正在搜索服务端记忆…' : '正在读取服务端记忆…'}
+      </span>
+      {Array.from({ length: 6 }, (_, index) => (
+        <div key={index} className="a-memory-skeleton-row" aria-hidden="true">
+          <span className="a-skel-icon" />
+          <span className="a-skel-lines">
+            <i style={{ width: `${38 + ((index * 17) % 34)}%` }} />
+            <i style={{ width: `${62 + ((index * 13) % 28)}%` }} />
+          </span>
+          <span className="a-skel-pill" />
+        </div>
+      ))}
+    </div>
+  );
+}
+function LinkedDetail({
+  id,
+  read,
+  status,
+  ...detail
+}: { id: string; status: string } & DetailProps) {
+  const result = useRead(read, new URLSearchParams({ id, status }).toString());
+  if (!result.page) return <Message {...result} />;
+  const row = result.page.items.find((item) => item.id === id);
+  return row ? (
+    <RecordDetail row={row} read={read} {...detail} />
+  ) : (
+    <p className="a-note" role="alert">
+      记忆不存在或不可见。
+    </p>
+  );
+}
+
+// Drawer changes reuse the list's batch detail. Filters keep the list mounted
+// while useRead cancels requests and hides results from the previous query.
+export default function ServiceMemories({
+  hash,
+  accountOpen,
+  read,
+  readDetail,
+  write,
+  ...workspace
+}: WorkspaceProps & {
+  read: MemoryReader;
+  readDetail: MemoryReader;
+  write: MemoryWriter;
+  accountOpen: boolean;
+}) {
+  const params = new URLSearchParams(hash.split('?')[1]);
+  const id = params.get('id');
+  params.delete('id');
+  const requestParams = new URLSearchParams(params);
+  if (!requestParams.has('q')) requestParams.delete('mode');
+  const query = requestParams.toString();
+  const path = hash.split('?')[0];
+  const graph = path === graphPath;
+  const topics = path === topicsPath;
+  const trash = path === trashPath;
+  const trashPage = params.get('page') ?? '1';
+  const section = memorySection(hash);
+  return (
+    <Workspace
+      {...workspace}
+      title="记忆导航"
+      sidebar={
+        <>
+          {memoryGroups.map(({ title, items }) => (
+            <div key={items[0].key}>
+              {title && <h3>{title}</h3>}
+              {items.map(({ key, href, name, icon: Icon }) => (
+                <WorkspaceLink
+                  key={key}
+                  current={section.key === key}
+                  href={href}
+                  onFollow={workspace.close}
+                >
+                  <Icon size={18} />
+                  {name}
+                </WorkspaceLink>
+              ))}
+            </div>
+          ))}
+        </>
+      }
+    >
+      {accountOpen ? (
+        <h1>{section.name}</h1>
+      ) : graph ? (
+        <ServiceGraph params={new URLSearchParams(hash.split('?')[1])} read={readDetail} />
+      ) : topics ? (
+        <ServiceTopics key={trashPage} page={trashPage} read={readDetail} write={write} />
+      ) : trash ? (
+        <ServiceTrash
+          key={`${params.get('section')}:${trashPage}`}
+          page={trashPage}
+          topics={params.get('section') === 'topics'}
+          read={read}
+          write={write}
+        />
+      ) : (
+        <ServiceList
+          query={query}
+          params={params}
+          title={section.name}
+          id={id}
+          read={read}
+          readDetail={readDetail}
+          write={write}
+        />
+      )}
+    </Workspace>
+  );
+}
+
+function ServiceList({
+  query,
+  params,
+  title,
+  id,
+  read,
+  readDetail,
+  write,
+}: {
+  query: string;
+  params: URLSearchParams;
+  title: string;
+  id: string | null;
+  read: MemoryReader;
+  readDetail: MemoryReader;
+  write: MemoryWriter;
+}) {
+  const result = useRead(read, query);
+  const { page } = result;
+  const current = Number(params.get('page') ?? 1);
+  const status = params.get('status') ?? 'active';
+  const keyword = params.get('q');
+  const searching = keyword !== null;
+  const mode = params.get('mode') ?? 'keyword';
+  const [draft, setDraft] = useState(keyword ?? '');
+  useEffect(() => {
+    setDraft(keyword ?? '');
+  }, [keyword]);
+  const [density, setDensity] = useState<'list' | 'grid'>(() => {
+    try {
+      return localStorage.getItem('icarus.memory.density') === 'grid' ? 'grid' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  const toggleDensity = (next: 'list' | 'grid') => {
+    setDensity(next);
+    try {
+      localStorage.setItem('icarus.memory.density', next);
+    } catch {
+      /* Session only. */
+    }
+  };
+  const [editing, setEditing] = useState<Edit>();
+  const [editingFile, setEditingFile] = useState<{ row?: Row }>();
+  const [deleting, setDeleting] = useState<Row>();
+  const edit = page?.writable ? setEditing : undefined;
+  const remove = page?.writable ? setDeleting : undefined;
+  const replaceKnowledge = page?.knowledgeWritable
+    ? (row: Row) => setEditingFile({ row })
+    : undefined;
+  const selected = page?.items.find((item) => item.id === id);
+  const list = params.size ? `${root}?${params}` : root;
+  function link(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (key !== 'id' && key !== 'mode') next.delete('page');
+    if (key === 'q') {
+      // Search can include archived items but cannot return archived items only.
+      if (value && status === 'archived') next.set('status', 'all');
+      if (!value && status === 'all') next.delete('status');
+    }
+    if (value) next.set(key, value);
+    else next.delete(key);
+    return next.size ? `${root}?${next}` : root;
+  }
+  function showSaved(key: string, nextStatus: Row['status']) {
+    setEditing(undefined);
+    setEditingFile(undefined);
+    const destination = new URLSearchParams({ status: nextStatus, id: key });
+    if (query === `status=${nextStatus}`) result.retry();
+    navigate(`${root}?${destination}`, !!id);
+  }
+  return (
+    <>
+      <div className="a-row">
+        <h1>{title}</h1>
+        <div className="a-row-actions">
+          <button
+            className="a-secondary"
+            disabled={result.refreshing || (!page && !result.error)}
+            onClick={result.retry}
+          >
+            <RefreshCw className={result.refreshing ? 'spinning' : undefined} aria-hidden />
+            刷新
+          </button>
+          {page?.knowledgeWritable && (
+            <button className="a-secondary" onClick={() => setEditingFile({})}>
+              上传知识文件
+            </button>
+          )}
+          {edit && (
+            <button className="a-primary" onClick={() => edit({ action: 'create' })}>
+              新增记忆
+            </button>
+          )}
+        </div>
+      </div>
+      {page && !edit && !page.knowledgeWritable && <small className="a-hint">当前为只读权限</small>}
+      <form
+        className="a-finder"
+        role="search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const term = draft.trim();
+          if (term === keyword) result.retry();
+          else if (term) navigate(link('q', term));
+        }}
+      >
+        <div className="a-search">
+          <Search aria-hidden />
+          <input
+            aria-label="搜索服务端记忆"
+            placeholder={mode === 'keyword' ? '输入关键词' : '输入想查找的内容'}
+            maxLength={512}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          {(draft || searching) && (
+            <button
+              type="button"
+              className="a-clear-query"
+              aria-label="清空搜索"
+              onClick={() => {
+                setDraft('');
+                if (searching) navigate(link('q', ''));
+              }}
+            >
+              <X aria-hidden />
+            </button>
+          )}
+        </div>
+        <div className="a-select">
+          <select
+            aria-label="搜索方式"
+            value={mode}
+            onChange={(event) =>
+              navigate(link('mode', event.target.value === 'keyword' ? '' : event.target.value))
+            }
+          >
+            {Object.entries(searchModes).map(([value, name]) => (
+              <option key={value} value={value}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden />
+        </div>
+        <button className="a-secondary" type="submit" disabled={!draft.trim()}>
+          搜索
+        </button>
+      </form>
+      <div className="a-finder a-service-filters">
+        {!params.has('view') && (
+          <div className="a-select">
+            <select
+              aria-label="记忆类型"
+              value={params.get('kind') ?? ''}
+              onChange={(e) => navigate(link('kind', e.target.value))}
+            >
+              <option value="">全部类型</option>
+              {Object.entries(kinds).map(([value, name]) => (
+                <option key={value} value={value}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown aria-hidden />
+          </div>
+        )}
+        <div className="a-select">
+          <select
+            aria-label="记忆层级"
+            value={params.get('tier') ?? ''}
+            onChange={(e) => navigate(link('tier', e.target.value))}
+          >
+            <option value="">全部层级</option>
+            {Object.entries(tiers).map(([value, name]) => (
+              <option key={value} value={value}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden />
+        </div>
+        <div className="a-select">
+          <select
+            aria-label="记忆状态"
+            value={status}
+            onChange={(e) => navigate(link('status', e.target.value))}
+          >
+            <option value="active">活跃</option>
+            {searching ? (
+              <option value="all">含归档</option>
+            ) : (
+              <option value="archived">已归档</option>
+            )}
+          </select>
+          <ChevronDown aria-hidden />
+        </div>
+      </div>
+      {!page ? (
+        <Message {...result} searching={searching} />
+      ) : (
+        <>
+          <div className="a-row a-service-bar">
+            <small role="status">
+              {searching
+                ? `显示 ${page.items.length} 条匹配记忆 · 最多 ${page.limit} 条`
+                : `共 ${page.total} 条 · 第 ${current} 页`}
+              {result.refreshing ? ' · 更新中…' : ''}
+            </small>
+            <div className="a-service-bar-controls">
+              <div className="a-density-switch" role="group" aria-label="记忆列表视图">
+                <button
+                  type="button"
+                  aria-pressed={density === 'list'}
+                  title="紧凑列表"
+                  aria-label="紧凑列表"
+                  onClick={() => toggleDensity('list')}
+                >
+                  <List aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={density === 'grid'}
+                  title="双列卡片"
+                  aria-label="双列卡片"
+                  onClick={() => toggleDensity('grid')}
+                >
+                  <LayoutGrid aria-hidden />
+                </button>
+              </div>
+              {!searching && (
+                <div className="a-service-pagination">
+                  <button
+                    className="a-secondary"
+                    disabled={current <= 1}
+                    onClick={() => navigate(link('page', String(current - 1)))}
+                  >
+                    上一页
+                  </button>
+                  <button
+                    className="a-secondary"
+                    disabled={current * page.limit >= page.total}
+                    onClick={() => navigate(link('page', String(current + 1)))}
+                  >
+                    下一页
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          {!page.items.length && (
+            <p className="a-note">
+              {searching
+                ? '没有匹配的服务端记忆。'
+                : page.total
+                  ? '本页已无记录。'
+                  : '没有符合条件的服务端记忆。'}
+            </p>
+          )}
+          <div
+            className={`a-memory-collection is-${density} ${result.refreshing ? 'is-refreshing' : ''}`}
+          >
+            {page.items.map((row) => {
+              const Icon = icons[row.kind];
+              const hideKind = params.has('kind') || params.get('view') === 'person';
+              const metaParts = [
+                ...(hideKind ? [] : [label(row)]),
+                tiers[row.tier],
+                ...(row.status === 'archived' || status === 'all'
+                  ? [row.status === 'active' ? '活跃' : '已归档']
+                  : []),
+              ];
+              return (
+                <WorkspaceLink
+                  key={row.id}
+                  href={link('id', row.id)}
+                  className={`a-item a-memory-row a-cat-${row.kind}`}
+                >
+                  <Icon aria-hidden />
+                  <span className="a-memory-copy">
+                    <strong>{row.title || Array.from(row.text).slice(0, 48).join('')}</strong>
+                    <span className="a-summary">
+                      {row.title ? row.text : row.context || row.source}
+                    </span>
+                    <small>{metaParts.join(' · ')}</small>
+                  </span>
+                  <ChevronRight className="a-memory-chevron" aria-hidden />
+                </WorkspaceLink>
+              );
+            })}
+          </div>
+          {editing && (
+            <ServiceEditor
+              initial={editing}
+              write={write}
+              read={read}
+              close={() => setEditing(undefined)}
+              saved={showSaved}
+            />
+          )}
+          {editingFile && (
+            <KnowledgeFileEditor
+              row={editingFile.row}
+              write={write}
+              readDetail={readDetail}
+              close={() => setEditingFile(undefined)}
+              saved={showSaved}
+            />
+          )}
+          {id && !editing && !editingFile && (
+            <Sheet
+              key={id}
+              drawer
+              title="记忆详情"
+              close={() => {
+                if (deleting?.id === id) {
+                  setDeleting(undefined);
+                  result.retry();
+                }
+                returnToList(list);
+              }}
+            >
+              {deleting?.id === id ? (
+                <DeleteMemory row={deleting} write={write} cancel={() => setDeleting(undefined)} />
+              ) : selected ? (
+                <RecordDetail
+                  row={selected}
+                  {...{ edit, replaceKnowledge, read, readDetail, write, remove }}
+                />
+              ) : searching ? (
+                <p role="alert">该记忆不在当前搜索结果中。</p>
+              ) : (
+                <LinkedDetail
+                  id={id}
+                  status={status}
+                  {...{ edit, replaceKnowledge, read, readDetail, write, remove }}
+                />
+              )}
+            </Sheet>
+          )}
+        </>
+      )}
+    </>
+  );
+}

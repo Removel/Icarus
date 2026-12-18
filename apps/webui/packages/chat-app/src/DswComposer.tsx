@@ -1,19 +1,28 @@
 // dswui Composer / ComposerToolbar presentation, using Icarus's controlled draft.
 import { useLayoutEffect, useRef, useState } from 'react';
+import { FolderOpen } from 'lucide-react';
 import type useChatSession from './useChatSession';
 import { IconArrowUp, IconPaperclip, IconPencil, IconStop, IconTrash } from './dswui/Icons';
 import { AnimatedToggleIcon } from './dswui/AnimatedToggleIcon';
 import { imageTypes } from './imageResources';
 import ChatImageInputs from './ChatImageInputs';
 
+function fitDraft(node: HTMLTextAreaElement) {
+  if (!node.clientWidth) return;
+  node.style.height = 'auto';
+  if (node.value) node.style.height = `${node.scrollHeight}px`;
+}
+
 export default function DswComposer({
   chat,
   enterToSend,
   onConnect,
+  onTopics,
 }: {
   chat: ReturnType<typeof useChatSession>;
   enterToSend: boolean;
   onConnect: () => void;
+  onTopics: () => void;
 }) {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -24,11 +33,21 @@ export default function DswComposer({
   const hasInput = Boolean(draft.trim() || chat.attachments.images.length);
   const attachmentDisabled = busy || unknown || loading;
   useLayoutEffect(() => {
+    if (textarea.current) fitDraft(textarea.current);
+  }, [draft]);
+  // A sidebar toggle or width preference can reflow an unchanged draft.
+  useLayoutEffect(() => {
     const node = textarea.current;
     if (!node) return;
-    node.style.height = 'auto';
-    node.style.height = `${Math.min(336, Math.max(60, node.scrollHeight))}px`;
-  }, [draft]);
+    let width = node.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (node.clientWidth === width) return;
+      width = node.clientWidth;
+      fitDraft(node);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const send = () => {
     if (!connected) onConnect();
     else void chat.send();
@@ -140,7 +159,7 @@ export default function DswComposer({
             ref={textarea}
             aria-label="发送消息"
             value={draft}
-            rows={2}
+            rows={1}
             placeholder="给 Icarus 发送消息"
             onChange={(event) => setDraft(event.target.value)}
             onFocus={() => setFocused(true)}
@@ -191,6 +210,17 @@ export default function DswComposer({
             >
               <AnimatedToggleIcon kind="search" enabled={chat.webSearch} />
               自动联网
+            </button>
+            <button
+              className="pill chat-topic"
+              type="button"
+              onClick={onTopics}
+              aria-label="会话主题"
+              aria-haspopup="dialog"
+              title="会话主题：未分类"
+            >
+              <FolderOpen aria-hidden />
+              未分类
             </button>
             <div className="composer-actions">
               {unknown ? (

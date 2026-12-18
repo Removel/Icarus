@@ -61,7 +61,7 @@ def test_failed_workspace_connection_does_not_enter_history(page):
             }))
         socket.on_message(receive)
 
-    page.route_web_socket('**/rpc', reject_workspace)
+    page.route_web_socket('**/api/unified/agent/rpc', reject_workspace)
     modal = workspace_settings(page)
     modal.get_by_role('textbox', name='工作区路径', exact=True).fill('/tmp/missing')
     modal.get_by_role('button', name='连接工作区', exact=True).click()

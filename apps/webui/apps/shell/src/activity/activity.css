@@ -1,0 +1,382 @@
+.activity-page > h1 {
+  margin-block: 0 6px;
+}
+
+.activity-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-block: 20px 14px;
+}
+
+.activity-controls label,
+.activity-form label,
+.activity-note {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--body);
+}
+
+.activity-controls label > span:first-child {
+  font-size: 12.5px;
+  color: var(--soft);
+}
+
+.activity-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-block: 4px 12px;
+}
+
+.activity-bar p[role='status'] {
+  margin: 0;
+  font-size: 13px;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-list {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+  display: grid;
+  gap: 10px;
+}
+
+.activity-list .a-item {
+  margin-bottom: 0;
+}
+
+.activity-list .a-item strong {
+  overflow-wrap: anywhere;
+}
+
+.a-shell .activity-service-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 18px;
+}
+
+.a-shell .activity-service-item > .activity-service-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.activity-service-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-service-copy small {
+  font-size: 12.5px;
+  color: var(--soft);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a-shell .activity-service-item > .a-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
+
+.activity-service-item > svg:last-child {
+  flex: none;
+}
+
+.activity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  white-space: normal;
+  overflow: visible;
+  font-size: 12.5px;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-meta-source {
+  color: var(--body);
+  font-weight: 500;
+}
+
+.activity-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.activity-detail-head {
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+
+.activity-id {
+  margin: 4px 0 0;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  color: var(--soft);
+  word-break: break-all;
+}
+
+.activity-status-banner {
+  padding: 11px 14px;
+  margin-block: 12px;
+  border-radius: 11px;
+  border: 1px solid var(--edge);
+  background: var(--wash-subtle);
+  color: var(--body);
+  font-size: 13.5px;
+}
+
+.activity-card {
+  padding: 18px 20px;
+  margin-block: 14px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-xs);
+}
+
+.activity-card-title {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--soft);
+}
+
+.activity-content {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.activity-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 12px 24px;
+  padding: 18px 22px;
+  margin-block: 16px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-xs);
+  font-size: 14px;
+  align-items: center;
+}
+
+.activity-details dt {
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 72px;
+}
+
+.activity-details dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-mono {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--body);
+}
+
+.activity-approval {
+  display: grid;
+  gap: 12px;
+  padding: 20px 22px;
+  margin-block: 18px;
+  border: 1px solid var(--tint-border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--tint) 55%, var(--elevated));
+}
+
+.activity-approval h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.activity-approval > p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--body);
+}
+
+.activity-draft-box {
+  padding: 12px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--elevated);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.activity-form {
+  display: grid;
+  gap: 16px;
+  margin-block: 18px;
+}
+
+.activity-form label:first-child,
+.activity-note {
+  width: 100%;
+}
+
+.activity-form textarea,
+.activity-note textarea {
+  resize: vertical;
+}
+
+.activity-form-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.activity-priority-field {
+  min-width: 150px;
+}
+
+.activity-form label > span:has(input[type='checkbox']) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  cursor: pointer;
+}
+
+.activity-page a.a-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  background: var(--rose);
+  color: var(--on-rose);
+  border-radius: 10px;
+  min-height: 38px;
+  padding: 7px 16px;
+  font-weight: 600;
+}
+
+.activity-page a.a-primary:hover {
+  background: var(--rose-hover);
+  color: var(--on-rose);
+}
+
+.activity-service-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.activity-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-block: 16px 24px;
+}
+
+.activity-section-heading {
+  margin: 24px 0 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.activity-capabilities {
+  display: grid;
+  gap: 10px;
+}
+
+.activity-capability {
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+
+.activity-capability summary {
+  padding: 13px 16px;
+  cursor: pointer;
+  font-size: 14.5px;
+  color: var(--text);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.activity-capability summary::-webkit-details-marker {
+  display: none;
+}
+
+.activity-capability summary::after {
+  content: '展开';
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--soft);
+}
+
+.activity-capability[open] summary::after {
+  content: '收起';
+}
+
+.activity-capability[open] summary {
+  border-bottom: 1px solid var(--edge);
+  background: var(--wash-subtle);
+}
+
+.activity-capability-body {
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.activity-capability-body p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--body);
+}
+
+.activity-page pre {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: var(--wash-subtle);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow: auto;
+}

@@ -5,6 +5,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps ./apps
 COPY packages ./packages
 COPY tsconfig.json ./
+COPY server ./server
 RUN pnpm install --frozen-lockfile && pnpm build
 
 FROM node:22-bookworm-slim

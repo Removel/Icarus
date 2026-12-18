@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { serviceFailure } from '@icarus/ui';
 import {
   imageTypes,
+  imageResourcesPath,
   imageUrl,
   maxImageBytes,
   parseImageResources,
@@ -50,10 +51,12 @@ export default function useImageInputs() {
           image.id === id ? { ...image, error: undefined, progress: 0 } : image,
         ),
       );
-      request.open(item.file ? 'POST' : 'GET', item.file ? '/resources' : item.preview);
+      request.open(item.file ? 'POST' : 'GET', item.file ? imageResourcesPath : item.preview);
       request.timeout = 60000;
-      if (item.file) request.setRequestHeader('Content-Type', item.file.type);
-      else request.responseType = 'blob';
+      if (item.file) {
+        request.setRequestHeader('Content-Type', item.file.type);
+        request.setRequestHeader('X-Icarus-WebUI', '1');
+      } else request.responseType = 'blob';
       request.upload.onprogress = (event) => {
         if (event.lengthComputable)
           update((items) =>

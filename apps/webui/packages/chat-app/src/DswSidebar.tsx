@@ -1,11 +1,9 @@
 // dswui Sidebar/Header/SessionItem/Footer markup adapted to Gateway sessions.
-import { useEffect, useRef, useState } from 'react';
-import { BrandMark } from '@icarus/ui';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type useChatSession from './useChatSession';
 import type { Session } from './gateway';
 import useChatPreference from './useChatPreference';
-import { BookOpen, Brain, Download, Pencil, Pin, Users } from 'lucide-react';
-import type { ManagementPage } from './ChatSettings';
+import { Download, Pencil, Pin, FolderOpen } from 'lucide-react';
 import ChatDialog from './ChatDialog';
 import { sessionTime, sortSessions } from './sessionActivity';
 import {
@@ -16,10 +14,10 @@ import {
   IconMultiSelect,
   IconNewChat,
   IconSearch,
-  IconSettings,
-  IconSidebar,
   IconTrash,
 } from './dswui/Icons';
+
+const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
 
 export const titleOf = (session: Session) => {
   if (session.title) return session.title;
@@ -67,38 +65,30 @@ export default function DswSidebar({
   chat,
   open,
   narrow,
-  active,
   onToggle,
   onNewChat,
   onSearch,
-  onSettings,
+  footer,
+  onTopics,
   onDelete,
   onExport,
-  managementPage,
-  managementPaths,
-  onOpenManagement,
 }: {
   chat: ReturnType<typeof useChatSession>;
   open: boolean;
   narrow: boolean;
-  active: boolean;
   onToggle: (value: boolean) => void;
   onNewChat: () => void;
   onSearch: () => void;
-  onSettings: () => void;
+  footer: ReactNode;
+  onTopics: () => void;
   onDelete: (sessions: Session[]) => void;
   onExport: (session: Session) => void;
-  managementPage?: ManagementPage;
-  managementPaths: Record<ManagementPage, string>;
-  onOpenManagement: (page: ManagementPage) => void;
 }) {
   const list = useRef<HTMLElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const [menu, setMenu] = useState('');
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const menuTrigger = useRef<HTMLElement | null>(null);
-  const collapsedTrigger = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
   const [pins, setPins] = useChatPreference<Record<string, string[]>>('icarus.chat.pins', {});
   const pinned = pins[chat.workspace] ?? [];
   const groups = groupSessions(chat.sessions, pinned);
@@ -146,18 +136,13 @@ export default function DswSidebar({
     if (!titleDraft.trim() || (await chat.renameSession(renaming, titleDraft))) setRenaming('');
   };
   useEffect(() => {
-    if (!active || !open) return;
+    if (!open) return;
     list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
-  }, [active, open, chat.sessionId, chat.sessions.length]);
+  }, [open, chat.sessionId, chat.sessions.length]);
   useEffect(() => {
     if (narrow && open) sidebar.current?.querySelector<HTMLButtonElement>('button')?.focus();
-    else if (restoreFocus.current) {
-      collapsedTrigger.current?.focus();
-      restoreFocus.current = false;
-    }
   }, [narrow, open]);
   function close() {
-    restoreFocus.current = true;
     onToggle(false);
   }
   function popup(id: string, trigger: HTMLButtonElement) {
@@ -165,10 +150,7 @@ export default function DswSidebar({
     const rect = trigger.getBoundingClientRect();
     setPosition({
       left: Math.max(8, Math.min(rect.left, innerWidth - 190)),
-      top:
-        id === 'profile'
-          ? Math.max(8, rect.top - 188)
-          : Math.max(8, Math.min(rect.bottom + 4, innerHeight - 200)),
+      top: Math.max(8, Math.min(rect.bottom + 4, innerHeight - 222)),
     });
     setMenu(id);
   }
@@ -190,7 +172,7 @@ export default function DswSidebar({
         ref={sidebar}
         className={`sidebar chat-sessions ${open ? '' : 'collapsed'}`}
         aria-label="会话管理"
-        inert={!open || !active}
+        inert={!open}
         onKeyDown={(event) => {
           if (!narrow || !open) return;
           if (event.key === 'Escape') {
@@ -213,40 +195,11 @@ export default function DswSidebar({
         }}
       >
         <div className="sidebar-top">
-          <div className="brand-row">
-            <button
-              className="brand"
-              onClick={() => {
-                exitMulti();
-                onNewChat();
-              }}
-              title="返回主页"
-              aria-label="返回主页"
-            >
-              <BrandMark size={24} />
-              <img className="icarus-wordmark" src="/icarus-wordmark.svg" alt="Icarus" />
+          {narrow && (
+            <button className="icon-btn" onClick={close} aria-label="收起会话列表">
+              <IconClose />
             </button>
-            <div className="brand-actions">
-              {!multi && (
-                <button
-                  className="icon-btn"
-                  onClick={onSearch}
-                  title="搜索对话 Ctrl K"
-                  aria-label="搜索对话"
-                >
-                  <IconSearch />
-                </button>
-              )}
-              <button
-                className="icon-btn"
-                onClick={close}
-                title="收起边栏"
-                aria-label="收起会话列表"
-              >
-                <IconSidebar width={16} height={16} />
-              </button>
-            </div>
-          </div>
+          )}
           {multi ? (
             <div className="session-batch-bar">
               <span className="count">
@@ -259,8 +212,27 @@ export default function DswSidebar({
           ) : (
             <button className="new-chat" onClick={onNewChat} disabled={busy} aria-label="新建会话">
               <IconNewChat width={16} height={16} />
-              <span>开启新对话</span>
+              <span>新建会话</span>
             </button>
+          )}
+          {!multi && (
+            <>
+              <button
+                className="chat-find"
+                onClick={onSearch}
+                aria-label="搜索对话"
+                aria-keyshortcuts="Control+k Meta+k"
+                title={`搜索对话 ${searchShortcut}`}
+              >
+                <IconSearch />
+                搜索会话
+                {!narrow && <kbd aria-hidden>{searchShortcut}</kbd>}
+              </button>
+              <button className="chat-find" onClick={onTopics}>
+                <FolderOpen size={17} />
+                按主题浏览
+              </button>
+            </>
           )}
         </div>
         <div className={`session-region ${!chat.sessions.length ? 'empty' : ''}`}>
@@ -305,7 +277,7 @@ export default function DswSidebar({
                 </div>
                 {sessions.map((session) => (
                   <div
-                    className={`session-item ${!managementPage && chat.sessionId === session.session_id ? 'active' : ''} ${renaming === session.session_id ? 'is-renaming' : ''}`}
+                    className={`session-item ${chat.sessionId === session.session_id ? 'active' : ''} ${renaming === session.session_id ? 'is-renaming' : ''}`}
                     key={session.session_id}
                     title={titleOf(session)}
                   >
@@ -360,9 +332,11 @@ export default function DswSidebar({
                         {titleOf(session)}
                       </button>
                     )}
-                    {!multi && pinned.includes(session.session_id) && (
-                      <Pin className="pin-dot" size={12} aria-label="已置顶" />
-                    )}
+                    {!multi &&
+                      renaming !== session.session_id &&
+                      pinned.includes(session.session_id) && (
+                        <Pin className="pin-dot" size={12} aria-label="已置顶" />
+                      )}
                     {!multi && (
                       <span className="row-actions">
                         <button
@@ -418,58 +392,9 @@ export default function DswSidebar({
             </button>
           </div>
         ) : (
-          <div className="sidebar-foot">
-            <button
-              className="profile-trigger"
-              onClick={(event) => popup('profile', event.currentTarget)}
-              aria-label="账户菜单"
-              aria-haspopup="menu"
-              aria-expanded={menu === 'profile'}
-            >
-              <span className="avatar">I</span>
-              <span className="who" title={chat.workspace || 'Icarus'}>
-                {chat.workspace.split(/[\\/]/).filter(Boolean).pop() || 'Icarus'}
-              </span>
-              <IconMore className="profile-more" />
-            </button>
-          </div>
+          footer
         )}
       </aside>
-      {!open && (
-        <div className="collapsed-nav">
-          <button
-            className="collapsed-brand"
-            onClick={onNewChat}
-            title="返回主页"
-            aria-label="返回主页"
-          >
-            <BrandMark size={27} />
-          </button>
-          <div className="collapsed-actions">
-            <button
-              ref={collapsedTrigger}
-              className="icon-btn"
-              onClick={() => onToggle(true)}
-              title="打开边栏"
-              aria-label={narrow ? '打开会话列表' : '展开会话列表'}
-            >
-              <IconSidebar />
-            </button>
-            <button className="icon-btn" onClick={onSearch} title="搜索对话" aria-label="搜索对话">
-              <IconSearch />
-            </button>
-            <button
-              className="icon-btn"
-              onClick={onNewChat}
-              title="开启新对话"
-              aria-label="新建会话"
-              disabled={busy}
-            >
-              <IconNewChat width={16} height={16} />
-            </button>
-          </div>
-        </div>
-      )}
       {open && narrow && <div className="side-mask mobile-only" onClick={close} />}
       {menu && (
         <>
@@ -505,47 +430,7 @@ export default function DswSidebar({
               }
             }}
           >
-            {menu === 'profile' ? (
-              <>
-                {(
-                  [
-                    { id: 'knowledge', label: '知识库', icon: BookOpen },
-                    { id: 'memory', label: '记忆', icon: Brain },
-                    { id: 'people', label: '人物', icon: Users },
-                  ] as const
-                ).map((item, index) => (
-                  <a
-                    key={item.id}
-                    role="menuitem"
-                    autoFocus={index === 0}
-                    href={managementPaths[item.id]}
-                    aria-current={managementPage === item.id ? 'page' : undefined}
-                    onClick={(event) => {
-                      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-                      event.preventDefault();
-                      closeMenu();
-                      if (narrow) close();
-                      onOpenManagement(item.id);
-                    }}
-                  >
-                    <item.icon size={16} />
-                    {item.label}
-                  </a>
-                ))}
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    closeMenu();
-                    if (narrow) close();
-                    requestAnimationFrame(onSettings);
-                  }}
-                  aria-label="打开设置"
-                >
-                  <IconSettings />
-                  系统设置
-                </button>
-              </>
-            ) : menuSession ? (
+            {menuSession ? (
               <>
                 <button
                   role="menuitem"

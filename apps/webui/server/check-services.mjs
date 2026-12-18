@@ -3,89 +3,68 @@ const env = process.env;
 async function httpCheck(name, endpoint, path, headers, valid) {
   const response = await fetch(new URL(path, endpoint), {
     headers,
+    redirect: 'error',
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
   if (!valid(await response.json())) throw new Error(`${name}: unexpected response shape`);
   return name;
 }
-async function gatewayCheck() {
-  const endpoint = new URL('/rpc', env.ICARUS_GATEWAY_ENDPOINT || 'http://127.0.0.1:8765');
-  endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(endpoint);
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => finish(new Error('Gateway: timeout')), 5000);
-    const finish = (error) => {
-      // Node 22 may emit another error synchronously from close() after a
-      // failed handshake. Guard cleanup as well as Promise settlement.
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) reject(error);
-      else resolve('Gateway');
-      if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)
-        socket.close();
-    };
-    socket.addEventListener('open', () =>
-      socket.send(
-        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'runtime.get_status', params: {} }),
-      ),
-    );
-    socket.addEventListener('error', () => finish(new Error('Gateway: connection failed')));
-    socket.addEventListener('close', () => finish(new Error('Gateway: connection closed')));
-    socket.addEventListener('message', (event) => {
-      try {
-        const response = JSON.parse(String(event.data));
-        if (response.id === 1)
-          finish(
-            response.result?.status === 'ready' ? null : new Error('Gateway: runtime not ready'),
-          );
-      } catch {
-        finish(new Error('Gateway: invalid JSON-RPC'));
-      }
-    });
-  });
+function unifiedCheck(name, endpoint, path, valid) {
+  if (!endpoint || !env.ICARUS_SERVICE_USER_KEY) throw new Error('not configured');
+  return httpCheck(
+    name,
+    endpoint,
+    path,
+    { Authorization: `Bearer ${env.ICARUS_SERVICE_USER_KEY}` },
+    (body) => body.code === 0 && valid(body.data),
+  );
 }
+
 const checks = [
   [
-    'rela',
+    'Service Manage',
     () =>
-      httpCheck(
-        'rela',
-        env.ICARUS_RELATIONSHIP_ENDPOINT || 'http://127.0.0.1:8767',
-        '/v1/persons?limit=1',
-        env.RELA_MEM_API_TOKEN ? { Authorization: `Bearer ${env.RELA_MEM_API_TOKEN}` } : {},
-        (body) => Array.isArray(body.items),
+      unifiedCheck('Service Manage', env.ICARUS_SERVICE_MANAGER_ENDPOINT, '/services', (data) =>
+        Array.isArray(data?.items),
       ),
   ],
   [
-    'Mem0',
+    'Event',
     () =>
-      httpCheck(
-        'Mem0',
-        env.ICARUS_MEM0_ENDPOINT || 'http://127.0.0.1:8888',
-        '/memories?show_expired=true&top_k=1',
-        env.ICARUS_MEM0_API_KEY ? { 'X-API-Key': env.ICARUS_MEM0_API_KEY } : {},
-        (body) => Array.isArray(body.results),
+      unifiedCheck('Event', env.ICARUS_EVENT_ENDPOINT, '/events?page=1&page_size=1', (data) =>
+        Array.isArray(data?.items),
       ),
   ],
   [
-    'OpenKB',
-    () =>
-      httpCheck(
-        'OpenKB',
-        env.ICARUS_OPENKB_ENDPOINT || 'http://127.0.0.1:7566',
-        '/api/v1/kbs',
-        env.ICARUS_OPENKB_API_TOKEN
-          ? { Authorization: `Bearer ${env.ICARUS_OPENKB_API_TOKEN}` }
-          : {},
-        (body) => Array.isArray(body.knowledge_bases),
-      ),
+    'Memory',
+    () => {
+      if (!env.ICARUS_MEMORY_TARGET) throw new Error('not configured');
+      return unifiedCheck(
+        'Memory',
+        env.ICARUS_SERVICE_MANAGER_ENDPOINT,
+        `/proxy/${encodeURIComponent(env.ICARUS_MEMORY_TARGET)}/api/domain/memories?status=active&page=1&limit=1`,
+        (data) => Array.isArray(data?.items),
+      );
+    },
   ],
-  ['Gateway', gatewayCheck],
+  [
+    'Agent',
+    () => {
+      if (!env.ICARUS_AGENT_TARGET) throw new Error('not configured');
+      return unifiedCheck('Agent', env.ICARUS_SERVICE_MANAGER_ENDPOINT, '/services', (data) =>
+        data?.items?.some(
+          (service) =>
+            service.service_name === env.ICARUS_AGENT_TARGET &&
+            service.enabled &&
+            service.online &&
+            service.allow_user_control,
+        ),
+      );
+    },
+  ],
 ];
-const results = await Promise.allSettled(checks.map(([, check]) => check()));
+const results = await Promise.allSettled(checks.map(async ([, check]) => check()));
 for (const [index, result] of results.entries()) {
   if (result.status === 'fulfilled') console.log(`${checks[index][0]}: ready`);
   else {

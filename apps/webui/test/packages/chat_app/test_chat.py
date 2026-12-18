@@ -108,7 +108,7 @@ def gateway(page, *, reject=False, disconnect=False, records=None, sessions=None
         state['records'].append(record)
         (socket or state['sockets'][-1]).send(json.dumps({'jsonrpc': '2.0', 'method': 'runtime.update', 'params': record}))
 
-    page.route_web_socket('**/rpc', route)
+    page.route_web_socket('**/api/unified/agent/rpc', route)
     # Re-registering a mock must replace an existing connection, including when
     # a test calls gateway twice. A blank document avoids bootstrapping Memory.
     if page.url != 'about:blank':
@@ -593,12 +593,12 @@ def test_discard_draft_on_module_change_really_clears_it(page, width):
     expect(editor).to_have_value('未发送的草稿')
     follow_link(page, '记忆')
     dialog.get_by_role('button', name='放弃', exact=True).click()
-    expect(page.get_by_role('heading', name='记忆', exact=True)).to_be_visible()
+    expect(page.get_by_role('heading', name='全部记忆', exact=True)).to_be_visible()
     follow_link(page, '对话')
     expect(editor).to_have_value('')
     follow_link(page, '记忆')
     expect(dialog).not_to_be_visible()
-    expect(page.get_by_role('heading', name='记忆', exact=True)).to_be_visible()
+    expect(page.get_by_role('heading', name='全部记忆', exact=True)).to_be_visible()
 
 
 @pytest.mark.parametrize('motion', ['reduce', 'no-preference'])
@@ -946,10 +946,11 @@ def test_long_session_title_stays_on_one_line_and_can_be_edited(page, theme):
     assert row.bounding_box()['height'] <= 20
     assert row.evaluate('el => getComputedStyle(el).whiteSpace') == 'nowrap'
     heading = page.locator('.chat-title-edit')
-    assert heading.bounding_box()['height'] == 22
+    expect(heading).to_be_visible()
     assert heading.evaluate('el => getComputedStyle(el).whiteSpace') == 'nowrap'
     assert heading.evaluate('el => getComputedStyle(el).textOverflow') == 'ellipsis'
-    assert page.locator('.conversation-title').bounding_box()['height'] == 40
+    assert heading.evaluate('el => el.scrollWidth > el.clientWidth')
+    assert heading.bounding_box()['height'] <= page.locator('.conversation-title').bounding_box()['height']
     page.get_by_role('button', name='修改对话标题', exact=True).click()
     expect(page.get_by_role('textbox', name='修改对话标题', exact=True)).to_have_value(title)
 

@@ -25,7 +25,7 @@ def uploads(page, *, fail_once=False):
                 route.fulfill(json=RESOURCE)
         else:
             route.fulfill(content_type='image/png', body=PNG)
-    page.route('**/resources*', handle)
+    page.route('**/api/unified/agent/resources*', handle)
     return calls
 
 
@@ -230,7 +230,7 @@ def test_queued_image_dispatch_keeps_next_draft_image(page):
 def test_removed_inflight_upload_cannot_restore_draft_or_submit(page):
     state, _ = gateway(page)
     pending = []
-    page.route('**/resources', lambda route: pending.append(route))
+    page.route('**/api/unified/agent/resources', lambda route: pending.append(route))
     page.locator('input[type=file]').set_input_files({'name': 'waiting.png', 'mimeType': 'image/png', 'buffer': PNG})
     expect(page.locator('.chat-image-input')).to_have_count(1)
     expect(page.get_by_role('button', name='发送', exact=True)).to_be_disabled()
@@ -250,7 +250,7 @@ def test_image_only_draft_protects_navigation_and_broken_history_is_readable(pag
     page.get_by_role('button', name='继续编辑', exact=True).click()
     expect(page.locator('.chat-image-input')).to_have_count(1)
     page.get_by_role('button', name='移除图片 1').click()
-    page.route('**/resources*', lambda route: route.fulfill(status=404))
+    page.route('**/api/unified/agent/resources*', lambda route: route.fulfill(status=404))
     records = [{'workspace_key': 'workspace-key', 'session_id': 'session-1', 'task_id': 'old-task',
                 'type': 'user.message', 'payload': {'text': '', 'resources': [ASSET]}, 'sequence': 1}]
     gateway(page, records=records)
@@ -270,7 +270,7 @@ def test_extreme_image_ratios_keep_a_readable_thumbnail_above_text(page, width, 
         canvas.getContext('2d').fillRect(0, 0, width, height);
         return canvas.toDataURL('image/png').split(',')[1];
     }''', [width, height]))
-    page.route('**/resources*', lambda route: route.fulfill(json=RESOURCE) if route.request.method == 'POST' else route.fulfill(content_type='image/png', body=sample))
+    page.route('**/api/unified/agent/resources*', lambda route: route.fulfill(json=RESOURCE) if route.request.method == 'POST' else route.fulfill(content_type='image/png', body=sample))
     page.locator('input[type=file]').set_input_files({'name': 'long.png', 'mimeType': 'image/png', 'buffer': sample})
     expect(page.locator('.chat-image-input').get_by_role('status')).to_have_text('已上传')
     page.get_by_role('textbox', name='发送消息').fill('图片说明')
@@ -305,7 +305,7 @@ def test_large_image_preview_and_message_fit_viewport(page, width):
             route.fulfill(json=RESOURCE)
         else:
             route.fulfill(content_type='image/png', body=sample)
-    page.route('**/resources*', handle)
+    page.route('**/api/unified/agent/resources*', handle)
     page.locator('input[type=file]').set_input_files({'name': 'sample.png', 'mimeType': 'image/png', 'buffer': sample})
     expect(page.locator('.chat-image-input').get_by_role('status')).to_have_text('已上传')
     page.screenshot(path=f'test-results/image-input-{width}.png', full_page=True)

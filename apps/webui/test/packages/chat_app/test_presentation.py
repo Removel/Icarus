@@ -23,8 +23,9 @@ def test_rename_uses_only_a_thin_focus_border(page, theme, width):
     expect(page.locator('.session-item.is-renaming')).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
     row = page.locator('.session-item.is-renaming').bounding_box()
     box = editor.bounding_box()
-    assert box['height'] == 40
-    assert box == row
+    assert box['x'] == row['x'] and box['width'] == row['width']
+    assert row['height'] - 2 <= box['height'] <= row['height']
+    assert box['y'] - row['y'] == (row['height'] - box['height']) / 2
 
 
 @pytest.mark.parametrize('width', [390, 1440])

@@ -1,9 +1,7 @@
 import os
-import json
 from pathlib import Path
 
 import pytest
-from test.mem0_service import fake_mem0
 
 pytest_plugins = ["test.ci"]
 
@@ -50,34 +48,6 @@ def blank_page(browser, request):
 def page(blank_page):
     """An isolated page; callers register mocks before the first navigation."""
     return blank_page
-
-
-@pytest.fixture
-def app_page(blank_page):
-    """Cross-workspace tests can visit Memory without loading it during setup."""
-    page = blank_page
-    def memory_context(socket):
-        def receive(raw):
-            request = json.loads(raw)
-            if request['method'] == 'memory.get_context':
-                workspace = request.get('params', {}).get('workspace_path')
-                result = {'user_id': 'configured-user', 'agent_id': 'icarus', 'run_id': 'global'}
-                if workspace:
-                    result.update(run_id='workspace:1234567890abcdef', workspace_path=workspace)
-                socket.send(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}))
-        socket.on_message(receive)
-    page.route_web_socket('**/rpc', memory_context)
-    page.mem0_rows = fake_mem0(page)
-    return page
-
-
-@pytest.fixture
-def memory_page(app_page):
-    page = app_page
-    page.goto('/#/memory/all', wait_until="domcontentloaded")
-    page.get_by_role("heading", name="记忆", exact=True).wait_for()
-    page.locator('.memory-entry').first.wait_for()
-    return page
 
 
 @pytest.hookimpl(hookwrapper=True)

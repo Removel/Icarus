@@ -1,6 +1,7 @@
 export type ImageResource = { resource_id: string; media_type: string };
 export const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const maxImageBytes = 20 * 1024 * 1024;
+export const imageResourcesPath = '/api/unified/agent/resources';
 
 export function imageBoxStyle(aspect: number) {
   const ratio = Math.max(0.25, Math.min(4, aspect));
@@ -29,5 +30,5 @@ export function imageUrl(image: ImageResource, workspace = '', session = '') {
     params.set('workspace_path', workspace);
     params.set('session_id', session);
   }
-  return '/resources?' + params;
+  return imageResourcesPath + '?' + params;
 }

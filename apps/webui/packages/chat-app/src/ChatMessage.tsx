@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { BrandMark } from '@icarus/ui';
 import ChatContent from './ChatContent';
 import ChatMessageActions from './ChatMessageActions';
 import type { ChatItem } from './updates';
@@ -38,9 +39,14 @@ export default memo(function ChatMessage({
       className={`msg ${item.kind === 'user' ? 'msg-user' : 'msg-ai'} chat-message chat-${item.kind}`}
       data-live={(item.kind === 'assistant' && item.live) || undefined}
     >
-      <strong className="dsw-sr-only">
-        {item.kind === 'user' ? '你' : item.kind === 'error' ? '执行失败' : 'Icarus'}
-      </strong>
+      {item.kind === 'assistant' ? (
+        <strong className="chat-author">
+          <BrandMark size={20} />
+          Icarus
+        </strong>
+      ) : (
+        <strong className="dsw-sr-only">{item.kind === 'user' ? '你' : '执行失败'}</strong>
+      )}
       {item.kind === 'user' ? (
         <>
           {item.resources?.length ? (

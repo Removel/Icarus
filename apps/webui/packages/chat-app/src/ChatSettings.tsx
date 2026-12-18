@@ -4,16 +4,13 @@ import { IconClose, IconFile, IconMonitor, IconMoon, IconSettings, IconSun } fro
 import ChatDialog from './ChatDialog';
 import ChatServerSettings from './ChatServerSettings';
 import type { Gateway } from './gateway';
-import { Bot, SlidersHorizontal } from 'lucide-react';
+import { Bell, Bot, LockKeyhole, Palette, SlidersHorizontal, Wrench } from 'lucide-react';
 import { Select } from '@icarus/ui';
 
 export type ChatTheme = 'light' | 'dark' | 'system';
-export type ManagementPage = 'memory' | 'knowledge' | 'people';
 export type ChatSettingsProps = {
   theme: ChatTheme;
   onThemeChange: (theme: ChatTheme) => void;
-  managementPaths: Record<ManagementPage, string>;
-  onOpenManagement: (page: ManagementPage) => void;
 };
 
 export default function ChatSettings({
@@ -51,7 +48,12 @@ export default function ChatSettings({
     { id: 'workspace', label: '工作区', icon: IconFile },
     { id: 'agent', label: 'Agent 与工具', icon: Bot },
     { id: 'models', label: '模型配置', icon: SlidersHorizontal },
+    { id: 'personal', label: '个性化', icon: Palette, preview: '自定义称呼和回复偏好' },
+    { id: 'notifications', label: '通知', icon: Bell, preview: '任务完成提醒和平台通知' },
+    { id: 'privacy', label: '隐私与数据', icon: LockKeyhole, preview: '数据导出和保留期限设置' },
+    { id: 'advanced', label: '高级', icon: Wrench, preview: '客户端诊断和实验功能' },
   ];
+  const preview = items.find((item) => item.id === tab)?.preview;
   return (
     <ChatDialog open={open} label="设置" onClose={onClose}>
       <div className="dialog settings-dialog">
@@ -67,6 +69,7 @@ export default function ChatSettings({
               {items.map((item) => (
                 <button
                   key={item.id}
+                  aria-pressed={tab === item.id}
                   className={tab === item.id ? 'on' : ''}
                   onClick={() => setTab(item.id)}
                 >
@@ -129,20 +132,23 @@ export default function ChatSettings({
                       }))}
                     />
                   </label>
-                  <label className="setting-row">
-                    <span className="txt">深度检索（多页）</span>
-                    <input
-                      type="checkbox"
-                      aria-label="深度检索（多页）"
-                      checked={deepSearch}
-                      onChange={(event) => setDeepSearch(event.target.checked)}
-                    />
-                  </label>
-                  <p className="search-cost">
-                    开启联网后按问题需要检索，问候、改写和计算等直接回答。实际检索时默认 2
-                    条查询、最多 3 页；深度模式最多 5 条查询、6 页。按 $0.75/1000 次成功请求估算，约
-                    $0.00375/轮或 $0.006–0.00825/轮，另计模型费用。失败、空结果与超时不计检索费。
-                  </p>
+                  <div className="setting-group-with-note">
+                    <label className="setting-row">
+                      <span className="txt">深度检索（多页）</span>
+                      <input
+                        type="checkbox"
+                        aria-label="深度检索（多页）"
+                        checked={deepSearch}
+                        onChange={(event) => setDeepSearch(event.target.checked)}
+                      />
+                    </label>
+                    <p className="search-cost settings-subnote">
+                      开启联网后按问题需要检索，问候、改写和计算等直接回答。实际检索时默认 2
+                      条查询、最多 3 页；深度模式最多 5 条查询、6 页。按 $0.75/1000
+                      次成功请求估算，约 $0.00375/轮或
+                      $0.006–0.00825/轮，另计模型费用。失败、空结果与超时不计检索费。
+                    </p>
+                  </div>
                   <label className="setting-row">
                     <span className="txt">宽版对话</span>
                     <input
@@ -153,6 +159,12 @@ export default function ChatSettings({
                     />
                   </label>
                 </>
+              )}
+              {preview && (
+                <div className="settings-preview-card">
+                  <span className="settings-preview-badge">暂未接入</span>
+                  <p>{preview}尚未接入。</p>
+                </div>
               )}
               {tab === 'workspace' && connectionForm}
               {(tab === 'agent' || tab === 'models') && (

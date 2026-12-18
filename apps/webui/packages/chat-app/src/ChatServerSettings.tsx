@@ -235,26 +235,28 @@ export default function ChatServerSettings({ gateway, tab }: { gateway?: Gateway
             {draft.model_settings.map((model, index) => (
               <fieldset className="settings-model-card" key={index}>
                 <legend>模型 {index + 1}</legend>
-                <label className="field">
-                  名称
-                  <input
-                    type="text"
-                    aria-label={`模型 ${index + 1} 名称`}
-                    required
-                    value={model.name}
-                    onChange={(event) => patchModel(index, { name: event.target.value })}
-                  />
-                </label>
-                <label className="field">
-                  模型 ID
-                  <input
-                    type="text"
-                    aria-label={`模型 ${index + 1} ID`}
-                    required
-                    value={model.model_name}
-                    onChange={(event) => patchModel(index, { model_name: event.target.value })}
-                  />
-                </label>
+                <div className="settings-field-pair">
+                  <label className="field">
+                    名称
+                    <input
+                      type="text"
+                      aria-label={`模型 ${index + 1} 名称`}
+                      required
+                      value={model.name}
+                      onChange={(event) => patchModel(index, { name: event.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    模型 ID
+                    <input
+                      type="text"
+                      aria-label={`模型 ${index + 1} ID`}
+                      required
+                      value={model.model_name}
+                      onChange={(event) => patchModel(index, { model_name: event.target.value })}
+                    />
+                  </label>
+                </div>
                 {numberField(`模型 ${index + 1} 上下文窗口`, model.context_window, (value) =>
                   patchModel(index, { context_window: value }),
                 )}
@@ -267,27 +269,29 @@ export default function ChatServerSettings({ gateway, tab }: { gateway?: Gateway
                   (value) => patchModel(index, { temperature: value }),
                   { min: 0, max: 2, step: 0.1 },
                 )}
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  disabled={
-                    draft.model_settings.length === 1 ||
-                    Object.values(draft.model_roles).includes(model.name)
-                  }
-                  title={
-                    Object.values(draft.model_roles).includes(model.name)
-                      ? '请先将使用此模型的角色切换到其他模型'
-                      : undefined
-                  }
-                  onClick={() =>
-                    setDraft({
-                      ...draft,
-                      model_settings: draft.model_settings.filter((_, i) => i !== index),
-                    })
-                  }
-                >
-                  移除模型
-                </button>
+                <div className="settings-model-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={
+                      draft.model_settings.length === 1 ||
+                      Object.values(draft.model_roles).includes(model.name)
+                    }
+                    title={
+                      Object.values(draft.model_roles).includes(model.name)
+                        ? '请先将使用此模型的角色切换到其他模型'
+                        : undefined
+                    }
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        model_settings: draft.model_settings.filter((_, i) => i !== index),
+                      })
+                    }
+                  >
+                    移除模型
+                  </button>
+                </div>
               </fieldset>
             ))}
             <button
@@ -316,7 +320,7 @@ export default function ChatServerSettings({ gateway, tab }: { gateway?: Gateway
         </>
       )}
       {message && (
-        <p className="settings-section-hint" role="status">
+        <p className="settings-status-banner" role="status">
           {message}
         </p>
       )}
