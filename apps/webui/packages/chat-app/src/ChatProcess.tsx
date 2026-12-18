@@ -49,23 +49,32 @@ export default function ChatProcess({
   useLayoutEffect(() => {
     if (active) grow();
   }, [entries, active, grow]);
+  const open =
+    disclosures[disclosureKey] ??
+    Boolean(!loading && (running || entries.some((entry) => entry.live)));
   return (
     <details
-      open={
-        disclosures[disclosureKey] ??
-        Boolean(!loading && (running || entries.some((entry) => entry.live)))
-      }
+      open={open}
       className={`think chat-process ${running ? 'thinking' : ''}`}
       data-live={entries.some((entry) => entry.live) || undefined}
       onToggle={(event) => {
         if (event.target !== event.currentTarget) return;
-        onDisclosure(disclosureKey, event.currentTarget.open);
-        followedTop.current = viewport.current?.scrollTop ?? 0;
-        if (running) scrollLatest();
-        else if (viewport.current) viewport.current.scrollTop = 0;
+        const expanded = event.currentTarget.open;
+        if (running) {
+          followedTop.current = viewport.current?.scrollTop ?? 0;
+          if (expanded) scrollLatest();
+        } else if (viewport.current && !expanded) {
+          viewport.current.scrollTop = 0;
+        }
       }}
     >
-      <summary className="think-head">
+      <summary
+        className="think-head"
+        onClick={(event) => {
+          event.preventDefault();
+          onDisclosure(disclosureKey, !open);
+        }}
+      >
         <IconThinking className="think-icon" />
         <span className="think-label">思考与工具</span>
         <span className="chat-process-status">

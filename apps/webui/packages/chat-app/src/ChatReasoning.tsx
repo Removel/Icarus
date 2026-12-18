@@ -30,17 +30,18 @@ export default function ChatReasoning({
     observer.observe(node.current);
     return () => observer.disconnect();
   }, [onGrowth]);
+  const open = expanded ?? Boolean(!loading && (entry.live || running));
   return (
     <div ref={node} className="chat-message chat-thinking">
-      <details
-        open={expanded ?? Boolean(!loading && (entry.live || running))}
-        onToggle={(event) => {
-          if (event.target !== event.currentTarget) return;
-          onDisclosure(event.currentTarget.open);
-          onGrowth();
-        }}
-      >
-        <summary>{entry.final || !running ? '已思考' : '正在思考'}</summary>
+      <details open={open}>
+        <summary
+          onClick={(event) => {
+            event.preventDefault();
+            onDisclosure(!open);
+          }}
+        >
+          {entry.final || !running ? '已思考' : '正在思考'}
+        </summary>
         <div className="chat-reasoning-text" data-streaming={content !== entry.text || undefined}>
           <ChatContent
             text={content}

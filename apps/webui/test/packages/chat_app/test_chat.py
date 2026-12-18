@@ -1023,12 +1023,19 @@ def test_message_copy_keeps_raw_markdown_and_does_not_submit_or_scroll(page):
     assert not any(call['method'] in {'session.submit', 'session.steer'} for call in state['calls'])
 
 
-def test_copy_failure_keeps_button_available_without_success_feedback(page):
+@pytest.mark.parametrize('previous_success', [False, True])
+def test_copy_failure_keeps_button_available_without_success_feedback(page, previous_success):
     _, emit = gateway(page)
     emit('assistant.message', {'step': 1, 'text': '需要复制的回答'})
+    copy = page.locator('.chat-assistant .chat-message-actions .chat-copy')
+    if previous_success:
+        page.evaluate("() => { navigator.clipboard.writeText = async () => {}; }")
+        copy.click()
+        expect(copy).to_have_attribute('data-copied', 'true')
     page.evaluate("() => { navigator.clipboard.writeText = async () => { throw new Error('denied'); }; }")
-    page.get_by_role('button', name='复制回答', exact=True).click()
+    copy.click()
     expect(page.get_by_text('复制失败，请选择文本后手动复制', exact=True)).to_be_visible()
+    assert copy.get_attribute('data-copied') is None
     expect(page.get_by_role('button', name='已复制回答', exact=True)).to_have_count(0)
     expect(page.get_by_role('button', name='复制回答', exact=True)).to_be_enabled()
 

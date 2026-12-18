@@ -42,6 +42,7 @@ export default function ChatTranscript({
   const frame = useRef<number | undefined>(undefined);
   const anchors = useRef(new Map<string, HTMLElement>());
   const pendingJump = useRef<string | undefined>(undefined);
+  const suppressGrowthUntil = useRef(0);
   const [away, setAway] = useState(false);
   const [position, setPosition] = useState<string | null>(null);
   const [disclosures, setDisclosures] = useState<Record<string, boolean>>({});
@@ -115,14 +116,26 @@ export default function ChatTranscript({
     useAnimationFrameWithResizeObserver: true,
   });
   const onGrowth = useCallback(() => {
+    if (performance.now() < suppressGrowthUntil.current) return;
     if (frame.current !== undefined) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = undefined;
+      if (performance.now() < suppressGrowthUntil.current) return;
       const node = scroll.current;
       if (!follow.current || !node || !node.clientHeight) return;
       node.scrollTop = node.scrollHeight;
       followedTop.current = node.scrollTop;
     });
+  }, []);
+  const onUserDisclosure = useCallback((key: string, expanded: boolean) => {
+    suppressGrowthUntil.current = performance.now() + 260;
+    if (frame.current !== undefined) {
+      cancelAnimationFrame(frame.current);
+      frame.current = undefined;
+    }
+    setDisclosures((previous) =>
+      previous[key] === expanded ? previous : { ...previous, [key]: expanded },
+    );
   }, []);
   const anchor = useCallback((id: string, node: HTMLElement | null) => {
     if (node) anchors.current.set(id, node);
@@ -132,6 +145,7 @@ export default function ChatTranscript({
     follow.current = true;
     followedTop.current = 0;
     pendingJump.current = undefined;
+    suppressGrowthUntil.current = 0;
     setAway(false);
     setPosition(null);
   }, [sessionId]);
@@ -211,11 +225,7 @@ export default function ChatTranscript({
       <ChatProcess
         disclosureKey={`${workspace}\u0000${sessionId}\u0000${row.id}`}
         disclosures={disclosures}
-        onDisclosure={(key, expanded) =>
-          setDisclosures((previous) =>
-            previous[key] === expanded ? previous : { ...previous, [key]: expanded },
-          )
-        }
+        onDisclosure={onUserDisclosure}
         entries={row.entries}
         sources={row.sources}
         running={transcript.tasks.includes(row.id)}
@@ -314,6 +324,7 @@ export default function ChatTranscript({
           onClick={() => {
             virtualizer.cancelScroll();
             pendingJump.current = undefined;
+            suppressGrowthUntil.current = 0;
             follow.current = true;
             setAway(false);
             onGrowth();

@@ -17,11 +17,13 @@ export default function ChatCopyButton({ text, label }: { text: string; label: s
       <button
         type="button"
         className="icon-btn chat-copy"
+        data-copied={copied || undefined}
         aria-label={title}
         title={title}
         disabled={copying || !text}
         onClick={async () => {
           setCopying(true);
+          setCopiedText(undefined);
           setFailed(false);
           try {
             await navigator.clipboard.writeText(text);
@@ -35,7 +37,11 @@ export default function ChatCopyButton({ text, label }: { text: string; label: s
       >
         {copied ? <IconCheck /> : <IconCopy />}
       </button>
-      {failed && <span role="status">复制失败，请选择文本后手动复制</span>}
+      {failed && (
+        <span className="msg-meta" role="status">
+          复制失败，请选择文本后手动复制
+        </span>
+      )}
     </>
   );
 }
