@@ -94,7 +94,9 @@ export function createUnifiedApi(env, origin) {
       !password ||
       password.length < 16 ||
       password === userKey ||
-      (origin && new URL(origin).protocol !== 'https:' && !local.includes(new URL(origin).hostname)))
+      (origin &&
+        new URL(origin).protocol !== 'https:' &&
+        !local.includes(new URL(origin).hostname)))
   )
     throw new Error('Unified services require a loopback WebUI, Service Manage and a local login.');
   const accountDigest = enabled ? digest(account) : null;
@@ -173,6 +175,7 @@ export function createUnifiedApi(env, origin) {
       return send(res, 200, 0, {
         enabled,
         signedIn: Boolean(session),
+        ...(session && { username: account }),
         eventsEnabled: enabled && !!eventEndpoint,
         agentEnabled: !!agentBase,
         ...(session && agentBase && workspace && { workspace }),

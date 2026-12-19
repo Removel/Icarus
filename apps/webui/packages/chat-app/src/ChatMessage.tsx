@@ -9,6 +9,7 @@ import type { ImageResource } from './imageResources';
 
 export default memo(function ChatMessage({
   item,
+  progress,
   active,
   loading,
   disabled,
@@ -21,6 +22,7 @@ export default memo(function ChatMessage({
   sessionId,
 }: {
   item: ChatItem;
+  progress: boolean;
   active: boolean;
   loading: boolean;
   disabled: boolean;
@@ -32,14 +34,20 @@ export default memo(function ChatMessage({
   workspace: string;
   sessionId: string;
 }) {
+  const live = Boolean(item.kind === 'assistant' && item.live && active && !loading);
   return (
     <article
       ref={(node) => anchor(item.id, node)}
       tabIndex={-1}
-      className={`msg ${item.kind === 'user' ? 'msg-user' : 'msg-ai'} chat-message chat-${item.kind}`}
+      className={
+        progress
+          ? 'chat-progress-text'
+          : `msg ${item.kind === 'user' ? 'msg-user' : 'msg-ai'} chat-message chat-${item.kind}`
+      }
+      aria-label={progress ? '执行说明' : undefined}
       data-live={(item.kind === 'assistant' && item.live) || undefined}
     >
-      {item.kind === 'assistant' ? (
+      {progress ? null : item.kind === 'assistant' ? (
         <strong className="chat-author">
           <BrandMark size={20} />
           Icarus
@@ -61,19 +69,19 @@ export default memo(function ChatMessage({
         </>
       ) : (
         <div className={item.kind === 'error' ? 'error-card' : 'body'}>
+          {/* Keep ChatContent mounted as a streaming preamble becomes the final answer. */}
           <ChatContent
             text={item.text}
-            live={Boolean(item.kind === 'assistant' && item.live && active && !loading)}
-            streaming={Boolean(
-              item.kind === 'assistant' && item.live && !item.final && active && !loading,
-            )}
+            live={live && !progress}
+            streaming={live && !item.final}
             onGrowth={onGrowth}
             sources={sources}
           />
         </div>
       )}
       {item.label && <small className="chat-message-state">{item.label}</small>}
-      {(item.kind === 'user' || (item.kind === 'assistant' && item.final)) &&
+      {!progress &&
+        (item.kind === 'user' || (item.kind === 'assistant' && item.final)) &&
         (item.text || item.resources?.length) && (
           <ChatMessageActions
             text={item.text}

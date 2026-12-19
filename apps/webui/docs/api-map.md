@@ -4,6 +4,7 @@ WebUI 通过同源 `/api/unified` 接入新版后端。Vite 与生产 Node 共�
 
 | 工作区 | 浏览器接口 | 上游 |
 | --- | --- | --- |
+| 账户 | `GET /api/unified/session`、`POST /api/unified/login`、`POST /api/unified/logout` | 顶栏账户浮层读取本地登录状态；只有已登录会话才返回 `username`，不返回密码或服务凭据 |
 | 服务状态与管理 | `GET/POST /api/unified/services`、`GET/PATCH/DELETE /api/unified/services/:id`、`POST /api/unified/services/:id/keys/reset` | Service Manage 服务注册、查询、更新、移除和凭据重置，签发的凭据只在本次操作结果中显示 |
 | 动态 | `GET /api/unified/events`、`GET /api/unified/events/:id` | Event 查询接口，按来源服务、投递状态或处理状态筛选 |
 | 会话发送 | `POST /api/unified/events` | Event `POST /events`；Node 校验参数并固定 `sender=webui`，返回 `event_id` 只表示已入队 |

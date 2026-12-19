@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Globe } from 'lucide-react';
+import { ChevronRight, Globe } from 'lucide-react';
 import SearchSources, { SourceMark, sourceHost } from './SearchSources';
 import type { WebSearchState } from './webSearch';
 
 export default function ChatSearch({
   search,
   active,
+  expanded,
+  onDisclosure,
 }: {
   search: WebSearchState;
   active: boolean;
+  expanded?: boolean;
+  onDisclosure: (open: boolean) => void;
 }) {
   const [tick, setTick] = useState(0);
   const [sourcesOpen, setSourcesOpen] = useState(false);
@@ -65,11 +69,22 @@ export default function ChatSearch({
         </div>
       )}
       {(search.pages.length > 0 || search.browsing) && (
-        <div className="open-pages" data-status={search.browsing ? 'pending' : 'done'}>
-          <div className="open-pages-head">
-            <Globe size={16} />
+        <details
+          className="open-pages"
+          data-status={search.browsing ? 'pending' : 'done'}
+          open={expanded ?? false}
+        >
+          <summary
+            className="open-pages-head"
+            onClick={(event) => {
+              event.preventDefault();
+              onDisclosure(!expanded);
+            }}
+          >
+            <Globe size={16} aria-hidden="true" />
             <span>{search.browsing ? '浏览页面中...' : `浏览 ${search.pages.length} 个页面`}</span>
-          </div>
+            <ChevronRight size={14} aria-hidden="true" className="chat-pages-caret" />
+          </summary>
           <ul className="open-pages-list">
             {(allPages ? search.pages : search.pages.slice(0, 5)).map((page) => (
               <li key={page.url}>
@@ -85,7 +100,7 @@ export default function ChatSearch({
               查看全部（{search.pages.length}）
             </button>
           )}
-        </div>
+        </details>
       )}
       {search.notice && search.status !== 'stopped' && (
         <p className="search-notice" role="status">

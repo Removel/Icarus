@@ -40,14 +40,18 @@ def test_global_tools_in_mobile_drawer_do_not_claim_service_access(page):
     page.set_viewport_size({'width': 390, 'height': 844})
     page.goto('/#/activity/feed')
     expect(page.get_by_role('heading', name='动态', exact=True)).to_be_visible()
-    for tool, tab in [('我的设备', '配对设备'), ('技能与扩展', '安装扩展'), ('账户', '登录')]:
-        page.get_by_role('button', name='展开侧栏').click()
-        page.get_by_role('button', name=tool, exact=True).click()
-        dialog = page.get_by_role('dialog', name=tool)
-        dialog.get_by_role('button', name=tab, exact=True).click()
-        expect(dialog).to_contain_text('请先配置 Service Manage' if tool == '账户' else '暂未接入服务')
-        page.keyboard.press('Escape')
-        expect(page.get_by_role('dialog')).to_have_count(0)
+    page.get_by_role('button', name='展开侧栏').click()
+    expect(page.get_by_role('button', name='我的设备')).to_have_count(0)
+    expect(page.locator('.a-tools').get_by_role('button', name='账户')).to_have_count(0)
+    page.get_by_role('button', name='技能与扩展', exact=True).click()
+    dialog = page.get_by_role('dialog', name='技能与扩展')
+    dialog.get_by_role('button', name='安装扩展', exact=True).click()
+    expect(dialog).to_contain_text('暂未接入服务')
+    page.keyboard.press('Escape')
+    page.get_by_role('banner').get_by_role('button', name='账户').click()
+    expect(page.get_by_role('dialog', name='账户')).to_contain_text('请先配置 Service Manage')
+    page.keyboard.press('Escape')
+    expect(page.get_by_role('dialog')).to_have_count(0)
 
 
 @pytest.mark.parametrize('bookmark', [

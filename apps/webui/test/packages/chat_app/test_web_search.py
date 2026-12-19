@@ -3,7 +3,7 @@ import json
 import pytest
 from playwright.sync_api import expect
 
-from test.navigation import open_process, open_settings
+from test.navigation import open_settings
 from test.packages.chat_app.test_chat import gateway
 
 
@@ -27,12 +27,14 @@ def test_search_sources_fetch_nodes_citations_and_history(page, width):
     emit("web_search.updated", snapshot())
     emit("assistant.message", {"step": 1, "text": "最新结论 [1]。\n\n第二条证据 [2]。\n\n`代码 [1]`，未知来源 [99]。"})
     emit("task.finished", {"status": "completed"})
-    process = page.locator(".chat-process")
-    process.locator(":scope > summary").click()
+    expect(page.locator(".search-step")).to_be_visible()
     expect(page.locator(".search-step")).to_contain_text("搜索到 24 个网页")
     expect(page.locator(".source-marks .source-mark")).to_have_count(4)
     expect(page.locator(".open-pages-head")).to_contain_text("浏览 3 个页面")
     expect(page.locator(".open-pages-list li")).to_have_count(3)
+    expect(page.locator(".open-pages-list a").first).to_be_hidden()
+    page.locator(".open-pages-head").click()
+    expect(page.locator(".open-pages-list a").first).to_be_visible()
     assert page.locator(".open-pages-list a").first.get_attribute("href") == "https://site0.example/article/0"
     expect(page.locator(".web-citation")).to_have_count(2)
     page.get_by_role("button", name="查看来源 2", exact=True).click()
@@ -48,7 +50,6 @@ def test_search_sources_fetch_nodes_citations_and_history(page, width):
     assert not any("favicon-third-party" in url for url in requests)
     page.reload()
     expect(page.locator(".chat-assistant")).to_contain_text("最新结论")
-    open_process(page)
     expect(page.locator(".search-step")).to_contain_text("搜索到 24 个网页")
     expect(page.locator(".open-pages-list li")).to_have_count(3)
     assert len([r for r in state["records"] if r["type"] == "web_search.updated"]) == 1
@@ -82,14 +83,12 @@ def test_queries_rotate_and_stop_survives_reload(page):
     progress = snapshot("searching", pages=0, total=0)
     progress["sources"] = []
     emit("web_search.updated", progress)
-    open_process(page)
     expect(page.locator(".search-query")).to_have_text("最新资料 官方来源")
     expect(page.locator(".search-query")).to_have_text("最新资料 数据对比", timeout=3000)
     page.get_by_role("button", name="停止执行").click()
     expect(page.locator(".search-step")).to_have_text("搜索已停止")
     expect(page.locator(".open-pages")).to_have_count(0)
     page.reload()
-    open_process(page)
     expect(page.locator(".search-step")).to_have_text("搜索已停止")
     assert any(call["method"] == "session.cancel" for call in state["calls"])
 
@@ -110,7 +109,6 @@ def test_failures_do_not_fake_browsing_or_interrupt_answer(page, status, total, 
     emit("assistant.message", {"step": 1, "text": "本轮资料不足，仍然可以正常回答。"})
     emit("task.finished", {"status": "completed"})
     expect(page.locator(".chat-assistant")).to_contain_text("正常回答")
-    open_process(page)
     expect(page.locator(".search-step")).to_contain_text(label)
     expect(page.locator(".open-pages")).to_have_count(0)
     if notice:
@@ -220,7 +218,7 @@ def test_unknown_submit_retry_preserves_search_options_and_clock(page):
     editor.fill("重试保留联网选项")
     editor.press("Enter")
     expect(page.get_by_role("button", name="重试发送")).to_be_visible()
-    expect(page.get_by_text("已连接", exact=True)).to_be_visible(timeout=10000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=10000)
     first = next(c for c in state["calls"] if c["method"] == "POST /events")["params"]
     assert first["request_options"]["web_search"] is False
     assert first["request_options"]["deep_search"] is True
@@ -242,8 +240,8 @@ def test_deep_search_and_real_six_page_overflow(page):
     emit("user.message", {"text": "深度检索"})
     emit("web_search.updated", snapshot(pages=6))
     emit("task.finished", {"status": "completed"})
-    open_process(page)
     expect(page.locator(".open-pages-list li")).to_have_count(5)
+    page.locator(".open-pages-head").click()
     page.get_by_role("button", name="查看全部（6）").click()
     expect(page.locator(".open-pages-list li")).to_have_count(6)
     page.reload()
@@ -267,12 +265,10 @@ def test_agent_direct_fetch_shows_browsing_without_inventing_search_results(page
     emit("web_search.updated", done)
     emit("assistant.message", {"step": 2, "text": "网页结论 [1]。"})
     emit("task.finished", {"status": "completed"})
-    open_process(page)
     expect(page.locator(".search-step")).to_contain_text("已读取 1 个网页")
     expect(page.locator(".open-pages-list li")).to_have_count(1)
     expect(page.locator(".web-citation")).to_have_count(1)
     page.reload()
-    open_process(page)
     expect(page.locator(".search-step")).to_contain_text("已读取 1 个网页")
     expect(page.locator(".web-citation")).to_have_count(1)
 

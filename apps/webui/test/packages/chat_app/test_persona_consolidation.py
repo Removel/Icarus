@@ -85,5 +85,5 @@ def test_disconnected_new_chat_does_not_send_or_retry_consolidation(page):
     page.get_by_role('button', name='新建会话').click()
     expect(page).not_to_have_url(re.compile('session=session-1'))
     assert not consolidation_calls(state)
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=10000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=10000)
     assert not consolidation_calls(state)

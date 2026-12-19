@@ -270,24 +270,17 @@
   gap: 6px 8px;
 }
 
-.a-shell .chat-page .chat-conversation-heading .chat-connection-status:not(:empty) {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--wash-subtle);
-  border: 1px solid var(--edge);
-  color: var(--soft);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.4;
+.a-shell .chat-page .chat-connection-dot {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
 }
 
-.a-shell .chat-page .chat-conversation-heading .chat-connection-status:not(:empty)::before {
+.a-shell .chat-page .chat-connection-dot::before {
   content: '';
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--success);
   box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--success) 20%, transparent);
@@ -622,48 +615,24 @@
   }
 }
 
-/* Reasoning / Process Disclosure — clean inline header without heavy pill outline */
-.a-shell .chat-page .chat-process {
-  margin-block: 6px 10px;
-}
-
-.a-shell .chat-page .chat-process > summary {
-  width: fit-content;
-  height: 30px;
-  font-size: 13.5px;
-  font-weight: 500;
-  gap: 6px;
-  padding: 0 8px 0 4px;
+/* Independent steps share the conversation scroll, not a nested viewport. */
+.a-shell .chat-page :is(.chat-thinking, .chat-tool) > summary {
+  color: var(--body);
   border-radius: 8px;
-  background: transparent;
-  border: 0;
-  color: var(--soft);
-  transition:
-    color 150ms var(--ease-out),
-    background-color 150ms var(--ease-out);
 }
 
-.a-shell .chat-page .chat-process-status {
-  margin-left: 2px;
-  font-size: 12.5px;
-  font-weight: 400;
-  color: var(--soft);
-  opacity: 0.85;
-}
-
-.a-shell .chat-page .chat-process > summary:hover {
+.a-shell .chat-page :is(.chat-thinking, .chat-tool) > summary:hover {
   color: var(--text);
   background: var(--wash-subtle);
 }
 
-.a-shell .chat-page .chat-process > .think-body::before {
-  content: none;
+.a-shell .chat-page :is(.chat-thinking, .chat-tool) > summary:focus-visible {
+  outline: 2px solid var(--rose);
+  outline-offset: -2px;
 }
 
-.a-shell .chat-page .chat-process-items {
-  margin-top: 8px;
-  padding-left: 14px;
-  border-left: 2px solid var(--edge);
+.a-shell .chat-page .chat-progress-text {
+  color: var(--body);
 }
 
 /* Scale headings with the user's selected reading size, not with the shell. */

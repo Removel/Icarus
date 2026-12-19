@@ -1,10 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Brain,
-  CircleUserRound,
   FolderOpen,
   MessagesSquare,
-  MonitorSmartphone,
   PanelLeft,
   Puzzle,
   Radio,
@@ -31,7 +29,8 @@ import {
   writeMemory,
 } from './unifiedClient';
 import { useTheme } from './theme';
-import GlobalPanel, { type Panel } from './GlobalPanel';
+import GlobalPanel from './GlobalPanel';
+import AccountMenu from './AccountMenu';
 import Activity, { activityLinks } from './activity/Activity';
 
 const ChatApp = lazy(() => import('@icarus/chat-app'));
@@ -56,9 +55,7 @@ const initial = {
 };
 const tools = [
   ['技能与扩展', Puzzle],
-  ['我的设备', MonitorSmartphone],
   ['设置', Settings],
-  ['账户', CircleUserRound],
 ] as const;
 const previousMemoryPaths: Record<string, string> = {
   '#/memories/graph': `${serviceMemories}/graph`,
@@ -114,7 +111,13 @@ export default function App() {
     search: () => void;
     topics: () => void;
   } | null>(null);
-  const [panel, setPanel] = useState<Panel | '设置' | null>(null);
+  const [panel, setPanel] = useState<(typeof tools)[number][0] | null>(null);
+  const [accountRevision, setAccountRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => setAccountRevision((n) => n + 1);
+    window.addEventListener(accountChanged, refresh);
+    return () => window.removeEventListener(accountChanged, refresh);
+  }, []);
   const close = () => setDrawer(false);
   const goHome = () => {
     close();
@@ -293,6 +296,7 @@ export default function App() {
             </WorkspaceLink>
           ))}
         </nav>
+        <AccountMenu key={hash} />
       </header>
       <main className="shell-main" id="main-content" tabIndex={-1}>
         {!narrow && (
@@ -331,7 +335,8 @@ export default function App() {
                 read={readMemories}
                 readDetail={readMemoryDetail}
                 write={writeMemory}
-                accountOpen={panel === '账户'}
+                key={accountRevision}
+                accountOpen={false}
               />
             </Suspense>
           </div>
@@ -342,7 +347,7 @@ export default function App() {
           </div>
         )}
       </main>
-      {panel && panel !== '设置' && <GlobalPanel name={panel} close={() => show(null)} />}
+      {panel === '技能与扩展' && <GlobalPanel close={() => show(null)} />}
     </div>
   );
 }

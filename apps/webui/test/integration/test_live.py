@@ -166,7 +166,7 @@ def test_real_gateway_model_history_reconnect_and_cancel(chat_workspace):
       };
     ''')
     page.goto(chat_url)
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=60000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=60000)
     page.get_by_role('button', name='新建会话').click()
     editor = page.get_by_role('textbox', name='发送消息')
     expect(editor).to_be_visible(timeout=60000)
@@ -183,7 +183,7 @@ def test_real_gateway_model_history_reconnect_and_cancel(chat_workspace):
     expect(heading).to_have_text(generated_title)
     page.evaluate('window.liveSockets.at(-1).close()')
     expect(page.get_by_role('alert')).to_contain_text('连接已断开')
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=30000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=30000)
     expect(page.locator('.chat-assistant')).to_contain_text('ICARUS_LIVE_OK')
     editor.fill('请逐条列出一百种动物。不要调用工具，不记录记忆。')
     page.get_by_role('button', name='发送', exact=True).click()
@@ -221,7 +221,7 @@ def test_real_gateway_queue_and_steer(chat_workspace):
         };
     ''')
     page.goto(chat_url)
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=30000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=30000)
     page.get_by_role('button', name='新建会话').click()
     editor = page.get_by_role('textbox', name='发送消息')
     expect(editor).to_be_enabled(timeout=30000)
@@ -270,7 +270,7 @@ def test_real_gateway_queue_and_steer(chat_workspace):
 def test_real_gateway_immediate_message_history_and_early_stop(chat_workspace):
     page, chat_url = chat_workspace
     page.goto(chat_url)
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=60000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=60000)
     page.get_by_role('button', name='新建会话').click()
     editor = page.get_by_role('textbox', name='发送消息')
     expect(editor).to_be_enabled(timeout=60000)
@@ -320,7 +320,7 @@ def test_real_gateway_lazy_create_and_delete(live_unified, tmp_path):
     context, origin = live_unified
     page = context.new_page()
     page.goto(origin + '/#/chat?' + urlencode({'workspace': str(tmp_path.resolve())}))
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=30000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=30000)
     start = time.monotonic()
     page.get_by_role('button', name='新建会话').click()
     expect(page.get_by_role('textbox', name='发送消息')).to_be_enabled(timeout=30000)
@@ -334,5 +334,5 @@ def test_real_gateway_lazy_create_and_delete(live_unified, tmp_path):
     expect(page.get_by_role('dialog', name='删除这段对话？', exact=True)).to_have_count(0)
     expect(page.get_by_role('textbox', name='发送消息')).to_have_count(0)
     page.reload()
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=30000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=30000)
     expect(page.locator('.chat-session')).to_have_count(0)

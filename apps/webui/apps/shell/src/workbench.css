@@ -1679,55 +1679,127 @@ html[data-theme='dark'] .a-sheet::backdrop {
   border-color: var(--edge);
 }
 
-.a-account-panel {
-  display: grid;
-  gap: 14px;
+.a-account-menu {
+  position: relative;
+  justify-self: end;
 }
 
-.a-account-form {
-  margin-top: 0;
+.a-shell .a-account-trigger {
+  justify-content: center;
+  padding: 0;
+  width: 36px;
+  border-radius: 50%;
+  color: var(--body);
+}
+
+.a-shell .a-account-trigger[aria-expanded='true'] {
+  background: var(--tint);
+  color: var(--rose);
+}
+
+/* The padding bridges the gap from the trigger to the hover panel. */
+.a-account-flyout {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  padding-top: 6px;
+  width: min(288px, calc(100vw - 24px));
+}
+
+.a-account-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  max-height: calc(100dvh - var(--header-h) - 80px);
+  overflow-y: auto;
+  background: var(--elevated);
+  color: var(--text);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  font-size: 14px;
 }
 
 .a-account-status {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--edge);
-  border-radius: 13px;
-  background: var(--wash-subtle);
+  gap: 10px;
+  min-width: 0;
+  padding: 2px 4px;
+}
+
+.a-account-status > svg {
+  color: var(--rose);
 }
 
 .a-account-status > div {
   display: grid;
-  gap: 2px;
+  flex: 1;
   min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
 }
 
-.a-account-status strong {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--text);
+.a-account-panel :is(small, p) {
+  margin: 0;
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
-.a-account-status small {
-  font-size: 12.5px;
-  color: var(--soft);
-}
-
-.a-account-panel .a-item {
-  margin-bottom: 0;
-}
-
-.a-account-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.a-account-panel p[role='status'],
 .a-account-panel p[role='alert'] {
-  margin-block: 0;
+  color: var(--danger);
+}
+
+.a-account-actions,
+.a-account-form {
+  display: grid;
+  border-top: 1px solid var(--edge);
+  padding-top: 8px;
+}
+
+.a-account-form {
+  padding: 12px 4px 4px;
+  gap: 12px;
+}
+
+.a-account-form label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--body);
+}
+
+.a-account-form input {
+  min-width: 0;
+  width: 100%;
+  padding: 9px 10px;
+  font: inherit;
+  font-size: 16px;
+  background: var(--paper);
+  color: var(--text);
+  border: 1px solid var(--control-edge);
+  border-radius: 9px;
+}
+
+.a-account-form input:focus {
+  outline: 2px solid var(--tint-border);
+  border-color: var(--rose);
+}
+
+.a-shell .a-account-panel .a-primary {
+  justify-content: center;
+  color: var(--on-rose);
+  background: var(--rose);
+}
+
+.a-shell .a-account-panel .a-primary:hover:not(:disabled) {
+  background: var(--rose-hover);
+}
+
+.a-account-panel button:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 .a-back-link {

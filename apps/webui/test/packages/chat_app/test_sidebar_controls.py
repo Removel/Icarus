@@ -115,7 +115,7 @@ def test_dswui_fields_navigation_and_settings_dropdown(page, theme):
     expect(page.get_by_role('button', name='设置', exact=True)).to_be_visible()
     page.get_by_role('button', name='账户', exact=True).click()
     menu = page.get_by_role('dialog', name='账户', exact=True)
-    expect(menu.get_by_role('button', name='登录', exact=True)).to_be_visible()
+    expect(menu).to_contain_text('请先配置 Service Manage')
     expect(menu.get_by_role('button', name='旧版资料', exact=True)).to_have_count(0)
     page.keyboard.press('Escape')
     assert page.locator('.session-region').evaluate('el => parseFloat(getComputedStyle(el).marginTop)') == 12

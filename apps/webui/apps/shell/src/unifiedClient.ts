@@ -164,6 +164,10 @@ export async function unifiedRequest(action: UnifiedAction, signal: AbortSignal,
     return {
       enabled: data.enabled,
       signedIn: data.signedIn,
+      username:
+        data.signedIn && 'username' in data && typeof data.username === 'string'
+          ? data.username
+          : undefined,
       workspace:
         'workspace' in data && typeof data.workspace === 'string' ? data.workspace : undefined,
     };

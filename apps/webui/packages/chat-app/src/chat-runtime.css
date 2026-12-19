@@ -81,8 +81,8 @@ html[data-theme='dark'] .dswui .icarus-wordmark {
 .dswui .chat-markdown-tail {
   white-space: pre-wrap;
 }
-/* Let the original dswui pseudo-elements style both scroll containers. */
-.dswui :is(.chat-transcript, .chat-process-items) {
+/* The transcript is the only vertical scrolling area for messages and steps. */
+.dswui .chat-transcript {
   scrollbar-width: auto;
   scrollbar-color: auto;
 }
@@ -296,35 +296,15 @@ html[data-theme='dark'] .dswui .icarus-wordmark {
   color: var(--label-secondary);
   padding-block: 10px;
 }
-.dswui .chat-process {
-  margin-block: 10px 0;
-}
-.dswui .chat-process > summary {
-  display: flex;
-  cursor: pointer;
-  list-style: none;
-  color: var(--label-secondary);
-}
-.dswui .chat-process > summary::-webkit-details-marker {
-  display: none;
-}
-.dswui .chat-process-status {
-  margin-left: 8px;
-  font-size: 12px;
-}
-.dswui .chat-process-items {
-  max-height: 194px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  overflow-anchor: none;
-}
-.dswui .chat-process .chat-message {
-  font-size: 14px;
-  color: var(--label-secondary);
-}
-.dswui .chat-process pre {
-  white-space: pre-wrap;
+.dswui .chat-progress-text {
+  margin-block: 10px;
   overflow-wrap: anywhere;
+}
+.dswui .chat-progress-text .md-body > :first-child {
+  margin-top: 0;
+}
+.dswui .chat-progress-text .md-body > :last-child {
+  margin-bottom: 0;
 }
 .dswui .chat-code-block .semi-codeHighlight-component {
   border: 0;
@@ -547,37 +527,32 @@ html[data-theme='dark'] .dswui .icarus-wordmark {
 .dswui .msg {
   animation: none;
 }
-.dswui .chat-process > .think-body {
-  padding: 0 0 0 22px;
+.dswui .chat-web-search .open-pages > summary {
+  cursor: pointer;
+  width: fit-content;
+  list-style: none;
 }
-.dswui .chat-process > .think-body::before {
+.dswui .open-pages > summary::-webkit-details-marker {
+  display: none;
+}
+.dswui .open-pages[open] .chat-pages-caret {
+  transform: rotate(90deg);
+}
+.dswui .chat-thinking[open] .think-head .caret {
+  transform: none;
+}
+.dswui .chat-reasoning-text.think-body {
+  padding: 3px 0 6px 22px;
+  margin: 2px 0 8px 8px;
+}
+.dswui .chat-reasoning-text.think-body::before {
   top: 0;
   bottom: 0;
   border-color: var(--border-l2);
 }
-.dswui .chat-process[open] > .think-head .caret {
-  transform: none;
-}
-.dswui .chat-process-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.dswui .chat-thinking details > summary {
-  cursor: pointer;
-  padding: 6px 0;
+.dswui .chat-reasoning-text .md-body {
   font-size: 14px;
   line-height: 24px;
-}
-.dswui .chat-reasoning-text {
-  padding: 6px 0 12px;
-}
-.dswui .chat-process .md-body {
-  font-size: 14px;
-  line-height: 24px;
-}
-.dswui .chat-process-items {
-  max-height: 194px;
 }
 .dswui .md-table-wrap {
   width: 100%;

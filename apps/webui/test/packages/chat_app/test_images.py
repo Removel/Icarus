@@ -135,7 +135,7 @@ def test_unknown_submit_reuses_image_and_submission_id(page):
     pick(page)
     page.get_by_role('button', name='发送', exact=True).click()
     expect(page.get_by_role('button', name='重试发送', exact=True)).to_be_visible()
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=15000)
     expect(page.get_by_role('button', name='重试发送', exact=True)).to_be_enabled()
     page.get_by_role('button', name='重试发送', exact=True).click()
     expect(page.locator('.chat-user img')).to_be_visible()

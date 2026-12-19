@@ -3,7 +3,7 @@ import json
 import pytest
 from playwright.sync_api import expect
 
-from test.navigation import open_process, open_settings
+from test.navigation import open_settings
 from test.packages.chat_app.test_chat import gateway
 
 
@@ -19,29 +19,28 @@ def test_conversation_and_thinking_use_dswui_scrollbars(page, theme, width):
     emit('assistant.message', {'step': 9, 'text': '对话正文\n\n' * 60})
     emit('task.finished', {'status': 'completed'})
     expect(page.locator('.chat-thinking')).to_have_count(8)
-    open_process(page)
     page.mouse.move(0, 0)
-    for selector in ['.chat-transcript', '.chat-process-items']:
-        container = page.locator(selector)
-        expect(container).to_be_visible()
-        metrics = container.evaluate('''el => {
-            const style = getComputedStyle(el);
-            const bar = getComputedStyle(el, '::-webkit-scrollbar');
-            const thumb = getComputedStyle(el, '::-webkit-scrollbar-thumb');
-            const track = getComputedStyle(el, '::-webkit-scrollbar-track');
-            el.scrollTop = 20;
-            return {width: style.scrollbarWidth, color: style.scrollbarColor,
-                barWidth: bar.width, barHeight: bar.height,
-                thumbColor: thumb.backgroundColor, radius: thumb.borderRadius,
-                track: track.backgroundColor, scrollTop: el.scrollTop,
-                overflowing: el.scrollHeight > el.clientHeight};
-        }''')
-        assert metrics == {
-            'width': 'auto', 'color': 'auto', 'barWidth': '8px', 'barHeight': '8px',
-            'thumbColor': 'rgba(0, 0, 0, 0.12)' if theme == 'light' else 'rgba(255, 255, 255, 0.14)',
-            'radius': '8px', 'track': 'rgba(0, 0, 0, 0)', 'scrollTop': 20,
-            'overflowing': True,
-        }
+    expect(page.locator('.chat-process-items')).to_have_count(0)
+    container = page.locator('.chat-transcript')
+    expect(container).to_be_visible()
+    metrics = container.evaluate('''el => {
+        const style = getComputedStyle(el);
+        const bar = getComputedStyle(el, '::-webkit-scrollbar');
+        const thumb = getComputedStyle(el, '::-webkit-scrollbar-thumb');
+        const track = getComputedStyle(el, '::-webkit-scrollbar-track');
+        el.scrollTop = 20;
+        return {width: style.scrollbarWidth, color: style.scrollbarColor,
+            barWidth: bar.width, barHeight: bar.height,
+            thumbColor: thumb.backgroundColor, radius: thumb.borderRadius,
+            track: track.backgroundColor, scrollTop: el.scrollTop,
+            overflowing: el.scrollHeight > el.clientHeight};
+    }''')
+    assert metrics == {
+        'width': 'auto', 'color': 'auto', 'barWidth': '8px', 'barHeight': '8px',
+        'thumbColor': 'rgba(0, 0, 0, 0.12)' if theme == 'light' else 'rgba(255, 255, 255, 0.14)',
+        'radius': '8px', 'track': 'rgba(0, 0, 0, 0)', 'scrollTop': 20,
+        'overflowing': True,
+    }
     page.locator('.chat-transcript').evaluate('el => el.scrollTop = 0')
     page.screenshot(path=f'test-results/dswui-scrollbars-{theme}-{width}.png')
 

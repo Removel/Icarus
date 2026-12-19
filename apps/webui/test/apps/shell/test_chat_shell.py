@@ -7,6 +7,16 @@ from test.navigation import open_settings, follow_link
 
 
 
+def test_connected_header_displays_only_an_accessible_dot(page):
+    gateway(page)
+    header = page.locator('.chat-conversation-heading')
+    dot = header.get_by_role('status', name='Agent 已连接', exact=True)
+    expect(dot).to_be_visible()
+    expect(dot).to_have_attribute('title', 'Agent 已连接')
+    assert '已连接' not in header.inner_text()
+    assert dot.evaluate('el => getComputedStyle(el, "::before").borderRadius') == '50%'
+
+
 @pytest.mark.parametrize('suffix', ['', '#/unknown'])
 def test_chat_is_default_in_workbench(page, suffix):
     page.goto('/' + suffix)

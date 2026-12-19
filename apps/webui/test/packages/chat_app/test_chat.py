@@ -2,7 +2,7 @@ import json
 
 import pytest
 from playwright.sync_api import expect
-from test.navigation import open_process, follow_link, open_sessions, open_settings, delete_session
+from test.navigation import follow_link, open_sessions, open_settings, delete_session
 
 
 def gateway(page, *, reject=False, disconnect=False, records=None, sessions=None, selected='session-1', generated_title=None, hold_title=False, hold_submit=False, steer_status='accepted', hold_steer=False, disconnect_steer=False, hold_create=False, reject_create=False, disconnect_create=False):
@@ -149,7 +149,7 @@ def gateway(page, *, reject=False, disconnect=False, records=None, sessions=None
     if page.url != 'about:blank':
         page.goto('about:blank')
     page.goto('/#/chat?workspace=%2Ftmp%2Fwebui-test&session=' + selected)
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible()
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible()
     # A connected socket precedes session subscription and history hydration.
     expect(page.get_by_role('textbox', name='发送消息')).to_be_enabled()
     return state, emit
@@ -194,8 +194,8 @@ def test_early_stop_recovers_the_matching_submission_after_reconnect(page):
                              'type': 'user.message', 'sequence': 1,
                              'payload': {'text': body['content'], 'submission_id': body['submission_id']}})
     state['sockets'][-1].close()
-    expect(page.get_by_text('已连接', exact=True)).to_have_count(0)
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=10000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_have_count(0)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=10000)
     expect(page.locator('.chat-user')).to_have_count(1)
     expect(editor).to_have_value('')
     assert [c['params']['task_id'] for c in state['calls'] if c['method'] == 'session.cancel'] == ['target']
@@ -242,7 +242,6 @@ def test_stream_tools_cancel_and_history_reload(page):
     emit('future.event', {'text': '不可显示'})
     expect(page.locator('.chat-tool-name')).to_have_text('read')
     expect(page.locator('.chat-tool-status')).to_have_text('已完成')
-    open_process(page)
     page.locator('.chat-tool summary').click()
     expect(page.locator('.chat-tool pre').first).to_contain_text('demo')
     expect(page.locator('.chat-tool pre').last).to_contain_text('资料内容')
@@ -251,8 +250,7 @@ def test_stream_tools_cancel_and_history_reload(page):
     page.get_by_role('button', name='停止执行').click()
     expect(page.get_by_role('button', name='停止执行')).to_have_count(0)
     page.reload()
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible()
-    open_process(page)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible()
     expect(page.locator('.chat-progress-text')).to_contain_text('读取完毕')
     assert page.locator('.chat-assistant').count() == 0
     assert any(call['method'] == 'session.subscribe' for call in state['calls'])
@@ -338,8 +336,10 @@ def test_thinking_placeholder_is_immediate_and_replaced_by_first_response(page, 
     expect(placeholder).to_have_count(0)
     if kind == 'assistant.text_delta':
         expect(page.locator('.chat-progress-text')).to_contain_text('首个输出片段')
+    elif kind == 'tool.started':
+        expect(page.locator('.chat-tool summary')).to_contain_text('read')
     else:
-        expect(page.locator('.chat-process > summary')).to_contain_text('思考与工具')
+        expect(page.locator('.chat-thinking summary')).to_be_visible()
 
 
 def test_stop_during_submit_cancels_when_task_is_accepted(page):
@@ -419,7 +419,6 @@ def test_burst_output_and_thinking_reveal_progressively_and_history_is_immediate
     expect(content).to_have_text(answer)
     page.reload()
     expect(content).to_have_text(answer)
-    open_process(page)
     page.locator('.chat-thinking summary').click()
     expect(thought).to_have_text(thinking)
     expect(content).not_to_have_attribute('data-streaming', 'true')
@@ -439,7 +438,7 @@ def test_disconnect_does_not_resubmit_and_manual_retry_reuses_id(page):
     page.get_by_role('textbox', name='发送消息').fill('只执行一次')
     page.get_by_role('button', name='发送', exact=True).click()
     expect(page.get_by_role('button', name='重试发送')).to_be_visible()
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=10000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=10000)
     calls = [call for call in state['calls'] if call['method'] == 'POST /events']
     assert len(calls) == 1
     page.get_by_role('button', name='重试发送').click()
@@ -455,7 +454,7 @@ def test_new_session_and_switching_clears_previous_transcript(page):
     expect(page.locator('.chat-assistant')).to_contain_text('旧会话内容')
     state['records'].clear()
     page.get_by_role('button', name='新建会话').click()
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible()
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible()
     expect(page.locator('.chat-assistant')).to_have_count(0)
     assert not any(call['method'] == 'session.create' for call in state['calls'])
 
@@ -490,7 +489,7 @@ def test_malformed_protocol_response_reconnects(page):
     state, _ = gateway(page)
     state['sockets'][-1].send('{broken-json')
     expect(page.get_by_role('alert')).to_contain_text('连接已断开')
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=10000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=10000)
     assert len(state['sockets']) >= 2
 
 
@@ -573,7 +572,7 @@ def test_session_selection_keeps_scroll_and_deep_link_is_visible(page):
     next_session.scroll_into_view_if_needed()
     position = listing.evaluate('el => el.scrollTop')
     next_session.click()
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible()
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible()
     expect(next_session).to_have_attribute('aria-current', 'page')
     assert abs(listing.evaluate('el => el.scrollTop') - position) < 2
 
@@ -582,7 +581,7 @@ def test_created_session_is_listed_and_first_prompt_updates_title(page):
     state, _ = gateway(page, hold_submit=True)
     page.get_by_role('button', name='新建会话').click()
     page.wait_for_function("new URLSearchParams(location.hash.split('?')[1]).get('session') !== 'session-1'")
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible()
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible()
     selected = page.locator('.chat-session-list [aria-current=page]')
     expect(selected).to_have_count(0)
     page.get_by_role('textbox', name='发送消息').fill('新会话的首条问题')
@@ -650,15 +649,17 @@ def test_delete_current_conversation_updates_list_and_survives_reload(page, widt
     assert any(call['method'] == 'session.delete' for call in state['calls'])
 
 
-def test_process_is_grouped_and_message_navigation_preserves_reading_position(page):
+def test_individual_steps_and_message_navigation_preserve_reading_position(page):
     _, emit = gateway(page)
     for step in range(1, 5):
-        emit('user.message', {'text': f'问题 {step}'}, task_id=f'task-{step}')
-        emit('assistant.thinking', {'step': step, 'text': '详细思考' * 100})
-        emit('tool.completed', {'call_id': str(step), 'tool_name': 'read', 'success': True, 'output_preview': 'result'})
-        emit('assistant.message', {'step': step, 'text': f'回答 {step}。' * 120})
-    expect(page.locator('.chat-process')).to_have_count(1)
-    expect(page.locator('.chat-process')).to_have_attribute('open', '')
+        task = f'task-{step}'
+        emit('user.message', {'text': f'问题 {step}'}, task_id=task)
+        emit('assistant.thinking', {'step': 1, 'text': '详细思考' * 100}, task_id=task)
+        emit('tool.completed', {'step': 1, 'call_id': 'read', 'tool_name': 'read', 'success': True, 'output_preview': 'result'}, task_id=task)
+        emit('assistant.message', {'step': 2, 'text': f'回答 {step}。' * 120}, task_id=task)
+    expect(page.locator('.chat-thinking')).to_have_count(4)
+    expect(page.locator('.chat-tool')).to_have_count(4)
+    expect(page.locator('.chat-assistant')).to_have_count(4)
     navigation = page.get_by_role('navigation', name='对话目录')
     navigation.get_by_role('button', name='问题 1', exact=True).click()
     first = page.locator('.chat-user').first
@@ -714,7 +715,7 @@ def test_process_wave_continues_after_response_and_stops_on_finish(page, motion)
     emit('task.started', {})
     emit('assistant.thinking_delta', {'text': '正在分析', 'step': 1})
     emit('assistant.message', {'text': '阶段性回答', 'step': 1})
-    wave = page.locator('.chat-process-status .chat-thinking-wave')
+    wave = page.locator('.chat-thinking .chat-thinking-wave')
     expect(wave).to_be_visible()
     expect(wave).to_have_attribute('data-active', 'true')
     assert wave.locator('i').count() == 5
@@ -722,44 +723,35 @@ def test_process_wave_continues_after_response_and_stops_on_finish(page, motion)
         'none' if motion == 'reduce' else 'chat-thinking-wave')
     emit('task.finished', {'status': 'completed'})
     expect(wave).to_have_count(0)
-    expect(page.locator('.chat-process-status')).to_have_text('1 项')
+    expect(page.locator('.chat-thinking summary')).to_have_text('已思考')
+    expect(page.locator('.chat-reasoning-text')).to_be_hidden()
 
 
 @pytest.mark.parametrize('width', [390, 1440])
-def test_process_window_is_capped_and_respects_manual_scroll(page, width):
+def test_steps_scroll_with_transcript_and_respect_manual_scroll(page, width):
     page.set_viewport_size({'width': width, 'height': 900})
     _, emit = gateway(page)
     emit('task.started', {})
     for step in range(1, 9):
-        emit('assistant.thinking', {'step': step, 'text': f'过程 {step}' * 100})
-    expect(page.locator('.chat-thinking')).to_have_count(8)
-    open_process(page)
-    items = page.locator('.chat-process-items')
-    page.wait_for_function('''() => {
-        const el = document.querySelector('.chat-process-items');
-        return el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 2;
-    }''')
-    assert items.evaluate('el => el.clientHeight') == 194
-    assert items.evaluate('el => el.scrollHeight > el.clientHeight')
-    items.evaluate('el => el.scrollTop = 0')
-    expect(page.get_by_role('button', name='查看最新过程')).to_have_count(0)
-    page.wait_for_function("document.querySelector('.chat-process-items').scrollTop === 0")
+        emit('assistant.thinking', {'step': step, 'text': f'过程 {step}\n' * 80})
+    thoughts = page.locator('.chat-thinking')
+    expect(thoughts).to_have_count(8)
+    expect(page.locator('.chat-process-items')).to_have_count(0)
+    thoughts.first.locator('summary').click()
+    body = thoughts.first.locator('.chat-reasoning-text')
+    expect(body).to_be_visible()
+    assert body.evaluate('el => el.clientHeight > 194 && el.scrollHeight <= el.clientHeight + 1')
+    transcript = page.locator('.chat-transcript')
+    transcript.hover()
+    page.mouse.wheel(0, -700)
+    latest = page.get_by_role('button', name='回到最新消息', exact=True)
+    expect(latest).to_be_visible()
     emit('assistant.thinking', {'step': 9, 'text': '新增过程'})
-    expect(page.locator('.chat-thinking')).to_have_count(9)
-    assert items.evaluate('el => el.scrollTop') == 0
-    page.locator('.chat-thinking summary').first.click()
-    assert items.evaluate('el => el.scrollTop') == 0
-    assert items.evaluate('el => el.clientHeight') == 194
-    items.evaluate('el => el.scrollTop = el.scrollHeight')
-    page.wait_for_function('''() => {
-        const el = document.querySelector('.chat-process-items');
-        return el.scrollHeight - el.scrollTop - el.clientHeight < 2;
-    }''')
-    items.focus()
-    items.press('End')
-    emit('assistant.thinking', {'step': 10, 'text': '最新过程'})
-    expect(page.locator('.chat-thinking').last).to_be_in_viewport()
-    page.screenshot(path=f'test-results/chat-process-{width}.png', full_page=True)
+    expect(thoughts).to_have_count(9)
+    expect(thoughts.first.locator('summary')).to_be_in_viewport()
+    latest.click()
+    expect(thoughts.last).to_be_in_viewport()
+    page.screenshot(path=f'test-results/chat-steps-scroll-{width}.png', full_page=True)
 
 
 @pytest.mark.parametrize('width', [390, 1440])
@@ -902,7 +894,7 @@ def test_steer_disconnection_never_replays_automatically_and_retry_reuses_id(pag
     editor.fill('引导结果未知')
     page.get_by_role('button', name='引导当前任务').click()
     expect(page.get_by_role('button', name='重试发送', exact=True)).to_be_visible()
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=15000)
     calls = [call for call in state['calls'] if call['method'] == 'session.steer']
     assert len(calls) == 1
     page.get_by_role('button', name='重试发送', exact=True).click()
@@ -985,7 +977,7 @@ def test_steer_retry_after_reconnect_keeps_applied_history_without_duplicate(pag
     ]:
         state['records'].append({'workspace_key': 'workspace-key', 'session_id': 'session-1',
             'task_id': 'task-1', 'type': kind, 'payload': payload, 'sequence': len(state['records']) + 1})
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=15000)
     expect(page.locator('.chat-message-state')).to_have_text('引导已应用')
     page.get_by_role('button', name='重试发送', exact=True).click()
     expect(editor).to_have_value('')
@@ -1156,7 +1148,6 @@ def test_reasoning_loads_on_demand_without_blocking_message_copy(page):
     answer = '```python\nprint(1)\n```'
     emit('assistant.message', {'step': 1, 'text': answer})
     emit('assistant.thinking_delta', {'step': 2, 'text': '**继续分析**'})
-    open_process(page)
     expect(page.locator('.chat-thinking strong')).to_have_text('继续分析')
     expect(page.locator('.semi-ai-chat-dialogue-reasoning')).to_have_count(0)
     page.get_by_role('button', name='复制回答', exact=True).click()
@@ -1169,7 +1160,6 @@ def test_semi_reasoning_preserves_manual_collapse_and_history(page, motion):
     _, emit = gateway(page)
     emit('task.started', {})
     emit('assistant.thinking_delta', {'step': 1, 'text': '第一段思考'})
-    open_process(page)
     thought = page.locator('.chat-thinking')
     header = thought.locator('summary')
     panel = thought.locator('.chat-reasoning-text')
@@ -1184,7 +1174,6 @@ def test_semi_reasoning_preserves_manual_collapse_and_history(page, motion):
     expect(panel).to_have_text('第一段思考，第二段思考')
     emit('task.finished', {'status': 'completed'})
     page.reload()
-    open_process(page)
     expect(panel).not_to_be_visible()
     header.click()
     expect(panel).to_have_text('第一段思考，第二段思考')
@@ -1274,6 +1263,6 @@ def test_workspace_switch_keeps_draft_until_confirmation(page):
             guard.get_by_role('button', name='继续编辑', exact=True).click()
             expect(editor).to_have_value('工作区切换前的草稿')
     page.wait_for_url('**/*next-workspace*')
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible()
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible()
     expect(editor).to_have_value('')
     assert len(state['sockets']) == 2

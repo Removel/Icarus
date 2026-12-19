@@ -1,7 +1,9 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import ChatMessage from './ChatMessage';
-import ChatProcess from './ChatProcess';
+import ChatReasoning from './ChatReasoning';
+import ChatSearch from './ChatSearch';
+import ChatTool from './ChatTool';
 import { IconChevronDown, IconThinking } from './dswui/Icons';
 import { ScrollNav } from './dswui/ScrollNav';
 import type { Transcript, ChatItem } from './updates';
@@ -11,7 +13,7 @@ import type { ImageResource } from './imageResources';
 type Row = {
   id: string;
   item: ChatItem;
-  entries?: ChatItem[];
+  process: boolean;
   prompt?: ChatItem;
   sources?: WebSource[];
 };
@@ -48,7 +50,6 @@ export default function ChatTranscript({
   const [disclosures, setDisclosures] = useState<Record<string, boolean>>({});
   const { rows, outline, waiting } = useMemo(() => {
     const rows: Row[] = [];
-    const processes = new Map<string, Row>();
     const sources = new Map<string | undefined, WebSource[]>();
     const toolSteps = new Set<string>();
     const latestSteps = new Map<string | undefined, number>();
@@ -77,16 +78,11 @@ export default function ChatTranscript({
           (item.hasToolCalls === false &&
             item.step !== undefined &&
             item.step < (latestSteps.get(item.taskId) ?? 0)));
-      if (progress || item.kind === 'thinking' || item.kind === 'tool' || item.kind === 'search') {
-        const key = item.taskId ?? item.id;
-        const row = processes.get(key);
-        if (row) row.entries!.push(item);
-        else {
-          const row = { id: key, item, entries: [item], sources: sources.get(item.taskId) };
-          processes.set(key, row);
-          rows.push(row);
-        }
-      } else rows.push({ id: item.id, item, prompt, sources: sources.get(item.taskId) });
+      // Keep the event's original position. A later tool completion or final
+      // text replaces the same keyed row, even across a user correction.
+      const process =
+        progress || item.kind === 'thinking' || item.kind === 'tool' || item.kind === 'search';
+      rows.push({ id: item.id, item, process, prompt, sources: sources.get(item.taskId) });
     });
     return {
       rows,
@@ -108,7 +104,7 @@ export default function ChatTranscript({
     getItemKey: (index) => rows[index].id,
     estimateSize: (index) =>
       measuredRows.current.get(rows[index].id) ??
-      (rows[index].entries ? 56 : rows[index].item.kind === 'user' ? 100 : 200),
+      (rows[index].process ? 40 : rows[index].item.kind === 'user' ? 100 : 200),
     overscan: 6,
     enabled: virtual && active,
     initialOffset: () => followedTop.current,
@@ -221,21 +217,34 @@ export default function ChatTranscript({
   }
   const disabled = submitting || loading || transcript.tasks.length > 0;
   function renderRow(row: Row) {
-    return row.entries ? (
-      <ChatProcess
-        disclosureKey={`${workspace}\u0000${sessionId}\u0000${row.id}`}
-        disclosures={disclosures}
-        onDisclosure={onUserDisclosure}
-        entries={row.entries}
-        sources={row.sources}
-        running={transcript.tasks.includes(row.id)}
-        active={active}
-        loading={loading}
-        onGrowth={onGrowth}
-      />
-    ) : (
+    const { item } = row;
+    if (row.process) {
+      const running = Boolean(item.taskId && transcript.tasks.includes(item.taskId));
+      const disclosure = {
+        expanded: disclosures[row.id],
+        onDisclosure: (open: boolean) => onUserDisclosure(row.id, open),
+      };
+      if (item.kind === 'thinking')
+        return (
+          <ChatReasoning
+            {...disclosure}
+            entry={item}
+            running={running}
+            active={active}
+            loading={loading}
+            onGrowth={onGrowth}
+          />
+        );
+      if (item.kind === 'tool') return <ChatTool {...disclosure} entry={item} />;
+      if (item.kind === 'search' && item.search)
+        return (
+          <ChatSearch {...disclosure} search={item.search} active={active && running && !loading} />
+        );
+    }
+    return (
       <ChatMessage
         item={row.item}
+        progress={row.process}
         workspace={workspace}
         sessionId={sessionId}
         active={active}

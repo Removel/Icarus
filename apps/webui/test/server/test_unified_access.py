@@ -311,12 +311,11 @@ def unified(unified_server, browser):
 
 def test_login_read_only_check_and_logout(unified):
     page, state, proxy = unified
-    page.goto('/#/memories/service', wait_until='domcontentloaded')
+    page.goto('/#/activity/feed', wait_until='domcontentloaded')
     dialog = page.get_by_role('dialog', name='账户')
 
     def open_login():
         page.get_by_role('button', name='账户', exact=True).click()
-        dialog.get_by_role('button', name='登录', exact=True).click()
 
     def login(password):
         dialog.get_by_label('用户名').fill('tester')
@@ -327,17 +326,21 @@ def test_login_read_only_check_and_logout(unified):
         assert response.value.headers['cache-control'] == 'no-store'
 
     open_login()
+    expect(dialog).to_contain_text('未登录')
+    dialog.get_by_role('button', name='登录', exact=True).click()
     login('incorrect')
     expect(dialog.get_by_role('alert')).to_contain_text('用户名或密码不正确')
     login(PASSWORD)
     check = dialog.get_by_role('button', name='检查记忆连接')
     expect(check).to_be_visible()
-    assert not state.calls
+    expect(dialog.get_by_text('tester', exact=True)).to_be_visible()
+    assert not any('/proxy/test-mem/' in path for _, path, *_ in state.calls)
     assert len(page.context.cookies()) == 1
     assert all(c['httpOnly'] and c['sameSite'] == 'Strict' and KEY not in c['value']
                for c in page.context.cookies())
     page.reload(wait_until='domcontentloaded')
     open_login()
+    expect(dialog.get_by_text('tester', exact=True)).to_be_visible()
     with page.expect_response('**/api/unified/memory-check') as response:
         check.click()
     assert response.value.json() == {'code': 0, 'data': {'total': 7}}
@@ -355,7 +358,8 @@ def test_login_read_only_check_and_logout(unified):
         expect(dialog).not_to_contain_text('7 条活跃记忆')
     before = len(state.calls)
     dialog.get_by_role('button', name='退出登录').click()
-    expect(dialog.get_by_label('用户名')).to_be_visible()
+    expect(dialog.get_by_text('未登录', exact=True)).to_be_visible()
+    expect(dialog.get_by_text('tester', exact=True)).to_have_count(0)
     assert page.evaluate('''async () => (await fetch('/api/unified/memory-check', {
         headers: {'X-Icarus-WebUI': '1'}
     })).status''') == 401
@@ -373,7 +377,7 @@ def open_activity(unified):
     account.get_by_label('用户名').fill('tester')
     account.get_by_label('密码').fill(PASSWORD)
     account.get_by_role('button', name='登录 WebUI').click()
-    expect(account).to_contain_text('已登录 WebUI')
+    expect(account.get_by_text('tester', exact=True)).to_be_visible()
     page.keyboard.press('Escape')
     expect(page.get_by_text('没有符合条件的事件。')).to_be_visible()
     return page, state
@@ -520,9 +524,9 @@ def test_service_memory_page_and_batch_details(unified):
     account.get_by_role('button', name='登录', exact=True).click()
     account.get_by_label('用户名').fill('tester')
     account.get_by_label('密码').fill(PASSWORD)
-    account.get_by_role('button', name='登录 WebUI').click()
     with page.expect_response('**/api/unified/memories') as response:
-        account.get_by_role('link', name='查看服务端记忆').click()
+        account.get_by_role('button', name='登录 WebUI').click()
+    account.get_by_role('link', name='查看服务端记忆').click()
     assert 'not-for-browser' not in response.value.text()
     expect(page.get_by_role('status')).to_contain_text('共 21 条')
     expect(page.locator('.a-item')).to_have_count(20)
@@ -571,11 +575,10 @@ def test_service_memory_page_and_batch_details(unified):
     page.keyboard.press('Escape')
     expect(drawer).not_to_be_visible()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    page.get_by_role('button', name='展开侧栏').click()
-    page.get_by_role('button', name='账户', exact=True).click()
-    account.get_by_role('button', name='登录', exact=True).click()
+    page.get_by_role('banner').get_by_role('button', name='账户', exact=True).click()
+    expect(account.get_by_text('tester', exact=True)).to_be_visible()
     account.get_by_role('button', name='退出登录').click()
-    expect(account.get_by_label('用户名')).to_be_visible()
+    expect(account.get_by_text('未登录', exact=True)).to_be_visible()
     page.keyboard.press('Escape')
     expect(page.get_by_role('alert')).to_contain_text('请先')
     expect(page.locator('.a-item')).to_have_count(0)

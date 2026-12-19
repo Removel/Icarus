@@ -57,7 +57,7 @@ def test_uncertain_creation_reuses_id_and_does_not_submit_on_reconnect(page):
     editor.fill('核对创建结果')
     editor.press('Enter')
     expect(page.get_by_role('alert')).to_contain_text('创建结果尚未确认')
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible(timeout=10000)
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible(timeout=10000)
     assert not any(c['method'] == 'POST /events' for c in state['calls'])
     editor.press('Enter')
     expect(page.locator('.chat-user')).to_contain_text('核对创建结果')

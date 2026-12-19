@@ -54,22 +54,25 @@ def test_live_thought_is_visible_and_manual_collapse_survives_updates(page, widt
     expect(panel).to_be_visible()
     expect(panel).to_have_text('实时分析可见')
     page.screenshot(path=f'test-results/live-thought-default-{width}.png')
-    page.locator('.chat-process > summary').click()
+    page.locator('.chat-thinking > summary').click()
     expect(panel).not_to_be_visible()
     emit('assistant.thinking_delta', {'step': 1, 'text': '，继续分析'})
     emit('task.finished', {'status': 'completed'})
     expect(panel).not_to_be_visible()
-    page.locator('.chat-process > summary').click()
+    page.locator('.chat-thinking > summary').click()
     expect(panel).to_contain_text('继续分析')
     page.reload()
-    expect(page.locator('.chat-process')).not_to_have_attribute('open', '')
+    expect(page.locator('.chat-thinking')).not_to_have_attribute('open', '')
 
 
-def test_ending_task_keeps_live_thought_open(page):
+def test_ending_task_keeps_manually_expanded_thought_open(page):
     _, emit = gateway(page)
     emit('task.started', {})
     emit('assistant.thinking_delta', {'step': 1, 'text': '保留阅读位置'})
     expect(page.locator('.chat-reasoning-text')).to_be_visible()
+    header = page.locator('.chat-thinking summary')
+    header.click()
+    header.click()
     emit('assistant.thinking', {'step': 1, 'text': '保留阅读位置'})
     emit('task.finished', {'status': 'completed'})
     expect(page.locator('.chat-reasoning-text')).to_be_visible()
@@ -109,9 +112,10 @@ def test_pinned_sessions_remain_first_and_sort_inside_group(page):
 def test_manual_collapse_survives_virtual_list_remount(page):
     _, emit = gateway(page)
     emit('user.message', {'text': '最早问题'})
+    emit('task.started', {})
     emit('assistant.thinking_delta', {'step': 1, 'text': '最早思考'})
     expect(page.locator('.chat-reasoning-text')).to_be_visible()
-    page.locator('.chat-process > summary').click()
+    page.locator('.chat-thinking > summary').click()
     emit('task.finished', {'status': 'completed'})
     for index in range(2, 44):
         task = f'task-{index}'
@@ -119,5 +123,5 @@ def test_manual_collapse_survives_virtual_list_remount(page):
         emit('assistant.message', {'step': 1, 'text': '完整回答。' * 20}, task_id=task)
     expect(page.locator('[data-virtualized]')).to_have_count(1)
     page.get_by_role('navigation', name='对话目录').get_by_role('button', name='最早问题', exact=True).click()
-    expect(page.locator('.chat-process')).to_be_attached()
-    expect(page.locator('.chat-process')).not_to_have_attribute('open', '')
+    expect(page.locator('.chat-thinking')).to_be_attached()
+    expect(page.locator('.chat-thinking')).not_to_have_attribute('open', '')

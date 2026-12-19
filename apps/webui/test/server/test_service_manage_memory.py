@@ -85,6 +85,7 @@ def test_local_session_calls_only_the_new_memory_proxy():
                 assert "HttpOnly" in cookies[0] and "SameSite=Strict" in cookies[0]
                 assert SERVICE_KEY not in cookies[0] and "icarus_device" not in cookies[0]
                 cookie = cookies[0].split(";", 1)[0]
+                assert call('session')[1]['data']['username'] == 'tester'
                 assert call("memory-check")[1] == {"code": 0, "data": {"total": 0}}
                 path, headers = calls[-1]
                 assert path == "/proxy/mem-fixture/api/domain/memories?status=active&page=1&limit=1"

@@ -351,9 +351,14 @@ export default function ChatApp({
                   : '正在执行'}
               </span>
             )}
-            <span className="chat-connection-status" role="status">
-              {chat.connected ? '已连接' : ''}
-            </span>
+            {chat.connected && (
+              <span
+                className="chat-connection-dot"
+                role="status"
+                aria-label="Agent 已连接"
+                title="Agent 已连接"
+              />
+            )}
           </div>
         </div>
         {chat.error && (

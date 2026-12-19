@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef } from 'react';
 import ChatContent from './ChatContent';
+import ThinkingWave from './ThinkingWave';
+import { IconThinking, IconChevronDown } from './dswui/Icons';
 import useChatText from './useChatText';
 import type { ChatItem } from './updates';
 
@@ -20,37 +21,37 @@ export default function ChatReasoning({
   loading: boolean;
   onGrowth: () => void;
 }) {
-  const node = useRef<HTMLDivElement>(null);
-  // Keep presentation state outside the collapsible content so reopening
-  // a thought does not replay text that has already arrived.
+  const thinking = running && !entry.final;
+  const open = expanded ?? Boolean(thinking && entry.live && !loading);
+  // Keep the reveal cursor when the user collapses and reopens a live step.
   const content = useChatText(entry.text, Boolean(entry.live && active && !loading), onGrowth);
-  useLayoutEffect(() => {
-    if (!node.current) return;
-    const observer = new ResizeObserver(onGrowth);
-    observer.observe(node.current);
-    return () => observer.disconnect();
-  }, [onGrowth]);
-  const open = expanded ?? Boolean(!loading && (entry.live || running));
   return (
-    <div ref={node} className="chat-message chat-thinking">
-      <details open={open}>
-        <summary
-          onClick={(event) => {
-            event.preventDefault();
-            onDisclosure(!open);
-          }}
-        >
-          {entry.final || !running ? '已思考' : '正在思考'}
-        </summary>
-        <div className="chat-reasoning-text" data-streaming={content !== entry.text || undefined}>
-          <ChatContent
-            text={content}
-            live={false}
-            streaming={Boolean(entry.live && (!entry.final || content !== entry.text))}
-            onGrowth={onGrowth}
-          />
-        </div>
-      </details>
-    </div>
+    <details className="chat-message chat-thinking" open={open}>
+      <summary
+        className="think-head"
+        onClick={(event) => {
+          event.preventDefault();
+          onDisclosure(!open);
+        }}
+      >
+        <IconThinking className="think-icon" />
+        <span>{thinking ? '正在思考' : '已思考'}</span>
+        {thinking && <ThinkingWave active={active && !loading} />}
+        <span className="caret" aria-hidden="true">
+          <IconChevronDown />
+        </span>
+      </summary>
+      <div
+        className="think-body chat-reasoning-text"
+        data-streaming={content !== entry.text || undefined}
+      >
+        <ChatContent
+          text={content}
+          live={false}
+          streaming={Boolean(entry.live && (!entry.final || content !== entry.text))}
+          onGrowth={onGrowth}
+        />
+      </div>
+    </details>
   );
 }

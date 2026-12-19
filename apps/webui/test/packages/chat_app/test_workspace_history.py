@@ -109,7 +109,7 @@ def test_workspace_history_works_when_local_storage_is_unavailable(page):
     page.get_by_role('option', name='/tmp/webui-test', exact=True).click()
     modal.get_by_role('textbox', name='工作区路径', exact=True).fill('/tmp/local-only')
     modal.get_by_role('button', name='连接工作区', exact=True).click()
-    expect(page.get_by_text('已连接', exact=True)).to_be_visible()
+    expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible()
     modal = workspace_settings(page)
     modal.get_by_role('combobox', name='工作区历史记录', exact=True).click()
     expect(page.get_by_role('option')).to_have_text(['/tmp/local-only', '/tmp/webui-test'])
