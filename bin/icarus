@@ -39,4 +39,4 @@ case "$python_check_status" in
     ;;
 esac
 
-exec "$python_bin" "$repo_root/scripts/icarus/main.py" "$@"
+exec "$python_bin" "$repo_root/icarus" "$@"

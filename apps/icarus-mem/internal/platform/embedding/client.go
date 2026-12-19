@@ -49,6 +49,9 @@ func (c *Client) Embed(ctx context.Context, texts []string) ([][]float32, error)
 		return nil, unavailable(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

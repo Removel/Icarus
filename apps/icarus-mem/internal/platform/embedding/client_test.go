@@ -13,6 +13,36 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/platform/config"
 )
 
+func TestEmbedOptionalBearer(t *testing.T) {
+	for _, token := range []string{"", "fixture"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			want := ""
+			if token != "" {
+				want = "Bearer " + token
+			}
+			if r.Header.Get("Authorization") != want {
+				t.Error("wrong authorization")
+			}
+			w.Write([]byte(`{"data":[{"index":0,"embedding":[0.5]}]}`))
+		}))
+		defer srv.Close()
+		t.Setenv("ICARUS_MEM_EMBEDDING_URL", srv.URL)
+		t.Setenv("ICARUS_MEM_EMBEDDING_MODEL", "test")
+		t.Setenv("ICARUS_MEM_EMBEDDING_API_KEY", token)
+		cfg, err := config.Load("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		client, err := NewClient(cfg.Embedding, srv.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Embed(t.Context(), []string{"测试"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestEmbedProtocol(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

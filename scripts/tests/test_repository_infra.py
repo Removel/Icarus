@@ -2,14 +2,9 @@ from pathlib import Path
 import subprocess
 
 import pytest
-import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CONTROL_DIR = ROOT / "scripts" / "icarus"
-if str(CONTROL_DIR) not in sys.path:
-    sys.path.insert(0, str(CONTROL_DIR))
-from main import ControlError, IcarusControl
 
 
 def git(*args):
@@ -24,8 +19,7 @@ def test_make_log_shortcut_uses_registered_lifecycle(tmp_path, app):
     import os
     import shutil
     shutil.copy2(ROOT / "Makefile", tmp_path / "Makefile")
-    binary = tmp_path / "bin/icarus"
-    binary.parent.mkdir()
+    binary = tmp_path / "icarus"
     log = tmp_path / "arguments.json"
     binary.write_text("#!/usr/bin/env python3\nimport json, os, sys\nfrom pathlib import Path\n"
                       "Path(os.environ['CALL_LOG']).write_text(json.dumps(sys.argv[1:]))\n")
@@ -70,59 +64,6 @@ def test_nested_service_data_remains_private_after_app_ignore_consolidation():
     ]
     ignored = git("check-ignore", "--no-index", *paths).splitlines()
     assert set(ignored) == set(paths)
-
-
-@pytest.mark.parametrize("app", ["agent", "tui"])
-def test_service_dev_install_prepares_local_env_without_docker_or_overwriting_env(tmp_path, app, monkeypatch):
-    import shutil
-    shutil.copy2(ROOT / "icarus.toml", tmp_path / "icarus.toml")
-    (tmp_path / ".env").write_text("USER_SETTING=keep\n", encoding="utf-8")
-    control = IcarusControl(tmp_path, cwd=tmp_path, environ={})
-    commands = []
-    monkeypatch.setattr(control, "_run_checked", lambda command, environment=None: commands.append(list(command)) or 0)
-    assert control.run(["install", app, "--dev"]) == 0
-    targets = ["agent", "tui"] if app == "tui" else ["agent"]
-    assert commands == [["bash", str(tmp_path / f"apps/{name}/scripts/install.sh"), "--dev"] for name in targets]
-    assert (tmp_path / ".env").read_text() == "USER_SETTING=keep\n"
-    assert not (tmp_path / ".venv").exists()
-
-
-@pytest.mark.parametrize("app", ["agent", "tui"])
-def test_failed_service_dev_install_does_not_continue_to_command_links(tmp_path, app, monkeypatch):
-    import shutil
-    shutil.copy2(ROOT / "icarus.toml", tmp_path / "icarus.toml")
-    control = IcarusControl(tmp_path, cwd=tmp_path, environ={})
-    commands = []
-    def fail(command, environment=None):
-        commands.append(list(command))
-        raise ControlError("private install failed")
-    monkeypatch.setattr(control, "_run_checked", fail)
-    with pytest.raises(ControlError, match="private install failed"):
-        control.run(["install", app, "--dev"])
-    assert len(commands) == 1
-
-
-def test_infra_compose_files_preserve_data_paths_and_network():
-    import yaml
-    for name, image in (("postgres", "${ICARUS_POSTGRES_IMAGE:-pgvector/pgvector:pg17}"),
-                        ("falkordb", "${ICARUS_FALKORDB_IMAGE:-falkordb/falkordb:v4.22.1}")):
-        path = ROOT / "infra" / name / "compose.yaml"
-        assert path.exists(), f"{name} must have independently managed infrastructure"
-        doc = yaml.safe_load(path.read_text())
-        assert set(doc["services"]) == {name}
-        assert doc["networks"]["icarus"]["external"] is True
-        assert doc["networks"]["icarus"]["name"] == "${ICARUS_NETWORK:-icarus}"
-        service = doc["services"][name]
-        assert service["image"] == image
-        assert f"services/{name}" in str(service["volumes"])
-        assert service["healthcheck"]
-
-
-def test_legacy_compose_apps_are_not_launched():
-    import tomllib
-    registry = tomllib.loads((ROOT / 'icarus.toml').read_text())['components']
-    assert not {'gateway', 'mem0', 'openkb', 'rela-mem'}.intersection(registry)
-    assert 'agent_app.transport.main' in registry['agent']['process_markers']
 
 
 def test_service_workflow_covers_root_control_and_runs_the_app_entrypoints():

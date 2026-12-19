@@ -1,6 +1,6 @@
 # Icarus Backend HTTP API
 
-[本地初始化](README.md) · [内部 RPC](RPC.md)
+[单机部署](../../docs/spec/2026-12-19-server-cli/plan.md) · [内部 RPC](RPC.md)
 
 两个 API 进程均提供匿名 `GET /healthz`。业务请求通过单个 `Authorization: Bearer <key>` 传递凭据，JSON 请求设置 `Content-Type: application/json`。除动态代理外，业务响应为 HTTP 200，按 `code` 判断是否成功，例如 `{"code":0,"message":"success","data":null}`。
 

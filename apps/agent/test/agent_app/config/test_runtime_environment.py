@@ -8,17 +8,15 @@ from packages import runtime_environment
 def test_direct_entry_uses_toml_runtime_with_process_precedence(monkeypatch, tmp_path):
     (tmp_path / 'packages').mkdir()
     monkeypatch.setattr(runtime_environment, '__file__', str(tmp_path / 'packages/runtime_environment.py'))
-    (tmp_path / 'icarus.toml').write_text('version = 1\n[runtime]\ndata_dir = "~/.icarus"\n'
-                                            '[runtime.env]\nFEATURE_ENABLED = true\nNO_PROXY = "base"\n')
-    (tmp_path / 'icarus.local.toml').write_text('[runtime]\ndata_dir = "' + str(tmp_path / 'data') + '"\n'
-                                              '[runtime.env]\nNO_PROXY = "overlay"\n')
+    (tmp_path / 'icarus.toml').write_text(f'data_dir = "{(tmp_path / "data").as_posix()}"\n')
+    (tmp_path / 'icarus.local.toml').write_text('[runtime.env]\nFEATURE_ENABLED = true\n')
     monkeypatch.delenv('ICARUS_DATA_DIR', raising=False)
     monkeypatch.delenv('FEATURE_ENABLED', raising=False)
     monkeypatch.setenv('NO_PROXY', 'process')
     monkeypatch.setattr(runtime_environment, 'load_dotenv', lambda **kwargs: None)
     assert runtime_environment.get_icarus_data_dir() == tmp_path / 'data'
     import os
-    assert os.environ['FEATURE_ENABLED'] == 'true'
+    assert 'FEATURE_ENABLED' not in os.environ
     assert os.environ['NO_PROXY'] == 'process'
 
 

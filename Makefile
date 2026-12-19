@@ -2,53 +2,48 @@ PYTHON ?= python3
 ARGS ?=
 APP ?=
 REPO_ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+CLI := "$(REPO_ROOT)/icarus"
 
-.PHONY: install install-dev install-commands install-agent install-tui start stop status agent agent-logs tui webui-up webui-down webui-logs test test-agent typecheck-agent check-package-agent test-tui test-backend test-icarus-mem test-webui
+.PHONY: build init start stop restart status install install-dev install-commands install-agent install-tui agent agent-logs tui webui-up webui-down webui-logs test test-cli test-agent typecheck-agent check-package-agent test-tui test-backend test-icarus-mem test-webui
 
-install:
-	PYTHON="$(PYTHON)" "$(REPO_ROOT)/bin/icarus" install $(APP)
+build:
+	bash "$(REPO_ROOT)/cli/build.sh"
+
+init start stop restart status:
+	$(CLI) $@ $(APP) $(ARGS)
+
+install: init
 
 install-dev:
-	PYTHON="$(PYTHON)" "$(REPO_ROOT)/bin/icarus" install $(APP) --dev
+	bash "$(REPO_ROOT)/apps/agent/scripts/install.sh" --dev
+	bash "$(REPO_ROOT)/apps/tui/scripts/install.sh" --dev
 
 install-commands:
 	"$(REPO_ROOT)/scripts/install-commands.sh"
 
-install-agent:
-	PYTHON="$(PYTHON)" "$(REPO_ROOT)/bin/icarus" install agent
-
-install-tui:
-	PYTHON="$(PYTHON)" "$(REPO_ROOT)/bin/icarus" install tui
-
-start:
-	"$(REPO_ROOT)/bin/icarus" start $(APP) $(ARGS)
-
-stop:
-	"$(REPO_ROOT)/bin/icarus" stop $(APP)
-
-status:
-	"$(REPO_ROOT)/bin/icarus" status $(APP)
+install-agent install-tui:
+	bash "$(REPO_ROOT)/apps/$(subst install-,,$@)/scripts/install.sh" $(ARGS)
 
 agent:
-	"$(REPO_ROOT)/bin/icarus" start agent
+	$(CLI) start agent
 
-agent-logs:
-	"$(REPO_ROOT)/bin/icarus" logs agent
+agent-logs webui-logs:
+	$(CLI) logs $(subst -logs,,$@) $(ARGS)
 
 tui:
-	"$(REPO_ROOT)/bin/icarus" tui $(ARGS)
+	$(CLI) tui $(ARGS)
 
 webui-up:
-	"$(REPO_ROOT)/bin/icarus" start webui
+	$(CLI) start webui
 
 webui-down:
-	"$(REPO_ROOT)/bin/icarus" stop webui
-
-webui-logs:
-	"$(REPO_ROOT)/bin/icarus" logs webui
+	$(CLI) stop webui
 
 test:
 	"$(REPO_ROOT)/scripts/test.sh"
+
+test-cli:
+	"$(REPO_ROOT)/apps/agent/.venv/bin/python" -m pytest cli/test scripts/tests -q
 
 test-agent:
 	"$(REPO_ROOT)/apps/agent/scripts/test.sh"

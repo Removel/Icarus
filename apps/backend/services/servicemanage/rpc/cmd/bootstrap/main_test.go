@@ -32,6 +32,52 @@ func bootstrapDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+func TestManagedBootstrapRecoversUncommittedStaging(t *testing.T) {
+	db, dir := bootstrapDB(t), t.TempDir()
+	t.Setenv("ICARUS_BACKEND_MEM_URL", "http://127.0.0.1:8081")
+	path := filepath.Join(dir, "webui", ".env")
+	if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("SERVICE_ID=partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed(t.Context(), db, dir, strings.Repeat("ab", 32), "http://127.0.0.1:8765"); err != nil {
+		t.Fatal(err)
+	}
+	row, err := model.NewStore(db).ByName(t.Context(), "webui")
+	data, readErr := os.ReadFile(path)
+	if err != nil || readErr != nil || !strings.Contains(string(data), row.ServiceID) {
+		t.Fatal("missing issued key")
+	}
+}
+
+func TestManagedBootstrapReconcilesOnlyAddresses(t *testing.T) {
+	db, dir := bootstrapDB(t), t.TempDir()
+	store := model.NewStore(db)
+	key := strings.Repeat("ca", 32)
+	var old string
+	for _, port := range []string{"8001", "8002"} {
+		t.Setenv("ICARUS_BACKEND_MEM_URL", "http://127.0.0.1:"+port)
+		if err := seed(t.Context(), db, dir, key, "http://localhost:"+port); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := store.List(t.Context())
+		if err != nil || len(rows) != 3 {
+			t.Fatal("expected three services", err)
+		}
+		agent, _ := store.ByName(t.Context(), "agent")
+		mem, _ := store.ByName(t.Context(), "mem")
+		if *agent.URL != "http://localhost:"+port || *mem.URL != "http://127.0.0.1:"+port {
+			t.Fatal("stale URL")
+		}
+		if old != "" && old != mem.ServiceKeyHash {
+			t.Fatal("rotated existing key")
+		}
+		old = mem.ServiceKeyHash
+	}
+}
+
 func TestBootstrapRegistersOnce(t *testing.T) {
 	db, dir := bootstrapDB(t), t.TempDir()
 	ctx := t.Context()

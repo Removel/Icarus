@@ -368,7 +368,8 @@ func classifyError(err error) error {
 	if strings.Contains(lower, "timed out") || strings.Contains(lower, "timeout") && strings.Contains(lower, "query") {
 		return fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
 	}
-	if strings.Contains(lower, "unique constraint") || strings.Contains(lower, "already exists") {
+	if strings.Contains(lower, "unique constraint") || strings.Contains(lower, "already exists") ||
+		strings.HasSuffix(lower, "is already indexed") {
 		return fmt.Errorf("%w: %w", apperr.ErrGraphConflict, err)
 	}
 	return fmt.Errorf("%w: %w", apperr.ErrGraphStore, err)

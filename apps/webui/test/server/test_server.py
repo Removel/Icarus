@@ -148,6 +148,27 @@ def request(production, method="GET", path="/", body=None, headers=None):
         connection.close()
 
 
+def test_local_reverse_proxy_requires_https_origin():
+    script = '''
+    import {createUnifiedApi} from './server/unified.mjs';
+    import assert from 'node:assert/strict';
+    const env = {ICARUS_SERVICE_MANAGER_ENDPOINT: 'http://127.0.0.1:9',
+      ICARUS_SERVICE_USER_KEY: 'uk_fixture', ICARUS_LOCAL_LOGIN_USERNAME: 'owner',
+      ICARUS_LOCAL_LOGIN_PASSWORD: 'fixture-password-1234'};
+    assert.throws(() => createUnifiedApi(env, 'http://remote.example.org'));
+    const api = createUnifiedApi(env, 'https://remote.example.org');
+    const req = {method:'GET',url:'/api/unified/session',headers:{host:'remote.example.org',
+      'x-icarus-webui':'1'},socket:{localAddress:'127.0.0.1',remoteAddress:'127.0.0.1'}};
+    const res = {setHeader(){},end(){},writeHead(code){this.statusCode=code;}};
+    await api(req, res); assert.equal(res.statusCode,200);
+    req.headers.origin = 'https://other.example.org';
+    await api(req, res); assert.equal(res.statusCode,403);
+    delete req.headers.origin; req.socket.remoteAddress='10.0.0.2';
+    await api(req, res); assert.equal(res.statusCode,403);
+    '''
+    subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT, check=True)
+
+
 def test_static_authentication_and_paths(production):
     assert request(production)[0] == 401
     status, headers, body = request(production, headers={"Authorization": AUTH})

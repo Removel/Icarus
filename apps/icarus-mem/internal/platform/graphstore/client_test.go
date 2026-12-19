@@ -216,6 +216,15 @@ func TestClientExecReadAndErrorClassification(t *testing.T) {
 	}
 }
 
+func TestEnsureIndexOnRestoredFalkorDB(t *testing.T) {
+	client := newClientWithExecutor("icarus_mem", &fakeExecutor{doFn: func(context.Context, ...any) (any, error) {
+		return nil, errors.New("Attribute 'id' is already indexed")
+	}})
+	if err := client.EnsureIndex(t.Context(), "Memory", "id"); !errors.Is(err, apperr.ErrGraphConflict) {
+		t.Fatalf("已存在的索引应按冲突处理而不是图服务故障: %v", err)
+	}
+}
+
 func TestEnsureIndexAndConstraintValidation(t *testing.T) {
 	exec := &fakeExecutor{}
 	client := newClientWithExecutor("icarus_mem", exec)

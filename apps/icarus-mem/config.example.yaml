@@ -5,7 +5,8 @@
 # ICARUS_SERVICES_URL：心跳目标，默认 http://127.0.0.1:18090。
 # 数据库和向量配置可用环境变量覆盖：ICARUS_MEM_DATABASE_DSN、ICARUS_MEM_FALKORDB_PASSWORD、
 # ICARUS_MEM_EMBEDDING_URL、ICARUS_MEM_EMBEDDING_MODEL。DSN 须包含实际数据库账号与密码。
-# 使用根目录的中间件时，DSN 密码对应 ICARUS_MEM_POSTGRES_PASSWORD；FalkorDB 使用同名密码变量。
+# ICARUS_MEM_EMBEDDING_API_KEY 可选，只从进程环境读取并作为 Bearer 发送。
+# 使用单机分发包时，上述配置由 CLI 注入，用户只需填写分发包 .env 中的 EMBEDDING_*。
 server:
   host: 127.0.0.1
   port: 8081

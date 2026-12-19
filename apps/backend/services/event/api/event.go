@@ -3,6 +3,8 @@ package main
 import (
 	"flag"
 	"net/http"
+	"os"
+	"strconv"
 
 	"github.com/Removel/Icarus/apps/backend/services/event/api/internal/handler"
 	pb "github.com/Removel/Icarus/apps/backend/services/event/rpc/eventpb"
@@ -25,6 +27,12 @@ func main() {
 
 	var c config
 	conf.MustLoad(*configFile, &c)
+	if port := os.Getenv("EVENT_API_PORT"); port != "" {
+		var err error
+		c.Port, err = strconv.Atoi(port)
+		logx.Must(err)
+		c.EventRPC.Endpoints = []string{"127.0.0.1:" + os.Getenv("EVENT_RPC_PORT")}
+	}
 	conn := zrpc.MustNewClient(c.EventRPC).Conn()
 	defer conn.Close()
 	server := newServer(c.RestConf, pb.NewEventClient(conn))

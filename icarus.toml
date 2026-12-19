@@ -1,78 +1,28 @@
-# Public topology only. Credentials belong in .env; local overrides stay ignored.
-version = 1
-
-[runtime]
+# 单机运行参数。默认只需填写同目录的 .env。
 data_dir = "~/.icarus"
+workspace = "~/IcarusWorkspace"
 
-[components.agent]
-kind = "app"
-provisioning = "process"
-default_stack = true
-endpoint = "http://127.0.0.1:8765"
-workdir = "."
-start_command = ["{repo_root}/apps/agent/.venv/bin/python", "-m", "agent_app.transport.main", "--host", "{host}", "--port", "{port}"]
-install_command = ["bash", "{repo_root}/apps/agent/scripts/install.sh"]
-dev_install_command = ["bash", "{repo_root}/apps/agent/scripts/install.sh", "--dev"]
-process_markers = ["agent_app.transport.main"]
-probe = { type = "http", path = "/health", expect_body = { status = "ready" } }
-
-[components.tui]
-kind = "app"
-provisioning = "foreground"
-default_stack = true
-workdir = "."
-start_command = ["bash", "{repo_root}/apps/tui/scripts/start.sh"]
-install_command = ["bash", "{repo_root}/apps/tui/scripts/install.sh"]
-dev_install_command = ["bash", "{repo_root}/apps/tui/scripts/install.sh", "--dev"]
-process_markers = ["apps.tui.src.main", "apps/tui/scripts/start.sh"]
-endpoint_args = { "--gateway-url" = "agent" }
-[components.tui.requires.agent]
-required = true
-
-[components.webui]
-kind = "app"
-provisioning = "process"
-default_stack = true
-endpoint = "http://127.0.0.1:8080"
-workdir = "apps/webui"
-host_env = "ICARUS_WEBUI_HOST"
-port_env = "ICARUS_WEBUI_PORT"
-start_command = ["bash", "{repo_root}/apps/webui/scripts/start.sh"]
-install_command = ["bash", "{repo_root}/apps/webui/scripts/install.sh"]
-dev_install_command = ["bash", "{repo_root}/apps/webui/scripts/install.sh", "--dev"]
-process_markers = ["server/index.mjs", "scripts/start.sh"]
-probe = { type = "http", path = "/health" }
-[components.postgres]
-kind = "middleware"
-provisioning = "compose"
+[webui]
 host = "127.0.0.1"
-port = 15432
-host_env = "ICARUS_POSTGRES_BIND_HOST"
-port_env = "ICARUS_POSTGRES_PORT"
-network_host = "postgres"
-network_port = 5432
-shared_network = true
-compose = "infra/postgres/compose.yaml"
-compose_project = "icarus-postgres"
-image_action = "pull"
-data_dir = "services/postgres"
-env = { ICARUS_POSTGRES_USER = "icarus_admin", ICARUS_POSTGRES_DATABASE = "postgres" }
-secret_env = { ICARUS_POSTGRES_PASSWORD = "ICARUS_POSTGRES_PASSWORD", ICARUS_MEM_POSTGRES_PASSWORD = "ICARUS_MEM_POSTGRES_PASSWORD" }
-probe = { type = "tcp" }
+port = 8080
+# 本机 HTTPS 反向代理转发到以上地址，保留 Host、Origin 并支持 WebSocket。
+# origin = "https://icarus.example.org"
 
-[components.falkordb]
-kind = "middleware"
-provisioning = "compose"
-host = "127.0.0.1"
-port = 16379
-host_env = "ICARUS_FALKORDB_BIND_HOST"
-port_env = "ICARUS_FALKORDB_PORT"
-network_host = "falkordb"
-network_port = 6379
-shared_network = true
-compose = "infra/falkordb/compose.yaml"
-compose_project = "icarus-falkordb"
-image_action = "pull"
-data_dir = "services/falkordb"
-secret_env = { ICARUS_MEM_FALKORDB_PASSWORD = "ICARUS_MEM_FALKORDB_PASSWORD" }
-probe = { type = "tcp" }
+[agent]
+port = 8765
+
+[memory]
+port = 8081
+
+[backend]
+service_rpc_port = 18089
+service_api_port = 18090
+event_rpc_port = 18091
+event_api_port = 18092
+
+[middleware]
+postgres_port = 15432
+redis_port = 26379
+falkordb_port = 16379
+nats_port = 24222
+nats_monitor_port = 28222

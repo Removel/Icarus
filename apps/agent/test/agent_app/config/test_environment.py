@@ -5,6 +5,16 @@ import httpx
 from agent_app.config.environment import load_icarus_environment
 
 
+def test_managed_process_does_not_reopen_dotenv(monkeypatch, tmp_path):
+    path = tmp_path / '.env'
+    path.write_text('UNRELATED_PRIVATE_VALUE=not-for-agent\n')
+    monkeypatch.setenv('ICARUS_ENVIRONMENT_READY', '1')
+    monkeypatch.setenv('ICARUS_ENV_FILE', str(path))
+    monkeypatch.delenv('UNRELATED_PRIVATE_VALUE', raising=False)
+    load_icarus_environment()
+    assert 'UNRELATED_PRIVATE_VALUE' not in os.environ
+
+
 def test_load_icarus_environment去掉NO_PROXY里IPv6的方括号(monkeypatch):
     monkeypatch.delenv("ICARUS_ENV_FILE", raising=False)
     monkeypatch.setenv(

@@ -24,10 +24,13 @@ REPO = ROOT.parents[1]
 
 @pytest.fixture(scope='module')
 def live_env():
-    sys.path.insert(0, str(REPO / 'scripts' / 'icarus'))
-    from environment import read_env_file
+    sys.path.insert(0, str(REPO))
+    from cli.config import load_config
 
-    return {**read_env_file(REPO / '.env'), **os.environ}
+    cfg = load_config(REPO)
+    keys = cfg.data / 'secrets.json'
+    env = cfg.environment('webui', json.loads(keys.read_text())) if keys.exists() else {}
+    return {**env, **os.environ}
 
 
 @pytest.fixture(scope='module')

@@ -2,41 +2,34 @@
 
 ## Scope and ownership
 
-Icarus is an application-oriented Monorepo. Keep business code, dependency declarations,
-lockfiles, Dockerfiles, app-owned Compose definitions, and development environments in the
-owning `apps/<app>/`. The narrow exception is independently managed, repository-owned
-middleware: its Compose definitions live in `infra/<component>/`, while `icarus.toml`
-registers public topology, commands and environment bindings. Mem0 and rela-mem share
-one independently managed PostgreSQL/pgvector instance, with separate databases and
-restricted application accounts. Application Compose files contain only their own services.
+Keep application dependencies, business settings, migrations and build inputs in `apps/<app>/`.
+The single-host distribution is assembled by `make build` (`cli/build.sh`). Use the same
+Linux architecture and Python minor version for the build and the server. The archive in
+`dist/` contains a blank `.env` template, `icarus.toml`, the launcher, CLI, Go programs,
+Agent wheels and protocol package, and the Node server and built assets. Extract into a
+new directory, never over an existing `.env`.
 
-The repository root provides a Python 3.11+ stdlib-only lifecycle and validation control
-plane, not a shared Python distribution, dependency manifest or environment. Applications
-consume connection environment variables and do not import the controller. The shared
-standalone loader reads only default root TOML runtime metadata, not component topology;
-managed children use the configuration already injected by the control plane. Keep public
-paths/addresses in TOML, credentials in ignored `.env`, and business settings in app-owned files.
+The host needs the package's matching Python minor version (3.11+) with venv, Node 22.12+,
+Git for knowledge files and Docker Compose v2. Fill `.env`
+(login, LLM and external embeddings; use the complete embeddings URL), run `./icarus init`,
+then `./icarus start`. `./icarus status` checks service connections. Use `./icarus logs agent`,
+`./icarus restart webui`, or `./icarus stop`. The default WebUI is http://127.0.0.1:8080.
+Ports, workspace and data directory can be changed in `icarus.toml`; stop before changing
+paths. For upgrades preserve `.env`, TOML settings and the entire data directory, including
+`secrets.json`; stop, switch releases, run `init` again, and start. This does not import old
+separate database volumes. Back those up before any manual migration.
 
-`bin/icarus` delegates to `scripts/icarus/`; Makefile targets are shortcuts to those
-same entry points. AgentRuntime runs inside Gateway; do not introduce a separate Agent
-process for convenience.
+`cli/` uses the Python standard library and owns the single middleware Compose project.
+Only middleware runs in Docker. Backend and icarus-mem use separate users and databases
+in one PostgreSQL instance. Application processes consume their own environment variables,
+not CLI modules. Never commit runtime data, credentials or build artifacts.
 
 ## Development and validation
 
-Use each application's private environment. Agent and Gateway keep separate `.venv` directories;
-both installers install the app-owned `apps/agent` editable distribution (`icarus` and `agent_app`).
-Do not use repository-root PYTHONPATH as a replacement for installing Agent. Gateway/TUI retain their
-own existing repository bootstrap for root-owned protocol/environment modules.
-
-`make typecheck-agent` checks both canonical Python packages; `make check-package-agent` builds a wheel,
-checks the built-in manifests and packaged defaults, and installs it into a disposable verification environment.
-Gateway's suite includes a real TCP/WebSocket test with production runtime/plugins/SQLite and deterministic
-local HTTP fixtures for external services; it is not a remote-model smoke.
-
-Mem0 and OpenKB run in Docker; their
-`.venv` directories are development/test environments, not additional production
-services. Install a service test environment with `icarus install mem0 --dev` or
-`icarus install openkb --dev`. This does not start a service or require model credentials.
+Use `make install-dev` to prepare the private Agent and TUI environments. `make tui`
+opens the independent terminal client from a source checkout. `make test-cli` runs CLI
+and repository tests. `make typecheck-agent` checks both canonical Python packages;
+`make check-package-agent` checks wheel resources in an isolated environment.
 
 Validate the smallest affected test first, then its application suite, then compile and
 `git diff --check`. `make test-mem0` and `make test-openkb` run the offline contract gates;

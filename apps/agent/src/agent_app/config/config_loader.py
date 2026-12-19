@@ -36,6 +36,10 @@ def get_config(settings_path: str | Path | None = None) -> ConfigModel:
         data = json.load(file)
     data["openai_api_key"] = os.getenv("OPENAI_API_KEY", "")
     data["anthropic_api_key"] = os.getenv("ANTHROPIC_API_KEY", "")
+    if os.getenv('ICARUS_ENVIRONMENT_READY') == '1' and (protocol := os.getenv('LLM_PROTOCOL')):
+        data['use_protocol'] = protocol
+        data[f'{protocol}_api_key'] = os.environ['LLM_API_KEY']
+        data[f'{protocol}_base_url'] = os.environ['LLM_BASE_URL']
     data["icarus_data_dir"] = os.getenv("ICARUS_DATA_DIR") or None
     _apply_endpoint_overrides(data, os.environ)
     return ConfigModel(**data)

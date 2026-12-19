@@ -45,6 +45,17 @@ def test_get_config_reads_models_secrets_and_skill_permissions(monkeypatch, tmp_
     assert config.get_model("thinking").model_name == "thinking-model"
 
 
+def test_managed_model_uses_only_selected_protocol(monkeypatch):
+    monkeypatch.setenv('ICARUS_ENVIRONMENT_READY', '1')
+    monkeypatch.setenv('LLM_PROTOCOL', 'anthropic')
+    monkeypatch.setenv('LLM_API_KEY', 'selected')
+    monkeypatch.setenv('LLM_BASE_URL', 'https://example.test/llm')
+    cfg = get_config()
+    assert cfg.use_protocol == 'anthropic'
+    assert cfg.anthropic_base_url == 'https://example.test/llm'
+    assert cfg.anthropic_api_key == 'selected'
+
+
 def test_get_config_default_resource_is_packaged():
     assert agent_package.__file__ is not None
     resource = config_loader._settings_resource()

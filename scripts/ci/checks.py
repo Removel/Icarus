@@ -11,7 +11,7 @@ import subprocess
 
 
 SOURCES = (
-    "scripts", "packages", "apps/agent/src", "apps/agent/scripts", "apps/tui/src",
+    "cli", "scripts", "packages", "apps/agent/src", "apps/agent/scripts", "apps/tui/src",
     "apps/webui/scripts",
 )
 

@@ -46,6 +46,8 @@ def repository_root() -> Path | None:
 
 
 def load_icarus_environment() -> None:
+    if os.getenv('ICARUS_ENVIRONMENT_READY') == '1':
+        return
     explicit = os.getenv("ICARUS_ENV_FILE")
     if explicit:
         path = Path(explicit).expanduser()

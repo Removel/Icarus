@@ -2,7 +2,13 @@
 
 WebUI 的 Node 入口提供静态资源、同源代理和单用户 Basic 认证。后端仍独立部署，浏览器入口认证不构成后端多租户隔离。统一后端的本地账号需要回环部署。
 
-## 本机运行
+## 单机分发（推荐）
+
+在分发包根目录填写 `.env` 中的模型和本地账号，执行 `./icarus init`、`./icarus start`，然后在浏览器打开命令输出的地址，在「账户 → 登录」登录。默认端口 8080。无需在此应用下另建 `.env.local`。CLI 统一注册服务并注入下表中的内部参数。状态检查：`./icarus status`，日志：`./icarus logs webui`。
+
+对外访问时让同机 HTTPS 反向代理转发至回环地址，保留 Host、Origin 和 WebSocket 升级头，在根 `icarus.toml` 的 `[webui]` 下显式设置 `origin = "https://your-domain.example"`。不要对外开放数据库、Agent 或内部 RPC。
+
+## 独立开发
 
 在 `apps/webui` 中使用 Node.js 22.12+、pnpm 10.32.1：
 
@@ -45,7 +51,7 @@ node --env-file=.env.local server/index.mjs
 
 后端地址不支持路径前缀或内嵌用户名密码。服务凭据只存在于 Node 进程，入口的 Authorization、Cookie 和客户端伪造的服务凭据不会转发到后端。健康检查 `GET /health` 无需认证，只表示 WebUI 进程存活，不代表后端可用。
 
-通过 `icarus start webui` 启动时，从仓库根 `.env` 读取服务配置，进程环境优先。开发入口和 Node 入口都需要在修改环境后重启。打开「账户 → 登录」后即可使用新版接口。
+通过单机 CLI 启动时，Node 只接收本服务需要的参数，不直接读取根 `.env`。改动登录配置后运行 `./icarus restart webui`；端口变化需要 `stop`、`init`、`start`。打开「账户 → 登录」后即可使用新版接口。
 
 服务或记忆写入超时后，可刷新对应记录核对结果再提交。服务注册、首次开通调用权限和重置凭据时，新签发的凭据只在当前操作结果中显示一次。重置会立即使对应旧凭据失效。若重置了 WebUI 正在使用的用户凭据，请更新 `ICARUS_SERVICE_USER_KEY` 并重启 WebUI。
 

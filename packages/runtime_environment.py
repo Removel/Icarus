@@ -46,17 +46,11 @@ def load_icarus_environment() -> None:
     repository_env = repository_root / ".env"
     # Runtime metadata is public TOML; existing process values keep precedence.
     import tomllib
-    runtime = {}
-    for name in ('icarus.toml', 'icarus.local.toml'):
-        path = repository_root / name
-        if path.is_file():
-            values = tomllib.loads(path.read_text(encoding='utf-8')).get('runtime', {})
-            runtime = {**runtime, **{key: value for key, value in values.items() if key != 'env'},
-                       'env': {**runtime.get('env', {}), **values.get('env', {})}}
-    for key, value in runtime.get('env', {}).items():
-        os.environ.setdefault(key, str(value).lower() if type(value) is bool else str(value))
-    if runtime.get('data_dir'):
-        os.environ.setdefault('ICARUS_DATA_DIR', str(Path(runtime['data_dir']).expanduser()))
+    path = repository_root / 'icarus.toml'
+    if path.is_file():
+        data_dir = tomllib.loads(path.read_text(encoding='utf-8')).get('data_dir')
+        if data_dir:
+            os.environ.setdefault('ICARUS_DATA_DIR', str(Path(data_dir).expanduser()))
     # Always name the repository-root .env explicitly. Falling back to a
     # bare load_dotenv() would search from the process cwd and could pick
     # up an unrelated .env; a missing file is a silent no-op.

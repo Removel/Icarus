@@ -31,6 +31,7 @@ type Config struct {
 
 // Embedding 配置完整接口地址、模型与请求超时，不绑定服务来源。
 type Embedding struct {
+	APIKey  string        `mapstructure:"-" json:"-"`
 	URL     string        `mapstructure:"url"`
 	Model   string        `mapstructure:"model"`
 	Timeout time.Duration `mapstructure:"timeout"`
@@ -149,6 +150,7 @@ func Load(path string) (Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
 	}
+	cfg.Embedding.APIKey = os.Getenv("ICARUS_MEM_EMBEDDING_API_KEY")
 	if strings.TrimSpace(cfg.Wiki.Dir) == "" {
 		if dataDir := strings.TrimSpace(os.Getenv("ICARUS_DATA_DIR")); dataDir != "" {
 			cfg.Wiki.Dir = filepath.Join(dataDir, "wiki")

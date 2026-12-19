@@ -3,6 +3,8 @@ package main
 import (
 	"flag"
 	"net/http"
+	"os"
+	"strconv"
 
 	"github.com/Removel/Icarus/apps/backend/services/servicemanage/api/internal/handler"
 	pb "github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/servicemanagepb"
@@ -26,6 +28,12 @@ func main() {
 
 	var c config
 	conf.MustLoad(*configFile, &c)
+	if port := os.Getenv("SERVICE_API_PORT"); port != "" {
+		var err error
+		c.Port, err = strconv.Atoi(port)
+		logx.Must(err)
+		c.ServiceManageRPC.Endpoints = []string{"127.0.0.1:" + os.Getenv("SERVICE_RPC_PORT")}
+	}
 	conn := zrpc.MustNewClient(c.ServiceManageRPC).Conn()
 	defer conn.Close()
 	server := newServer(c.RestConf, pb.NewServiceManageClient(conn))

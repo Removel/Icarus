@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"os"
 	"sync"
 
 	"github.com/Removel/Icarus/apps/backend/services/event/rpc/eventpb"
@@ -26,6 +27,12 @@ func main() {
 
 	var c config.Config
 	conf.MustLoad(*configFile, &c)
+	if port := os.Getenv("EVENT_RPC_PORT"); port != "" {
+		c.ListenOn = "127.0.0.1:" + port
+		c.PostgresDSN = os.Getenv("ICARUS_BACKEND_DSN")
+		c.Queue.URL = "nats://127.0.0.1:" + os.Getenv("NATS_PORT")
+		c.ServiceManageRPC.Endpoints = []string{"127.0.0.1:" + os.Getenv("SERVICE_RPC_PORT")}
+	}
 	ctx, err := svc.NewServiceContext(c)
 	if err != nil {
 		logx.Must(err)

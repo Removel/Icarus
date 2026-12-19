@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"os"
 
 	"github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/internal/config"
 	"github.com/Removel/Icarus/apps/backend/services/servicemanage/rpc/internal/server"
@@ -23,6 +24,11 @@ func main() {
 
 	var c config.Config
 	conf.MustLoad(*configFile, &c)
+	if port := os.Getenv("SERVICE_RPC_PORT"); port != "" {
+		c.ListenOn = "127.0.0.1:" + port
+		c.RedisAddr = "127.0.0.1:" + os.Getenv("REDIS_PORT")
+		c.PostgresDSN = os.Getenv("ICARUS_BACKEND_DSN")
+	}
 	ctx, err := svc.NewServiceContext(c)
 	if err != nil {
 		logx.Must(err)
