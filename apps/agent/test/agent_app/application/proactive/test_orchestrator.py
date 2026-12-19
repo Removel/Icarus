@@ -77,6 +77,26 @@ def test_chat_retry_tracks_submission_not_message_text(harness):
     asyncio.run(run())
 
 
+def test_replayed_observation_recovers_route_for_preexisting_session(harness):
+    from uuid import NAMESPACE_URL, uuid5
+
+    async def run():
+        event = harness.event('legacy', priority='urgent')
+        sid = uuid5(NAMESPACE_URL, 'proactive:legacy').hex
+        await harness.sessions.create_session(event.workspace_path, sid, load_runtime=False)
+        orchestrator = harness.orchestrator(task_timeout_sec=2)
+        await orchestrator.start()
+        try:
+            task = begin(orchestrator, event)
+            turn = await harness.sessions.next_submission()
+            await harness.sessions.finish(turn, 'notice')
+            await task
+            assert (await harness.sessions.get_session_status(event.workspace_path, sid)).channel_locked
+        finally:
+            await orchestrator.stop()
+    asyncio.run(run())
+
+
 def test_chat_rejects_observation_session_and_reports_cancellation(harness):
     async def run():
         orchestrator = harness.orchestrator(task_timeout_sec=1)

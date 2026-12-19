@@ -104,7 +104,9 @@ class TeamCoordinator:
         session_id = event.session_id
         assert session_id is not None and event.submission_id is not None
         async with self._lock(event.workspace_path, session_id):
-            await self._sessions.get_session_status(event.workspace_path, session_id)
+            status = await self._sessions.get_session_status(event.workspace_path, session_id)
+            if status.channel_locked:
+                raise ValueError('Chat cannot target an observation session')
             accepted = await self._sessions.submit(
                 event.workspace_path, session_id, event.content, submission_id=event.submission_id,
                 resources=event.resources, request_options=event.request_options,
@@ -123,15 +125,24 @@ class TeamCoordinator:
     ) -> tuple[str, str, bool]:
         """Submit a new turn and return its session ID, task ID and replay flag."""
         event = state.event
-        session_id = event.session_id or uuid5(NAMESPACE_URL, _submission_id(event.event_id)).hex
+        event_session = uuid5(NAMESPACE_URL, _submission_id(event.event_id)).hex
+        session_id = event.session_id or event_session
         async with self._lock(event.workspace_path, session_id):
             if event.session_id is None:
                 try:
-                    await self._sessions.create_session(event.workspace_path, session_id, load_runtime=False)
+                    await self._sessions.create_session(
+                        event.workspace_path, session_id, load_runtime=False,
+                        channel_id=event.channel_id, channel_locked=True,
+                    )
                 except SessionAlreadyExistsError:
                     # An earlier dispatch can be interrupted after creating the deterministic session.
                     pass
             status = await self._sessions.get_session_status(event.workspace_path, session_id)
+            if not status.channel_locked and session_id == event_session:
+                # Trusted replay of an event whose deterministic session predates topic storage.
+                await self._sessions.set_session_channel(
+                    event.workspace_path, session_id, event.channel_id, channel_locked=True,
+                )
             if state.prompt is not None and state.steer_task_id is None:
                 history, _ = await self._sessions.get_session_history(event.workspace_path, session_id)
                 for update in reversed(history):

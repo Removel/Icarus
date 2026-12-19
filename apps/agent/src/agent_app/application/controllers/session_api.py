@@ -12,8 +12,10 @@ from agent_app.plugins.prompt.config import PluginConfig as PromptConfig
 from agent_app.application.errors import SubmissionConflictError, AgentRuntimeStoppingError
 
 import asyncio
+from dataclasses import replace
 from typing import Any, cast
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from agent_app.application.errors import SessionChannelError
 from datetime import UTC, datetime, timedelta
 from functools import partial
 import logging
@@ -84,6 +86,7 @@ class SessionApi:
         clock: Callable[[], datetime] | None = None,
         session_factory=SessionRuntime,
         memory_binding_resolver: MemoryBindingResolver | None = None,
+        channel_validator: Callable[[str], Awaitable[None]] | None = None,
         session_store: SessionStore | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
@@ -104,6 +107,7 @@ class SessionApi:
             if memory_binding_resolver is not None else session_factory
         )
         self._session_store = session_store
+        self._channel_validator = channel_validator
         self._data_dir = (
             Path(data_dir).expanduser().resolve()
             if data_dir is not None
@@ -196,9 +200,13 @@ class SessionApi:
         *,
         load_runtime: bool = True,
         instructions: str | None = None,
+        channel_id: str | None = None,
+        channel_locked: bool = False,
     ) -> str:
         self._require_accepting()
         self.validate_session_instructions(instructions)
+        if channel_id is not None and not channel_locked:
+            await self._validate_channel(channel_id)
         identity = SessionIdentity.create(workspace_path, session_id or uuid4().hex)
         if self._entries.get(_key(identity)) is None and await self._store().session_exists(
             identity, include_deleted=True
@@ -215,7 +223,8 @@ class SessionApi:
                 "loading", "ready", "running", "unloading"
             }:
                 raise SessionAlreadyExistsError(identity.session_id)
-            await self._store().create_session(identity, instructions=instructions)
+            await self._store().create_session(identity, instructions=instructions,
+                                               channel_id=channel_id, channel_locked=channel_locked)
             if not load_runtime:
                 return identity.session_id
             task = self._begin_load_locked(entry)
@@ -423,6 +432,28 @@ class SessionApi:
     ) -> UnloadResult:
         return await self.reaper.unload_session(workspace_path, session_id)
 
+    async def _validate_channel(self, channel_id: str) -> None:
+        if self._channel_validator is None:
+            raise SessionChannelError('Agent 尚未连接记忆服务。')
+        await self._channel_validator(channel_id)
+
+    async def set_session_channel(
+        self, workspace_path: str | Path, session_id: str, channel_id: str | None, *, channel_locked: bool = False,
+    ) -> None:
+        self._require_accepting()
+        identity = SessionIdentity.create(workspace_path, session_id)
+        if channel_id is not None and not channel_locked:
+            await self._validate_channel(channel_id)
+        entry = await self._entry(identity)
+        async with entry.mutation_lock:
+            self._require_accepting()
+            self._require_not_discarding(entry)
+            self._require_persistence_available(entry)
+            if (entry.load_task or entry.unload_task or self._has_nonterminal_tasks(entry)
+                    or self._has_active_agent_work(entry)):
+                raise SessionChannelError('会话正在执行，请完成后再更换主题。')
+            await self._store().set_channel(identity, channel_id, channel_locked=channel_locked)
+
     async def get_session_status(
         self, workspace_path: str | Path, session_id: str
     ) -> SessionStatus:
@@ -431,9 +462,12 @@ class SessionApi:
         if entry is None:
             if not await self._store().session_exists(identity):
                 raise SessionNotFoundError(session_id)
-            return SessionStatus(identity.workspace_key, session_id, "unloaded")
-        self._require_not_discarding(entry)
-        return self._status(entry)
+            status = SessionStatus(identity.workspace_key, session_id, 'unloaded')
+        else:
+            self._require_not_discarding(entry)
+            status = self._status(entry)
+        channel_id, locked = await self._store().get_channel(identity)
+        return replace(status, channel_id=channel_id, channel_locked=locked)
 
     async def list_session_statuses(
         self, workspace_path: str | Path

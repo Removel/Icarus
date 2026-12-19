@@ -45,6 +45,8 @@ export default function useChatSession(hash: string, requestEvent: EventRequest)
   const [path, setPath] = useState(workspace);
   const { history: workspaceHistory, remember: rememberWorkspace } = useWorkspaceHistory();
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [draftChannel, setDraftChannel] = useState<string | null>(null);
+  const [currentStatus, setCurrentStatus] = useState<SessionStatus>();
   const [transcript, setTranscript] = useState(emptyTranscript);
   const transcriptRef = useRef(transcript);
   transcriptRef.current = transcript;
@@ -127,6 +129,8 @@ export default function useChatSession(hash: string, requestEvent: EventRequest)
   }, []);
   useEffect(() => {
     setPath(workspace);
+    setCurrentStatus(undefined);
+    if (sessionId || listedWorkspace.current !== workspace) setDraftChannel(null);
     setPriority('urgent');
     const moving = transfer.current;
     transfer.current = undefined;
@@ -258,6 +262,20 @@ export default function useChatSession(hash: string, requestEvent: EventRequest)
         }));
       if (stale) return;
       key = status.workspace_key;
+      setCurrentStatus(status);
+      if ('channel_id' in status) {
+        setSessions((items) =>
+          items.map((row) =>
+            row.session_id === sessionId
+              ? {
+                  ...row,
+                  channel_id: status.channel_id,
+                  channel_locked: status.channel_locked,
+                }
+              : row,
+          ),
+        );
+      }
       await gateway!.request('session.subscribe', { workspace_key: key, session_id: sessionId });
       if (stale) return;
       let state = cached ?? emptyTranscript();
@@ -376,6 +394,7 @@ export default function useChatSession(hash: string, requestEvent: EventRequest)
           workspace_path: workspace,
           session_id: attempt.id,
           load_runtime: false,
+          ...(draftChannel && { channel_id: draftChannel }),
         });
         createdStatus.current = session;
       }
@@ -387,6 +406,8 @@ export default function useChatSession(hash: string, requestEvent: EventRequest)
         return;
       const fresh = {
         session_id: session.session_id,
+        channel_id: session.channel_id ?? draftChannel,
+        channel_locked: session.channel_locked,
         first_user_input: '',
         created_at: new Date().toISOString(),
       };
@@ -820,6 +841,7 @@ export default function useChatSession(hash: string, requestEvent: EventRequest)
 
   async function send(steer = false) {
     if (
+      channelLocked ||
       !client.current ||
       !connected ||
       loading ||
@@ -899,7 +921,64 @@ export default function useChatSession(hash: string, requestEvent: EventRequest)
     }
   }
 
+  const current =
+    currentStatus?.session_id === sessionId
+      ? currentStatus
+      : sessions.find((s) => s.session_id === sessionId);
+  const channelId = sessionId ? (current?.channel_id ?? null) : draftChannel;
+  const channelLocked = Boolean(sessionId && current?.channel_locked);
+  const canSetChannel =
+    connected &&
+    !channelLocked &&
+    !busy &&
+    !loading &&
+    !submitting &&
+    !unknown &&
+    !queue.length &&
+    !transcript.tasks.length;
+
+  async function setChannel(id: string | null) {
+    if (!client.current || working.current || !canSetChannel)
+      throw new Error('当前会话暂时无法更换主题。');
+    if (id === channelId) return;
+    if (!sessionId) {
+      firstCreate.current = undefined;
+      setDraftChannel(id);
+      return;
+    }
+    const connection = client.current;
+    working.current = true;
+    setBusy(true);
+    try {
+      const result = await connection.request<{ channel_id: string | null }>(
+        'session.set_channel',
+        {
+          workspace_path: workspace,
+          session_id: sessionId,
+          channel_id: id,
+        },
+      );
+      if (client.current !== connection || selection.current.workspace !== workspace) return;
+      if (result.channel_id !== id) throw new Error('主题保存结果未确认，请重新连接。');
+      setSessions((items) =>
+        items.map((row) => (row.session_id === sessionId ? { ...row, channel_id: id } : row)),
+      );
+      setCurrentStatus((status) =>
+        status?.session_id === sessionId ? { ...status, channel_id: id } : status,
+      );
+      if (createdSession.current?.session_id === sessionId) createdSession.current.channel_id = id;
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+
   return {
+    channelId,
+    channelLocked,
+    canSetChannel,
+    setChannel,
+    setDraftChannel,
     workspace,
     sessionId,
     path,

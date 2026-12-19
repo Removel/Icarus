@@ -20,6 +20,8 @@ class SessionStatusModel(DomainWireModel):
     background_work_count: int = 0
     last_activity_at: datetime | None = None
     error: str | None = None
+    channel_id: str | None = None
+    channel_locked: bool = False
 
 
 class TaskStatusModel(DomainWireModel):

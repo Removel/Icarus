@@ -23,6 +23,34 @@ def update(identity, update_type, *, at, task_id="task", payload=None):
     )
 
 
+def test_session_channel_persists_per_workspace_without_changing_history(tmp_path):
+    async def run():
+        store = SessionStore(tmp_path)
+        await store.start()
+        a, b = [SessionIdentity.create(tmp_path / name, 'same') for name in ('a', 'b')]
+        channel = '62bbb46b-02dd-4e00-a100-d90506b49b73'
+        try:
+            await store.create_session(a, channel_id=channel)
+            await store.create_session(b)
+            assert await store.get_channel(b) == (None, False)
+            await store.append_update(a, update(a, 'user.message', at=datetime.now(UTC), payload={'text': 'first'}))
+            assert (await store.list_session_summaries(a.workspace_key))[0].channel_id == channel
+        finally:
+            await store.close()
+        store = SessionStore(tmp_path)
+        await store.start()
+        try:
+            assert await store.get_channel(a) == (channel, False)
+            await store.set_channel(a, None)
+            assert await store.get_channel(a) == (None, False)
+            assert (await store.get_session(a)).last_sequence == 1
+            with pytest.raises(SessionNotFoundError):
+                await store.set_channel(SessionIdentity.create(tmp_path, 'missing'), channel)
+        finally:
+            await store.close()
+    asyncio.run(run())
+
+
 def test_session_store管理session和conversation(tmp_path):
     async def run():
         store = SessionStore(tmp_path / "data")

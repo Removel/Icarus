@@ -57,6 +57,50 @@ def test_binding_uses_local_owner_or_routed_event_not_reported_user(tmp_path):
     asyncio.run(run())
 
 
+def test_selected_channel_controls_live_binding_and_never_falls_back_on_delete(tmp_path):
+    import pytest
+    from agent_app.application.repositories.session_store import SessionStore
+    from agent_app.application.services.channel_bindings import ChannelBindings
+    from agent_app.application.errors import SessionChannelError
+
+    chosen, personal = uuid4(), uuid4()
+    class Channels:
+        active = True
+
+        async def get_channel(self, channel_id):
+            assert channel_id == str(chosen)
+            return ChannelInfo(channel_id, '项目', status='active' if self.active else 'deleted')
+
+        async def list_channels(self):
+            return []
+
+        async def create_channel(self, name, description):
+            return ChannelInfo(str(personal), name)
+
+    async def run():
+        store = SessionStore(tmp_path)
+        await store.start()
+        memory = Channels()
+        resolve = ChannelBindings(InMemoryBackendState(), memory, 'owner', store)
+        chat, routed = [SessionIdentity.create(tmp_path, name) for name in ('chat', 'routed')]
+        try:
+            await store.create_session(chat)
+            assert (await resolve(chat)).channel_id == personal
+            await store.set_channel(chat, str(chosen))
+            assert (await resolve(chat)).channel_id == chosen
+            await store.create_session(routed, channel_id=str(chosen), channel_locked=True)
+            assert not (await resolve(routed)).auto_extract_enabled
+            with pytest.raises(SessionChannelError):
+                await store.set_channel(routed, None)
+            memory.active = False
+            assert await resolve(chat) is None
+            await store.set_channel(chat, None)
+            assert (await resolve(chat)).channel_id == personal
+        finally:
+            await store.close()
+    asyncio.run(run())
+
+
 def test_proxy_preserves_committed_ids_without_replaying_write():
     calls = []
     mid = str(uuid4())

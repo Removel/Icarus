@@ -17,6 +17,7 @@ from agent_app.application import AgentRuntime, SessionRuntime
 from agent_app.application.proactive import (
     IcarusMemHttpAdapter, InMemoryBackendState, LlmEventClassifier, ProactiveOrchestrator,
 )
+from agent_app.application.repositories.session_store import SessionStore
 from agent_app.application.services.channel_bindings import ChannelBindings
 from agent_app.config import get_config
 from agent_app.plugins.icarus_mem.client import IcarusMemClient
@@ -48,10 +49,12 @@ def build_app(*, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
                                     transport=transport, trust_env=False, timeout=httpx.Timeout(35, connect=5))
     memory = IcarusMemHttpAdapter(proxy, client=memory_http)
     state = InMemoryBackendState()
-    bindings = ChannelBindings(state, memory, os.getenv('ICARUS_AGENT_OWNER', ''))
-    sessions = AgentRuntime(memory_binding_resolver=bindings, session_factory=partial(
-        SessionRuntime, memory_client=IcarusMemClient(memory_http, owns_http=False),
-    ))
+    store = SessionStore(config.icarus_data_dir)
+    bindings = ChannelBindings(state, memory, os.getenv('ICARUS_AGENT_OWNER', ''), store)
+    sessions = AgentRuntime(
+        session_store=store, memory_binding_resolver=bindings, channel_validator=bindings.validate,
+        session_factory=partial(SessionRuntime, memory_client=IcarusMemClient(memory_http, owns_http=False)),
+    )
     worker = ProactiveOrchestrator(sessions, state, memory, LlmEventClassifier.from_config(config), backend)
 
     async def periodic(action, interval: int) -> None:

@@ -22,7 +22,7 @@ class RuntimeStub:
         from agent_app.plugins.prompt.composer import validate_instructions
         validate_instructions(instructions, max_tokens=8192)
 
-    async def create_session(self, workspace_path, session_id=None, *, load_runtime=True, instructions=None):
+    async def create_session(self, workspace_path, session_id=None, *, load_runtime=True, instructions=None, channel_id=None):
         self.created = (workspace_path, session_id)
         self.load_runtime = load_runtime
         return session_id or "generated"
@@ -166,6 +166,51 @@ class RuntimeStub:
 
     def get_task_status(self, *args):
         raise KeyError(args)
+
+
+def test_session_topic_rpc_uses_registered_memory_and_rejects_invalid_channel(tmp_path, monkeypatch):
+    import httpx
+    from fastapi.testclient import TestClient
+    from uuid import uuid4
+    from agent_app.transport.main import build_app
+    from icarus.core.identity import SessionIdentity
+
+    a, b, private = (str(uuid4()) for _ in range(3))
+    params = {'workspace_path': str(tmp_path), 'session_id': 'bound'}
+    channels = {a: 'Icarus', b: '计划', private: 'personal-' + 'a'*32}
+    monkeypatch.setenv('ICARUS_AGENT_SERVICE_KEY', 'service')
+    monkeypatch.setenv('ICARUS_AGENT_USER_KEY', 'agent-user')
+    monkeypatch.setenv('ICARUS_AGENT_WORKSPACE', str(tmp_path))
+    monkeypatch.setenv('ICARUS_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setenv('ICARUS_AGENT_OWNER', '')
+
+    def handle(request):
+        if request.method == 'GET':
+            assert request.headers['authorization'] == 'Bearer agent-user'
+            assert request.url.path.startswith('/proxy/mem/api/domain/channels/')
+            channel = request.url.path.split('/')[-1]
+            return httpx.Response(200, json={'code': 0, 'data': {'id': channel, 'description': '',
+                'name': channels.get(channel, 'old'), 'status': 'active' if channel in channels else 'deleted'}})
+        return httpx.Response(200, json={'code': 0, 'data': None})
+
+    app = build_app(transport=httpx.MockTransport(handle))
+    identity = SessionIdentity.create(tmp_path, 'bound')
+    with TestClient(app) as web, web.websocket_connect('/rpc') as ws:
+        def rpc(method, **extra):
+            ws.send_json({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params | extra})
+            return ws.receive_json()
+        assert rpc('session.create', load_runtime=False, channel_id=a)['result']['channel_id'] == a
+        assert str(web.portal.call(app.state.bindings, identity).channel_id) == a
+        assert rpc('session.set_channel', channel_id=b)['result']['channel_id'] == b
+        assert str(web.portal.call(app.state.bindings, identity).channel_id) == b
+        for value in (str(uuid4()), private, 'not-a-uuid'):
+            assert 'error' in rpc('session.set_channel', channel_id=value)
+        assert 'error' in rpc('session.set_channel')
+        assert 'error' in rpc('session.create', session_id='other', load_runtime=False, channel_id=private)
+        assert 'error' in rpc('session.get', session_id='other')
+        assert rpc('session.get')['result']['channel_id'] == b
+        assert rpc('session.set_channel', channel_id=None)['result']['channel_id'] is None
+        assert web.portal.call(app.state.bindings, identity) is None
 
 
 def test_gateway_methods显式适配create_submit和connection订阅():
@@ -344,7 +389,8 @@ def test_gateway_methods列出摘要并清理空session():
     assert sessions == {
         "sessions": [
             {"session_id": "session", "first_user_input": "first message",
-             "title": None, "created_at": None, "updated_at": None}
+             "title": None, "created_at": None, "updated_at": None,
+             "channel_id": None, "channel_locked": False}
         ]
     }
     assert discarded == {

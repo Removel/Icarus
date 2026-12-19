@@ -41,6 +41,7 @@ class Sessions:
         self.steers = []
         self.cancellations = []
         self.statuses = {}
+        self.channel_bindings = {}
         self.tasks = {}
         self.history = {}
         self.subscriptions = []
@@ -52,12 +53,14 @@ class Sessions:
         self.subscriptions.append(subscription)
         return subscription
 
-    async def create_session(self, workspace_path, session_id=None, *, load_runtime=True, instructions=None):
+    async def create_session(self, workspace_path, session_id=None, *, load_runtime=True, instructions=None,
+                             channel_id=None, channel_locked=False):
         assert instructions is None
         identity = SessionIdentity.create(workspace_path, session_id)
         if identity in self.statuses:
             raise SessionAlreadyExistsError(identity.session_id)
         self.creates.append(identity.session_id)
+        self.channel_bindings[identity] = (channel_id, channel_locked)
         self.statuses[identity] = "ready" if load_runtime else "unloaded"
         self.history[identity] = []
         return identity.session_id
@@ -68,7 +71,12 @@ class Sessions:
             raise SessionNotFoundError(session_id)
         active = tuple(task_id for task_id, (owner, status) in self.tasks.items()
                        if owner == identity and status in ("accepted", "running"))
-        return SessionStatus(identity.workspace_key, session_id, self.statuses[identity], active)
+        channel_id, locked = self.channel_bindings.get(identity, (None, False))
+        return SessionStatus(identity.workspace_key, session_id, self.statuses[identity], active,
+                             channel_id=channel_id, channel_locked=locked)
+
+    async def set_session_channel(self, workspace_path, session_id, channel_id, *, channel_locked=False):
+        self.channel_bindings[SessionIdentity.create(workspace_path, session_id)] = (channel_id, channel_locked)
 
     def get_task_status(self, workspace_path, session_id, task_id):
         identity = SessionIdentity.create(workspace_path, session_id)

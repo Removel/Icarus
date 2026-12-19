@@ -18,11 +18,13 @@ export default function DswComposer({
   enterToSend,
   onConnect,
   onTopics,
+  topicName,
 }: {
   chat: ReturnType<typeof useChatSession>;
   enterToSend: boolean;
   onConnect: () => void;
   onTopics: () => void;
+  topicName: string;
 }) {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -31,7 +33,7 @@ export default function DswComposer({
   const { connected, busy, submitting, loading, unknown, draft, setDraft, transcript } = chat;
   const running = submitting || transcript.tasks.length > 0;
   const hasInput = Boolean(draft.trim() || chat.attachments.images.length);
-  const attachmentDisabled = busy || unknown || loading;
+  const attachmentDisabled = busy || unknown || loading || chat.channelLocked;
   useLayoutEffect(() => {
     if (textarea.current) fitDraft(textarea.current);
   }, [draft]);
@@ -156,16 +158,21 @@ export default function DswComposer({
               {chat.attachments.error}
             </div>
           )}
+          {chat.channelLocked && (
+            <div className="topic-readonly" role="status">
+              主动事件会话仅供查看
+            </div>
+          )}
           <textarea
             ref={textarea}
             aria-label="发送消息"
             value={draft}
             rows={1}
-            placeholder="给 Icarus 发送消息"
+            placeholder={chat.channelLocked ? '由观测事件触发' : '给 Icarus 发送消息'}
             onChange={(event) => setDraft(event.target.value)}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            disabled={busy || unknown || loading}
+            disabled={attachmentDisabled}
             onPaste={(event) => {
               const files = Array.from(event.clipboardData.items)
                 .filter((item) => item.kind === 'file')
@@ -213,15 +220,18 @@ export default function DswComposer({
               自动联网
             </button>
             <button
-              className="pill chat-topic"
+              className={`pill chat-topic${chat.channelId ? ' on' : ''}`}
               type="button"
               onClick={onTopics}
+              disabled={!chat.canSetChannel}
               aria-label="会话主题"
               aria-haspopup="dialog"
-              title="会话主题：未分类"
+              title={
+                chat.channelLocked ? `主动事件主题：${topicName}（只读）` : `会话主题：${topicName}`
+              }
             >
               <FolderOpen aria-hidden />
-              未分类
+              <span>{topicName}</span>
             </button>
             <div className="composer-actions">
               {unknown ? (
@@ -300,7 +310,12 @@ export default function DswComposer({
                   type="submit"
                   className="send-btn"
                   disabled={
-                    loading || busy || !chat.imagesReady || (unknown && submitting) || !hasInput
+                    chat.channelLocked ||
+                    loading ||
+                    busy ||
+                    !chat.imagesReady ||
+                    (unknown && submitting) ||
+                    !hasInput
                   }
                   title={sendLabel}
                   aria-label={sendLabel}

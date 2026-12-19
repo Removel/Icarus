@@ -1,7 +1,6 @@
 import { useState, type ComponentType } from 'react';
 import {
   Download,
-  FolderOpen,
   Laptop,
   LogIn,
   Plug,
@@ -44,10 +43,9 @@ const panels: Record<string, PanelItem[]> = {
     { label: '账户与安全', description: '管理登录状态和账户安全。', icon: Shield },
     { label: '登录设备', description: '查看登录过的客户端。', icon: Smartphone },
   ],
-  会话主题: [{ label: '未分类', description: '会话主题功能暂未接入服务。', icon: FolderOpen }],
 };
 
-export type Panel = '技能与扩展' | '我的设备' | '账户' | '会话主题';
+export type Panel = '技能与扩展' | '我的设备' | '账户';
 
 export default function GlobalPanel({ name, close }: { name: Panel; close: () => void }) {
   const items = panels[name];
@@ -91,9 +89,7 @@ export default function GlobalPanel({ name, close }: { name: Panel; close: () =>
               <AccountLogin close={close} />
             ) : (
               <div className="a-settings-preview-card">
-                <span className="a-pill a-pill-muted">
-                  {name === '会话主题' ? '功能规划中' : '暂未接入服务'}
-                </span>
+                <span className="a-pill a-pill-muted">暂未接入服务</span>
                 <p>{current.description}</p>
                 {current.label === '配对设备' && (
                   <button className="a-secondary" disabled>

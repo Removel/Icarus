@@ -56,6 +56,9 @@ class IcarusMemHttpAdapter:
         response.raise_for_status()
         return envelope["data"]
 
+    async def get_channel(self, channel_id: str) -> ChannelInfo:
+        return _channel(await self._request('GET', f'/api/domain/channels/{UUID(channel_id)}'))
+
     async def list_channels(self) -> tuple[ChannelInfo, ...]:
         channels: list[ChannelInfo] = []
         page = 1

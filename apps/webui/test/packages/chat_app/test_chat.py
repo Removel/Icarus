@@ -42,7 +42,8 @@ def gateway(page, *, reject=False, disconnect=False, records=None, sessions=None
                     if reject_create:
                         socket.send(json.dumps({'jsonrpc': '2.0', 'id': call['id'], 'error': {'code': -32000, 'message': '创建失败'}}))
                         return
-                    state['sessions'].insert(0, {'session_id': result['session_id'], 'first_user_input': ''})
+                    state['sessions'].insert(0, {'session_id': result['session_id'], 'first_user_input': '',
+                                                 'channel_id': params.get('channel_id')})
                     if hold_create:
                         state['pending_create'] = (socket, call['id'], result)
                         return
@@ -50,6 +51,15 @@ def gateway(page, *, reject=False, disconnect=False, records=None, sessions=None
                         state['create_disconnected'] = True
                         socket.close()
                         return
+                row = next((item for item in state['sessions'] if item['session_id'] == result['session_id']), {})
+                result.update(channel_id=row.get('channel_id'), channel_locked=row.get('channel_locked', False))
+            elif method == 'session.set_channel':
+                if state.get('reject_channel'):
+                    socket.send(json.dumps({'jsonrpc': '2.0', 'id': call['id'], 'error': {'code': -32000, 'message': '主题不可用'}}))
+                    return
+                row = next(s for s in state['sessions'] if s['session_id'] == params['session_id'])
+                row['channel_id'] = params['channel_id']
+                result = {'channel_id': row['channel_id']}
             elif method == 'session.get_history':
                 if state.get('hold_history'):
                     state.setdefault('pending_history', []).append((socket, call['id']))

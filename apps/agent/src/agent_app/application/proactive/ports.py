@@ -71,7 +71,12 @@ class SessionFacade(Protocol):
     async def create_session(
         self, workspace_path: str | Path, session_id: str | None = None, *,
         load_runtime: bool = True, instructions: str | None = None,
+        channel_id: str | None = None, channel_locked: bool = False,
     ) -> str: ...
+
+    async def set_session_channel(
+        self, workspace_path: str | Path, session_id: str, channel_id: str | None, *, channel_locked: bool = False,
+    ) -> None: ...
 
     async def submit(
         self, workspace_path: str | Path, session_id: str, prompt: str, *,
@@ -108,6 +113,7 @@ class EventClassifier(Protocol):
 
 
 class MemoryGateway(Protocol):
+    async def get_channel(self, channel_id: str) -> ChannelInfo: ...
     async def list_channels(self) -> Sequence[ChannelInfo]: ...
 
     async def create_channel(self, name: str, description: str) -> ChannelInfo: ...

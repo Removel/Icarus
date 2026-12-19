@@ -233,6 +233,24 @@ def test_agent_runtime显式unload允许仅剩plugin后台工作(tmp_path):
     assert reasons == ["manual_unload"]
 
 
+def test_agent_rejects_rebinding_busy_chat(tmp_path):
+    from agent_app.application.errors import SessionChannelError
+
+    async def run():
+        config = make_config(tmp_path / 'data')
+        factory = RuntimeFactory()
+        runtime = AgentRuntime(config_loader=lambda: config, session_factory=factory)
+        await runtime.start()
+        try:
+            session_id = await runtime.create_session(tmp_path, 'busy')
+            factory.created[0].busy = True
+            with pytest.raises(SessionChannelError, match='正在执行'):
+                await runtime.set_session_channel(tmp_path, session_id, None)
+        finally:
+            await runtime.stop()
+    asyncio.run(run())
+
+
 def test_agent_runtime显式unload仍拒绝活动agent_task(tmp_path):
     async def run():
         config = make_config(tmp_path / "data")

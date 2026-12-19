@@ -30,6 +30,8 @@ class SessionStatus:
     background_work_count: int = 0
     last_activity_at: datetime | None = None
     error: str | None = None
+    channel_id: str | None = None
+    channel_locked: bool = False
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,8 @@ class SessionSummary:
     title: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    channel_id: str | None = None
+    channel_locked: bool = False
 
 
 DiscardSessionStatus: TypeAlias = Literal[

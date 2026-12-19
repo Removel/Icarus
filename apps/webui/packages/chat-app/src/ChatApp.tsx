@@ -16,6 +16,7 @@ import useChatSession from './useChatSession';
 import ChatTranscript from './ChatTranscript';
 import ChatSettings, { type ChatSettingsProps } from './ChatSettings';
 import ChatDialog from './ChatDialog';
+import ChatTopics, { useTopics, type TopicReader } from './ChatTopics';
 import DswSidebar, { titleOf } from './DswSidebar';
 import DswComposer from './DswComposer';
 import { IconClose, IconSearch } from './dswui/Icons';
@@ -39,7 +40,8 @@ export default function ChatApp({
   settingsOpen,
   setSettingsOpen,
   footer,
-  onTopics,
+  readTopics,
+  manageTopics,
   actionsRef,
   requestEvent,
   ...settings
@@ -52,11 +54,18 @@ export default function ChatApp({
   settingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
   footer: ReactNode;
-  onTopics: () => void;
-  actionsRef?: MutableRefObject<{ newChat: () => void; search: () => void } | null>;
+  readTopics: TopicReader;
+  manageTopics: () => void;
+  actionsRef?: MutableRefObject<{
+    newChat: () => void;
+    search: () => void;
+    topics: () => void;
+  } | null>;
 } & ChatSettingsProps) {
   const chat = useChatSession(hash, requestEvent);
   const narrow = useNarrowLayout();
+  const [topicsMode, setTopicsMode] = useState<'browse' | 'select' | null>(null);
+  const topics = useTopics(readTopics, chat.channelId, active && chat.connected, topicsMode);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -91,7 +100,14 @@ export default function ChatApp({
   }, [chat.sessionId]);
   const selected = chat.sessions.find((session) => session.session_id === chat.sessionId);
   const empty = !chat.transcript.items.length && !chat.loading && !chat.submitting;
-  const newChat = () => {
+  useEffect(() => {
+    setTopicsMode(null);
+  }, [chat.workspace, chat.sessionId, active, chat.connected]);
+  const openTopics = () => {
+    if (narrow) setSidebarOpen(false);
+    setTopicsMode('browse');
+  };
+  const newChat = (topic: string | null = null) => {
     if (chat.busy || chat.submitting) return;
     const sourceWorkspace = chat.workspace;
     const sourceSessionId = chat.sessionId;
@@ -99,12 +115,17 @@ export default function ChatApp({
     chat.guard.requestLeave(() => {
       chat.requestPersonaConsolidation(sourceWorkspace, sourceSessionId);
       chat.clearDraft();
+      chat.setDraftChannel(topic);
       chat.go({ workspace: chat.workspace });
     });
   };
   useEffect(() => {
     if (!actionsRef) return;
-    actionsRef.current = { newChat, search: () => setSearchOpen(true) };
+    actionsRef.current = {
+      newChat: () => newChat(),
+      search: () => setSearchOpen(true),
+      topics: openTopics,
+    };
     return () => {
       actionsRef.current = null;
     };
@@ -263,10 +284,10 @@ export default function ChatApp({
         open={sidebarOpen}
         narrow={narrow}
         onToggle={setSidebarOpen}
-        onNewChat={newChat}
+        onNewChat={() => newChat()}
         onSearch={() => setSearchOpen(true)}
         footer={footer}
-        onTopics={onTopics}
+        onTopics={openTopics}
         onDelete={setDeleting}
         onExport={(session) => void exportSession(session)}
       />
@@ -368,13 +389,24 @@ export default function ChatApp({
           <div className={empty ? 'welcome-composer' : 'dsw-composer-slot'}>
             <DswComposer
               chat={chat}
-              onTopics={onTopics}
+              onTopics={() => setTopicsMode('select')}
+              topicName={topics.name}
               enterToSend={enterToSend}
               onConnect={() => setConnectionOpen(true)}
             />
           </div>
         </div>
       </div>
+      {topicsMode && (
+        <ChatTopics
+          chat={chat}
+          mode={topicsMode}
+          topics={topics}
+          close={() => setTopicsMode(null)}
+          manage={manageTopics}
+          onNewChat={newChat}
+        />
+      )}
       <ChatSettings
         {...settings}
         open={settingsOpen}

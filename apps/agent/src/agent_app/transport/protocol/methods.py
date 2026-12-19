@@ -8,7 +8,10 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from uuid import UUID
+
 from pydantic import Field, StrictStr, StrictBool, ValidationError
+from agent_app.application.errors import SessionChannelError
 from agent_app.config.settings_service import EditableSettings, SettingsConflictError, SettingsService
 
 from agent_app.application import (
@@ -58,7 +61,12 @@ class SessionParams(WorkspaceParams):
     session_id: str = Field(min_length=1, pattern=r"^[A-Za-z0-9._-]+$")
 
 
+class SetChannelParams(SessionParams):
+    channel_id: UUID | None
+
+
 class CreateSessionParams(WorkspaceParams):
+    channel_id: UUID | None = None
     instructions: StrictStr | None = None
     load_runtime: bool = True
     session_id: str | None = Field(
@@ -147,6 +155,7 @@ class GatewayMethods:
             "session.list": self._session_list,
             "session.generate_title": self._session_generate_title,
             "session.rename": self._session_rename,
+            "session.set_channel": self._session_set_channel,
             "session.discard_empty": self._session_discard_empty,
             "session.delete": self._session_delete,
             "session.get": self._session_get,
@@ -174,6 +183,8 @@ class GatewayMethods:
             raise
         except PromptError as error:
             raise _business(error.code, str(error)) from None
+        except SessionChannelError as error:
+            raise _business('session_channel_unavailable', str(error)) from None
         except SessionNotFoundError as error:
             raise _business("session_not_found", "Session is not found") from error
         except SessionAlreadyExistsError as error:
@@ -235,6 +246,7 @@ class GatewayMethods:
         session_id = await self.runtime.create_session(
             value.workspace_path, value.session_id, load_runtime=value.load_runtime,
             instructions=value.instructions,
+            channel_id=str(value.channel_id) if value.channel_id is not None else None,
         )
         return SessionStatusModel.model_validate(
             await self.runtime.get_session_status(value.workspace_path, session_id)
@@ -262,6 +274,12 @@ class GatewayMethods:
         return {"title": await self.runtime.generate_session_title(
             value.workspace_path, value.session_id
         )}
+
+    async def _session_set_channel(self, params):
+        value = self._validate(SetChannelParams, params)
+        channel_id = str(value.channel_id) if value.channel_id is not None else None
+        await self.runtime.set_session_channel(value.workspace_path, value.session_id, channel_id)
+        return {'channel_id': channel_id}
 
     async def _session_rename(self, params):
         value = self._validate(RenameSessionParams, params)

@@ -109,7 +109,11 @@ export default function App() {
   const [drawer, setDrawer] = useState(false);
   const open = narrow ? drawer : expanded;
   const toggle = useRef<HTMLButtonElement>(null);
-  const chatActions = useRef<{ newChat: () => void; search: () => void } | null>(null);
+  const chatActions = useRef<{
+    newChat: () => void;
+    search: () => void;
+    topics: () => void;
+  } | null>(null);
   const [panel, setPanel] = useState<Panel | '设置' | null>(null);
   const close = () => setDrawer(false);
   const goHome = () => {
@@ -213,7 +217,7 @@ export default function App() {
         type="button"
         title="按主题浏览"
         aria-label="按主题浏览"
-        onClick={() => show('会话主题')}
+        onClick={() => chatActions.current?.topics()}
       >
         <FolderOpen size={18} />
       </button>
@@ -311,7 +315,8 @@ export default function App() {
                 footer={footer}
                 settingsOpen={panel === '设置'}
                 setSettingsOpen={(value) => show(value ? '设置' : null)}
-                onTopics={() => show('会话主题')}
+                readTopics={readMemoryDetail}
+                manageTopics={() => navigate(`${serviceMemories}/topics`)}
                 actionsRef={chatActions}
               />
             </Suspense>

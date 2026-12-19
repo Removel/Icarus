@@ -1,4 +1,4 @@
-// Mirrors packages/gateway_protocol and apps/gateway/src/protocol/methods.py.
+// Mirrors packages/gateway_protocol and agent_app/transport/protocol/methods.py.
 export type RuntimeUpdate = {
   workspace_key: string;
   session_id: string;
@@ -8,14 +8,18 @@ export type RuntimeUpdate = {
   sequence: number | null;
   occurred_at?: string;
 };
-export type Session = {
+type SessionChannel = {
+  channel_id?: string | null;
+  channel_locked?: boolean;
+};
+export type Session = SessionChannel & {
   session_id: string;
   first_user_input: string;
   title?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
 };
-export type SessionStatus = {
+export type SessionStatus = SessionChannel & {
   workspace_key: string;
   session_id: string;
   active_task_ids: string[];

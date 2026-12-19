@@ -35,7 +35,7 @@
 
 插件在需要 channel 的召回、搜索和写入前核对当前绑定；需要先读后写的工具会在操作开始和提交前各确认一次，绑定变化就停止操作，避免换绑后写错 channel。读取按引用直接取详情，不核对记录是否属于当前 channel，也不按 channel 归属过滤后端返回的关系或历史结果；`memory_read` 演化模式和 `rela_read` 信任后端返回范围（`rela_read` 丢弃 channel 邻居）并保留 `truncated`。记忆工具遵循通用工具执行权限，不额外要求用户逐次授权。[channel 核对](../../../src/agent_app/plugins/icarus_mem/access.py) · [自动召回](../../../src/agent_app/plugins/icarus_mem/recall.py)
 
-默认会话入口还没有 channel 分配策略。[会话测试](../../../test/agent_app/application/test_icarus_mem_bootstrap.py) 展示了调用方如何提供绑定。缺少服务地址或绑定时，插件跳过自动召回，普通对话继续。显式调用工具时，未配置服务返回 `memory_unavailable`，缺少绑定返回 `session_unbound`。
+在接入 Backend 的 [Agent 入口](../../../src/agent_app/transport/main.py)，[ChannelBindings](../../../src/agent_app/application/services/channel_bindings.py) 优先使用主动事件路由；普通会话选定主题后按工作区和会话读取 `session_channels`，通过记忆代理核对活跃状态。主题不可用时不回退到个人记忆。未选择主题或清空选择时才使用本机所有者的个人频道。更换主题不迁移原记忆或清除会话上下文。参见[会话绑定测试](../../../test/agent_app/application/test_channel_bindings.py)。缺少服务地址或绑定时，插件跳过自动召回，普通对话继续。显式调用工具时，未配置服务返回 `memory_unavailable`，缺少绑定返回 `session_unbound`。
 
 ## 哪些输入会读取记忆
 

@@ -25,7 +25,9 @@ WebUI 通过同源 `/api/unified` 接入新版后端。Vite 与生产 Node 共�
 
 | 操作 | 方法 | 行为 |
 | --- | --- | --- |
-| 会话列表、新建、状态 | `session.list` / `session.create` / `session.get` | 传服务端 `workspace_path`，会话使用稳定 session ID；WebUI 新建传 `load_runtime: false`，首次提交再加载 Agent |
+| 会话列表、新建、状态 | `session.list` / `session.create` / `session.get` | 传服务端 `workspace_path`，会话使用稳定 session ID；WebUI 新建传 `load_runtime: false`，首次提交再加载 Agent。新建可传 `channel_id`，摘要及状态返回 `channel_id` 和 `channel_locked` |
+| 会话主题 | `session.set_channel` | 传 `workspace_path`、`session_id` 和 `channel_id`（活跃主题 UUID；显式 `null` 恢复个人频道），成功返回 `{channel_id}`。Agent 持久化并在后续召回和写入时解析；任务执行中及主动事件会话不可换绑。不会搬移历史消息、旧记忆或把频道参数传给 Event |
+| 按主题浏览 | `GET /api/unified/memories/detail?section=topics&page=1` | 复用记忆页分页目录，按当前工作区会话摘要关联 Channel ID；未分类表示无显式选择，失效主题单独显示。选择主题不会触发消息发送 |
 | 新建时后台整理人格 | `session.consolidate_persona` | 现有新建动作在允许离开后传旧工作区和 session ID；不等待结果，不关闭旧会话，失败不阻断新聊天 |
 | AI 会话标题 | `session.generate_title` | 传 workspace_path、session_id；从首条已保存的用户消息生成并保存标题，返回 title，失败时为 null。列表同时提供 title、created_at、updated_at |
 | 订阅 | `session.subscribe` | 传状态返回的 workspace_key 与 session_id |
