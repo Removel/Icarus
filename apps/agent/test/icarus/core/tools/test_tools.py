@@ -131,6 +131,22 @@ def test_tool_executor_统一包装成功未知工具和非法返回():
     assert "invalid result" in invalid.error
 
 
+def test_tool_call_id_reaches_opted_in_tools_in_both_execution_paths():
+    class IdentifiedTool(EchoTool):
+        def invoke(self, arguments, *, tool_call_id=None):
+            return ToolExecutionResult(True, (tool_call_id, arguments))
+
+        async def ainvoke(self, arguments, *, tool_call_id=None):
+            return ToolExecutionResult(True, (tool_call_id, arguments))
+
+    registry = ToolRegistry()
+    registry.register(IdentifiedTool())
+    executor = ToolExecutor(registry)
+    call = ToolCall("call-42", "echo", {"value": "hello"})
+    assert executor.execute(call).output == ("call-42", {"value": "hello"})
+    assert asyncio.run(executor.aexecute(call)).output == ("call-42", {"value": "hello"})
+
+
 def test_tool_executor自动注入execution且不传给业务tool():
     registry = ToolRegistry()
     registry.register(EchoTool())

@@ -425,12 +425,12 @@ class ToolExecutor(BaseToolExecutor):
                 step=step,
                 task_messages=_copy_messages(task_messages),
                 timeout_seconds=prepared.budget.timeout_seconds,
+                tool_call_id=tool_call.id,
             )
             if isinstance(tool, ToolExecuteTool):
                 execution.update(
                     loaded_tools=loaded_tools,
                     tool_executor=tool_executor,
-                    tool_call_id=tool_call.id,
                     execution_control=tool_call.arguments.get("_execution"),
                 )
             result = tool.invoke(prepared.arguments, **execution)
@@ -493,12 +493,12 @@ class ToolExecutor(BaseToolExecutor):
                 step=step,
                 task_messages=_copy_messages(task_messages),
                 timeout_seconds=prepared.budget.timeout_seconds,
+                tool_call_id=tool_call.id,
             )
             if isinstance(tool, ToolExecuteTool):
                 execution.update(
                     loaded_tools=loaded_tools,
                     tool_executor=tool_executor,
-                    tool_call_id=tool_call.id,
                     execution_control=tool_call.arguments.get("_execution"),
                 )
             if use_sync_implementation:
