@@ -1,0 +1,6 @@
+go 1.23.0
+
+use ./service-go
+
+// Local development only. The standalone template never embeds a checkout path.
+replace github.com/Removel/Icarus/sdk/go => ../sdk/go
