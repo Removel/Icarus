@@ -29,11 +29,26 @@ type ShallowRecallResponse struct {
 	Items     []ScoredMemoryItem `json:"items"`
 }
 
+// ChannelPage is an unranked, stable page rather than a top-k similarity search.
+type ChannelPage struct {
+	Kind   string `form:"kind" binding:"omitempty,oneof=entity event rule knowledge"`
+	Status string `form:"status" binding:"omitempty,oneof=active archived"`
+	Tier   string `form:"tier" binding:"omitempty,oneof=short mid long"`
+	Page   int    `form:"page,default=1" binding:"min=1"`
+	Limit  int    `form:"limit,default=20" binding:"min=1,max=100"`
+}
+
+type ChannelMemoryPage struct {
+	Items []AggregatedMemoryItem `json:"items"`
+	Total int64                  `json:"total"`
+}
+
 type SearchRequest struct {
 	Mode            string
 	Query           string
 	QueryEmbedding  *pgvector.Vector
 	Kinds           []string
+	EntityView      string
 	ChannelID       *uuid.UUID
 	Tiers           []string
 	Tags            []string
@@ -122,6 +137,7 @@ func DecodeSearchRequest(reader io.Reader) (SearchRequest, error) {
 		Query           *string         `json:"query"`
 		QueryEmbedding  json.RawMessage `json:"query_embedding"`
 		Kinds           json.RawMessage `json:"kinds"`
+		EntityView      string          `json:"entity_view"`
 		ChannelID       *string         `json:"channel_id"`
 		Tiers           json.RawMessage `json:"tiers"`
 		Tags            json.RawMessage `json:"tags"`
@@ -156,6 +172,9 @@ func DecodeSearchRequest(reader io.Reader) (SearchRequest, error) {
 	kinds, err := decodeEnumSlice("memory", "kinds", raw.Kinds, map[string]bool{"event": true, "rule": true, "entity": true, "knowledge": true})
 	if err != nil {
 		return SearchRequest{}, err
+	}
+	if v := raw.EntityView; v != "" && ((v != "person" && v != "thing" && v != "attribute") || len(kinds) != 1 || kinds[0] != "entity") {
+		return SearchRequest{}, InvalidArgError("memory", nil, "entity_view", "实体子类仅适用于 kinds=[entity]，可选 person、thing 或 attribute", "", gorm.ErrInvalidData)
 	}
 	tiers, err := decodeEnumSlice("memory", "tiers", raw.Tiers, map[string]bool{"short": true, "mid": true, "long": true})
 	if err != nil {
@@ -206,6 +225,7 @@ func DecodeSearchRequest(reader io.Reader) (SearchRequest, error) {
 		Mode:            mode,
 		Query:           query,
 		Kinds:           kinds,
+		EntityView:      raw.EntityView,
 		ChannelID:       chID,
 		Tiers:           tiers,
 		Tags:            tags,

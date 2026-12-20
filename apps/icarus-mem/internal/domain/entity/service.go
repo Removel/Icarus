@@ -66,6 +66,10 @@ func (s *EntityService) List(ctx context.Context, tx *gorm.DB, page, limit int) 
 	return s.repo.List(ctx, tx, page, limit)
 }
 
+func (s *EntityService) ViewMemoryIDs(ctx context.Context, tx *gorm.DB, view string) (*gorm.DB, error) {
+	return s.repo.ViewMemoryIDs(ctx, tx, view)
+}
+
 func (s *EntityService) SearchMemoryIDs(ctx context.Context, tx *gorm.DB, tokens []string, limit int) ([]uuid.UUID, error) {
 	return s.repo.SearchMemoryIDs(ctx, tx, tokens, limit)
 }

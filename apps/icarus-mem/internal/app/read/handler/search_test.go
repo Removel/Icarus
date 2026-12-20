@@ -15,6 +15,49 @@ import (
 	"github.com/Removel/Icarus/apps/icarus-mem/internal/domain/memory"
 )
 
+func TestChannelMemoryPage(t *testing.T) {
+	db := newReadHandlerTestDB(t)
+	ch, id := uuid.New(), uuid.New()
+	_ = db.Callback().Query().After("gorm:query").Register("test:members", func(d *gorm.DB) {
+		switch dest := d.Statement.Dest.(type) {
+		case *[]channel.Channel:
+			*dest = []channel.Channel{{ID: ch, Name: "旅行", Status: "active"}}
+		case *int64:
+			d.RowsAffected = 1 // COUNT returns one row containing the filtered total.
+			*dest = 21
+		case *[]memory.Memory:
+			*dest = []memory.Memory{{ID: id, Kind: "event", Tier: "short", Status: "active"}}
+		case *[]event.Event:
+			*dest = []event.Event{{MemoryID: id, Content: "坐火车"}}
+		}
+	})
+	router := newReadHandlerTestRouter(t, db, nil)
+	for _, tc := range []struct {
+		query string
+		valid bool
+	}{{"?page=2&kind=event&tier=short", true}, {"?limit=101", false}, {"?status=deleted", false}, {"?page=0", false}} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/api/app/channels/"+ch.String()+"/memories"+tc.query, nil))
+		var result struct {
+			Code int
+			Data struct {
+				Total int
+				Items []struct{ Detail struct{ Content string } }
+			}
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if tc.valid {
+			if result.Code != 0 || result.Data.Total != 21 || len(result.Data.Items) != 1 || result.Data.Items[0].Detail.Content != "坐火车" {
+				t.Fatalf("unexpected page: %s", w.Body)
+			}
+		} else if result.Code == 0 {
+			t.Fatalf("invalid filter accepted %s", tc.query)
+		}
+	}
+}
+
 func TestSearchHandlersShallowAndUnified(t *testing.T) {
 	chID := uuid.MustParse("019b6fc0-0000-7000-8000-000000000031")
 	mID := uuid.MustParse("019b6fc0-0000-7000-8000-000000000011")

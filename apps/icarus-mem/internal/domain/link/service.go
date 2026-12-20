@@ -54,6 +54,10 @@ func (s *LinkService) FindIncidentForUpdate(ctx context.Context, tx *gorm.DB, en
 	return s.repo.FindIncidentForUpdate(ctx, tx, endpointKind, endpointIDs, includeDeleted)
 }
 
+func (s *LinkService) ChannelMembers(ctx context.Context, tx *gorm.DB, id uuid.UUID) (*gorm.DB, error) {
+	return s.repo.ChannelMembers(ctx, tx, id)
+}
+
 func (s *LinkService) FindActiveIncident(ctx context.Context, tx *gorm.DB, endpointKind string, endpointIDs []uuid.UUID, categories []string, direction string) ([]Link, error) {
 	return s.repo.FindActiveIncident(ctx, tx, endpointKind, endpointIDs, categories, direction)
 }

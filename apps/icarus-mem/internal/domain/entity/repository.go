@@ -181,6 +181,24 @@ func (r *EntityRepository) DeleteBatch(ctx context.Context, tx *gorm.DB, ids []u
 	return nil
 }
 
+// ViewMemoryIDs 限定实体子类，供编排层在文本、向量候选截断前使用。
+func (r *EntityRepository) ViewMemoryIDs(ctx context.Context, tx *gorm.DB, view string) (*gorm.DB, error) {
+	if r == nil || (r.db == nil && tx == nil) {
+		return nil, gorm.ErrInvalidDB
+	}
+	query := r.database(ctx, tx).Model(&Entity{}).Select("memory_id")
+	switch view {
+	case "attribute":
+		return query.Where("node_type = 'attribute'"), nil
+	case "person":
+		return query.Where("node_type = 'entity' AND lower(btrim(entity_type)) = 'person'"), nil
+	case "thing":
+		return query.Where("node_type = 'entity' AND lower(btrim(entity_type)) <> 'person'"), nil
+	default:
+		return nil, gorm.ErrInvalidData
+	}
+}
+
 // SearchMemoryIDs 按词元模糊匹配实体名称、类型与属性键值，返回 memory_id 列表。
 func (r *EntityRepository) SearchMemoryIDs(ctx context.Context, tx *gorm.DB, tokens []string, limit int) ([]uuid.UUID, error) {
 	return r.SearchMemoryIDsPage(ctx, tx, tokens, nil, uuid.Nil, limit)

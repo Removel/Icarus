@@ -193,6 +193,17 @@ func (r *LinkRepository) FindIncidentForUpdate(ctx context.Context, tx *gorm.DB,
 	return items, err
 }
 
+// ChannelMembers builds a subquery so the caller can filter before counting and paging.
+func (r *LinkRepository) ChannelMembers(ctx context.Context, tx *gorm.DB, id uuid.UUID) (*gorm.DB, error) {
+	q, err := r.query(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	return q.Model(&Link{}).Select("from_ref").Where(
+		"status = 'active' AND category = 'membership' AND from_kind = 'memory' AND to_kind = 'channel' AND to_ref = ?", id,
+	), nil
+}
+
 // FindActiveIncident 只读查询直接相连的活跃关系（不加锁），支持方向与类别过滤。
 func (r *LinkRepository) FindActiveIncident(ctx context.Context, tx *gorm.DB, endpointKind string, endpointIDs []uuid.UUID, categories []string, direction string) ([]Link, error) {
 	if endpointKind != "memory" && endpointKind != "channel" {

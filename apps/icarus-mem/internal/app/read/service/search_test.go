@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -103,6 +102,30 @@ func TestSearchModesIntegration(t *testing.T) {
 		}
 	}
 	svc := newTestSearchService(db)
+	// The list endpoint must apply membership and visibility before counting and paging.
+	seen := map[uuid.UUID]bool{}
+	for page := 1; page <= 2; page++ {
+		res, err := svc.ChannelMemories(t.Context(), ch, dto.ChannelPage{Kind: "knowledge", Tier: "short", Page: page, Limit: 2})
+		if err != nil || res.Total != 4 || len(res.Items) != 2 {
+			t.Fatalf("page %d: %+v %v", page, res, err)
+		}
+		for _, item := range res.Items {
+			if seen[item.Memory.ID] || item.Detail == nil || item.Memory.Embedding != nil {
+				t.Fatal("duplicated or malformed item")
+			}
+			seen[item.Memory.ID] = true
+		}
+	}
+	if !seen[good] || !seen[legacy] || !seen[wrongDim] || seen[archived] {
+		t.Fatal("wrong active members")
+	}
+	arch, err := svc.ChannelMemories(t.Context(), ch, dto.ChannelPage{Status: "archived"})
+	if err != nil || arch.Total != 1 || arch.Items[0].Memory.ID != archived {
+		t.Fatal("wrong archived members", err)
+	}
+	if _, err := svc.ChannelMemories(t.Context(), uuid.New(), dto.ChannelPage{}); err == nil {
+		t.Fatal("missing channel unexpectedly returned all records")
+	}
 	for _, mode := range []string{"keyword", "vector", "hybrid"} {
 		resp, err := svc.Search(context.Background(), dto.SearchRequest{Mode: mode, Query: "部署", Kinds: []string{"knowledge"}, ChannelID: &ch, Tiers: []string{"short"}, Tags: []string{"db"}, TopK: 20, VecWeight: 0.7, TextWeight: 0.3}, time.Now())
 		if err != nil {
@@ -135,12 +158,50 @@ func TestSearchModesIntegration(t *testing.T) {
 			t.Fatal("include_archived 未包含归档条目")
 		}
 	}
+	// A large channel has one early match. Newer matches outside it must not
+	// consume the keyword candidate window. Within it, people outrank the attribute.
+	for _, sql := range []string{
+		`INSERT INTO memory (id,kind,tier,importance,source_trust,source,embedding)
+		 SELECT ('00000000-0000-4000-8000-' || lpad(i::text,12,'0'))::uuid, 'entity','long',
+		        CASE WHEN i=1 THEN 0.1 ELSE 1 END,1,'test','[1,0,0]'::vector FROM generate_series(1,2501) i`,
+		`INSERT INTO entity (memory_id,node_type,attr_key,attr_value)
+		 SELECT id,'attribute','星野偏好','"火车"'::jsonb FROM memory WHERE kind='entity' ORDER BY id LIMIT 1`,
+		`INSERT INTO entity (memory_id,node_type,name,entity_type)
+		 SELECT id,'entity',CASE WHEN right(id::text, 12)::int>501 THEN '星野火车' ELSE '星野' END,'person'
+		 FROM memory WHERE kind='entity' ORDER BY id OFFSET 1`,
+		`INSERT INTO link (id,from_kind,from_ref,to_kind,to_ref,category,description,source)
+		 SELECT gen_random_uuid(),'memory',id,'channel','` + ch.String() + `','membership','测试','test'
+		 FROM memory WHERE kind='entity' ORDER BY id LIMIT 501`,
+	} {
+		if err := db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	attribute := uuid.MustParse("00000000-0000-4000-8000-000000000001")
+	t.Run("large channel keyword", func(t *testing.T) {
+		res, err := svc.Search(t.Context(), dto.SearchRequest{Query: "火车", ChannelID: &ch, Kinds: []string{"entity"}, Mode: "keyword", TopK: 1}, time.Now())
+		if err != nil || len(res.Items) != 1 || res.Items[0].Memory.ID != attribute {
+			t.Fatalf("主题内的唯一命中被其他主题挤出：%v %v", res, err)
+		}
+	})
+	for _, mode := range []string{"keyword", "vector", "hybrid"} {
+		t.Run("attribute "+mode, func(t *testing.T) {
+			req, err := dto.DecodeSearchRequest(strings.NewReader(`{"query":"星野","channel_id":"` + ch.String() + `","kinds":["entity"],"entity_view":"attribute","mode":"` + mode + `","top_k":1}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := svc.Search(t.Context(), req, time.Now())
+			if err != nil || len(res.Items) != 1 || res.Items[0].Memory.ID != attribute {
+				t.Fatalf("实体子类应在召回前生效：%v %v", res, err)
+			}
+		})
+	}
 	// 同一真实数据库验证无 embedding 的纯关键词通路。
 	svc.embedder = nil
 	if resp, err := svc.Search(context.Background(), dto.SearchRequest{Mode: "keyword", Query: "部署", TopK: 1}, time.Now()); err != nil || len(resp.Items) != 1 {
 		t.Fatalf("无模型关键词查询失败: %+v %v", resp, err)
 	}
-	t.Log(fmt.Sprintf("真实 PG 三模式过滤通过，schema=%s", schema))
+	t.Logf("真实 PG 隔离 schema=%s", schema)
 }
 
 func vectorPtr(values ...float32) *pgvector.Vector { v := pgvector.NewVector(values); return &v }

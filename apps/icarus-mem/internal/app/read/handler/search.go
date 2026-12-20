@@ -19,9 +19,27 @@ func NewSearchHandler(svc *service.SearchService) *SearchHandler {
 }
 
 func (h *SearchHandler) RegisterRoutes(router gin.IRouter) {
+	router.GET("/channels/:id/memories", response.Wrap(h.channelMemories))
 	memories := router.Group("/memories")
 	memories.POST("/recall/shallow", response.Wrap(h.shallowRecall))
 	memories.POST("/search", response.Wrap(h.search))
+}
+
+func (h *SearchHandler) channelMemories(c *gin.Context) error {
+	id, err := dto.ParseReadID("channel", c.Param("id"))
+	if err != nil {
+		return err
+	}
+	var filter dto.ChannelPage
+	if err := c.ShouldBindQuery(&filter); err != nil {
+		return dto.InvalidArgError("channel", nil, "query", "请检查分类、状态、层级和分页参数", "", err)
+	}
+	page, err := h.service.ChannelMemories(c.Request.Context(), id, filter)
+	if err != nil {
+		return err
+	}
+	response.Success(c, page)
+	return nil
 }
 
 func (h *SearchHandler) shallowRecall(c *gin.Context) error {

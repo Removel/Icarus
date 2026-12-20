@@ -79,6 +79,15 @@ func TestShallowRecallAndSearchDTO(t *testing.T) {
 		t.Fatalf("tags 配 event 期望 100001, got %d", code)
 	}
 
+	for _, raw := range []string{
+		`{"query":"星野","kinds":["entity"],"entity_view":"other"}`,
+		`{"query":"星野","kinds":["event"],"entity_view":"person"}`,
+	} {
+		if _, err := DecodeSearchRequest(strings.NewReader(raw)); err == nil {
+			t.Fatalf("不应忽略无效实体筛选：%s", raw)
+		}
+	}
+
 	// Search 权重全为 0 或负数 -> 100001
 	_, err = DecodeSearchRequest(strings.NewReader(`{"query":"部署","vec_weight":0,"text_weight":0}`))
 	code, _, _, _ = apperr.Resolve(err, apperr.CodeMemoryNotFound)

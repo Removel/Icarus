@@ -70,6 +70,38 @@ func (s *SearchService) verifyActiveChannel(ctx context.Context, channelID uuid.
 	return nil
 }
 
+// ChannelMemories uses the same inbound membership as Search, without ranking or graph limits.
+func (s *SearchService) ChannelMemories(ctx context.Context, id uuid.UUID, req dto.ChannelPage) (*dto.ChannelMemoryPage, error) {
+	if err := s.available(); err != nil {
+		return nil, err
+	}
+	if err := s.verifyActiveChannel(ctx, id); err != nil {
+		return nil, err
+	}
+	members, err := s.link.ChannelMembers(ctx, nil, id)
+	if err != nil {
+		return nil, err
+	}
+	scope := s.db.WithContext(ctx).Where("id IN (?)", members).Omit("embedding")
+	rows, total, err := s.memory.List(ctx, scope, req.Kind, req.Status, req.Tier, req.Page, req.Limit)
+	if err != nil {
+		return nil, err
+	}
+	details, err := hydrateDetails(ctx, rows, s.event, s.rule, s.entity, s.knowledge)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]dto.AggregatedMemoryItem, len(rows))
+	for i, m := range rows {
+		detail, ok := details[m.ID]
+		if !ok {
+			return nil, memoryNotFoundErr("id", "主题中的记忆详情不可用")
+		}
+		items[i] = dto.AggregatedMemoryItem{Memory: memory.NewMemoryResponse(m), Detail: detail.Detail}
+	}
+	return &dto.ChannelMemoryPage{Items: items, Total: total}, nil
+}
+
 func (s *SearchService) channelMemberIDs(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
 	memberships, err := s.link.FindActiveIncident(ctx, nil, "channel", []uuid.UUID{channelID}, []string{"membership"}, "in")
 	if err != nil {
@@ -224,24 +256,26 @@ func (s *SearchService) Search(ctx context.Context, req dto.SearchRequest, now t
 		req.QueryEmbedding = &vectors[0]
 	}
 
-	var channelSet map[uuid.UUID]bool
-	var channelMemberList []uuid.UUID
+	// 先在各副表查询中限定成员，不能让主题外记录占满文本候选窗口。
+	textScope := s.db.WithContext(ctx)
+	vectorScope := s.db.WithContext(ctx)
 	if req.ChannelID != nil {
 		if err := s.verifyActiveChannel(ctx, *req.ChannelID); err != nil {
 			return nil, err
 		}
-		var err error
-		channelMemberList, err = s.channelMemberIDs(ctx, *req.ChannelID)
+		members, err := s.link.ChannelMembers(ctx, nil, *req.ChannelID)
 		if err != nil {
 			return nil, err
 		}
-		if len(channelMemberList) == 0 {
-			return &dto.SearchResponse{TotalCandidates: 0, Items: []dto.ScoredMemoryItem{}}, nil
+		textScope = textScope.Where("memory_id IN (?)", members)
+	}
+	if req.EntityView != "" {
+		ids, err := s.entity.ViewMemoryIDs(ctx, nil, req.EntityView)
+		if err != nil {
+			return nil, err
 		}
-		channelSet = make(map[uuid.UUID]bool, len(channelMemberList))
-		for _, id := range channelMemberList {
-			channelSet[id] = true
-		}
+		textScope = textScope.Where("memory_id IN (?)", ids)
+		vectorScope = vectorScope.Where("id IN (?)", ids)
 	}
 
 	statuses := []string{"active"}
@@ -262,20 +296,15 @@ func (s *SearchService) Search(ctx context.Context, req dto.SearchRequest, now t
 
 	candidateMap := make(map[uuid.UUID]memory.Memory)
 
-	var allowedChIDs []uuid.UUID
-	if channelSet != nil && len(channelMemberList) <= 500 {
-		allowedChIDs = channelMemberList
-	}
-
 	// 若指定了 tags，先收敛出符合 tags/channel/status/tier 的知识候选全集，同时服务文本检索与向量检索。
 	var taggedEligibleIDs []uuid.UUID
 	if len(req.Tags) > 0 {
 		taggedMap, err := s.collectEligibleFromSubtable(
 			ctx,
 			func(before uuid.UUID, limit int) ([]uuid.UUID, error) {
-				return s.knowledge.SearchMemoryIDsPage(ctx, nil, nil, req.Tags, allowedChIDs, before, limit)
+				return s.knowledge.SearchMemoryIDsPage(ctx, textScope, nil, req.Tags, nil, before, limit)
 			},
-			channelSet, []string{"knowledge"}, req.Tiers, statuses, 500,
+			[]string{"knowledge"}, req.Tiers, statuses, 500,
 		)
 		if err != nil {
 			return nil, err
@@ -299,23 +328,23 @@ func (s *SearchService) Search(ctx context.Context, req dto.SearchRequest, now t
 			switch k {
 			case "event":
 				fetchPage = func(before uuid.UUID, limit int) ([]uuid.UUID, error) {
-					return s.event.SearchMemoryIDsPage(ctx, nil, tokens, allowedChIDs, before, limit)
+					return s.event.SearchMemoryIDsPage(ctx, textScope, tokens, nil, before, limit)
 				}
 			case "rule":
 				fetchPage = func(before uuid.UUID, limit int) ([]uuid.UUID, error) {
-					return s.rule.SearchMemoryIDsPage(ctx, nil, tokens, allowedChIDs, before, limit)
+					return s.rule.SearchMemoryIDsPage(ctx, textScope, tokens, nil, before, limit)
 				}
 			case "entity":
 				fetchPage = func(before uuid.UUID, limit int) ([]uuid.UUID, error) {
-					return s.entity.SearchMemoryIDsPage(ctx, nil, tokens, allowedChIDs, before, limit)
+					return s.entity.SearchMemoryIDsPage(ctx, textScope, tokens, nil, before, limit)
 				}
 			case "knowledge":
 				fetchPage = func(before uuid.UUID, limit int) ([]uuid.UUID, error) {
-					return s.knowledge.SearchMemoryIDsPage(ctx, nil, tokens, req.Tags, allowedChIDs, before, limit)
+					return s.knowledge.SearchMemoryIDsPage(ctx, textScope, tokens, req.Tags, nil, before, limit)
 				}
 			}
 			matchedMap, err := s.collectEligibleFromSubtable(
-				ctx, fetchPage, channelSet, []string{k}, req.Tiers, statuses, 200,
+				ctx, fetchPage, []string{k}, req.Tiers, statuses, 200,
 			)
 			if err != nil {
 				return nil, err
@@ -333,30 +362,25 @@ func (s *SearchService) Search(ctx context.Context, req dto.SearchRequest, now t
 		if len(req.Tags) > 0 {
 			restrictIDs = taggedEligibleIDs
 			kinds = []string{"knowledge"}
-		} else if channelSet != nil {
-			restrictIDs = channelMemberList
+		} else if req.ChannelID != nil {
+			var err error
+			restrictIDs, err = s.channelMemberIDs(ctx, *req.ChannelID)
+			if err != nil {
+				return nil, err
+			}
+			if len(restrictIDs) == 0 {
+				return &dto.SearchResponse{Items: []dto.ScoredMemoryItem{}}, nil
+			}
 		}
 
+		// 主题及标签内仍按原先的分批方式召回，避免丢掉后续生命周期评分需要的记录。
+		batches := [][]uuid.UUID{nil}
 		if restrictIDs != nil {
-			for _, chunk := range chunkUUIDs(restrictIDs, 100) {
-				rows, err := s.memory.SearchCandidates(ctx, nil, memory.CandidateFilter{
-					IDs:            chunk,
-					Kinds:          kinds,
-					Tiers:          req.Tiers,
-					Statuses:       statuses,
-					QueryEmbedding: req.QueryEmbedding,
-					OrderByVector:  true,
-					Limit:          200,
-				})
-				if err != nil {
-					return nil, err
-				}
-				for _, m := range rows {
-					candidateMap[m.ID] = m
-				}
-			}
-		} else {
-			rows, err := s.memory.SearchCandidates(ctx, nil, memory.CandidateFilter{
+			batches = chunkUUIDs(restrictIDs, 100)
+		}
+		for _, chunk := range batches {
+			rows, err := s.memory.SearchCandidates(ctx, vectorScope, memory.CandidateFilter{
+				IDs:            chunk,
 				Kinds:          kinds,
 				Tiers:          req.Tiers,
 				Statuses:       statuses,
@@ -408,7 +432,6 @@ func (s *SearchService) Search(ctx context.Context, req dto.SearchRequest, now t
 func (s *SearchService) collectEligibleFromSubtable(
 	ctx context.Context,
 	fetchPage func(before uuid.UUID, limit int) ([]uuid.UUID, error),
-	channelSet map[uuid.UUID]bool,
 	kinds, tiers, statuses []string,
 	target int,
 ) (map[uuid.UUID]memory.Memory, error) {
@@ -427,16 +450,7 @@ func (s *SearchService) collectEligibleFromSubtable(
 		}
 		before = rawIDs[len(rawIDs)-1]
 
-		filteredIDs := rawIDs
-		if channelSet != nil {
-			filteredIDs = make([]uuid.UUID, 0, len(rawIDs))
-			for _, id := range rawIDs {
-				if channelSet[id] {
-					filteredIDs = append(filteredIDs, id)
-				}
-			}
-		}
-		for _, chunk := range chunkUUIDs(uniqueUUIDSlice(filteredIDs), 100) {
+		for _, chunk := range chunkUUIDs(uniqueUUIDSlice(rawIDs), 100) {
 			rows, err := s.memory.SearchCandidates(ctx, nil, memory.CandidateFilter{
 				IDs:      chunk,
 				Kinds:    kinds,

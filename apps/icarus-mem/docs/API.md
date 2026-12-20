@@ -325,6 +325,10 @@
   ```
 - **响应（`data`）**：按输入 `ids` 顺序返回 `items`（含 `memory` 元数据 + 对应 `detail` 副表；`include_links=true` 时每项带 `links: [...]`，无边时为 `[]`；`include_links=false` 时省略 `links`）。任一 ID 不存在或不可见时返回 `200001`。
 
+### 4.1.1 按主题列出记忆
+
+`GET /api/app/channels/:id/memories`：活跃主题 UUID。按 `memory → channel` 的活跃 `membership` 关系过滤，先统计再按记忆 `created_at DESC, id DESC` 分页。可选 `kind`（event/rule/entity/knowledge）、`tier`（short/mid/long）、`status`（active 默认或 archived）、`page`（从 1 开始）、`limit`（1–100，默认 20）。响应 `data` 包含 `total` 与 `items`，每项含 `memory`（省略向量值）和 `detail`。不调用 embedding，不受图邻居数量限制。不存在或已停用的主题返回 `100004`；有检索词时使用 `/api/app/memories/search` 的 `channel_id`。
+
 ### 4.2 读取知识文档正文
 
 - **Method & Path**：`GET /api/app/knowledge/:id/content?include_archived=false`
@@ -381,7 +385,8 @@
   - `query`（必填非空白字符串）；禁止传入 `query_embedding`（包括 `null`）
   - `mode`（可选）：`keyword` 仅关键词、`vector` 仅向量、`hybrid` 混合；省略默认 `hybrid`，显式空字符串、`null` 或其他值报参数错误。只有 `vector` / `hybrid` 调用后端 embedding 服务
   - `kinds`（可选非空不重复数组，元素取自 `event`/`rule`/`entity`/`knowledge`；省略代表跨全部 4 类搜索）
-  - `channel_id`（可选，限定归属到该活跃 `channel` 下的记忆）
+  - `channel_id`（可选，限定归属到该活跃 `channel` 下的记忆；在候选集截断前按活跃 `membership` 限定）
+  - `entity_view`（可选，仅与 `kinds: ["entity"]` 一起使用）：`person` 为人物（实体类型忽略大小写和首尾空格后为 `person`），`thing` 为其他实体，`attribute` 为属性。关键词与向量召回均先限定子类再排序。
   - `tiers`（可选非空不重复数组，取自 `short`/`mid`/`long`）
   - `tags`（可选字符串数组，仅当 `kinds` 省略或包含 `knowledge` 时允许传入）
   - `include_archived`（可选布尔，默认 `false`）
