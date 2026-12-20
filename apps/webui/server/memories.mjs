@@ -13,7 +13,20 @@ const malformed = { status: 502, code: -1 };
 // embeddings nor document storage paths belong in a browser response.
 export function project({ memory, detail }) {
   const { id, kind, status, tier, source } = memory;
-  const base = { id, kind, status, tier, source };
+  const base = {
+    id,
+    kind,
+    status,
+    tier,
+    source,
+    createdAt: memory.created_at,
+    updatedAt: memory.updated_at,
+    lastUsedAt: memory.last_used_at,
+    useCount: memory.use_count,
+    importance: memory.importance,
+    sourceTrust: memory.source_trust,
+    decayDays: memory.decay_days,
+  };
   if (detail.memory_id !== id || !tiers.includes(tier) || typeof source !== 'string') return;
   switch (kind) {
     case 'event':
@@ -27,7 +40,14 @@ export function project({ memory, detail }) {
     case 'rule':
       return { ...base, text: detail.content, context: detail.condition };
     case 'knowledge':
-      return { ...base, title: detail.title, text: detail.description };
+      return {
+        ...base,
+        title: detail.title,
+        text: detail.description,
+        tags: Array.isArray(detail.tags)
+          ? detail.tags.filter((tag) => typeof tag === 'string')
+          : [],
+      };
     case 'entity':
       if (detail.node_type === 'entity')
         return { ...base, title: detail.name, text: detail.entity_type };
@@ -45,10 +65,11 @@ export function project({ memory, detail }) {
   }
 }
 
-const views = { person: 'entity', thing: 'entity', timeline: 'event' };
+const views = { person: 'entity', thing: 'entity', attribute: 'entity', timeline: 'event' };
 
 function inView(row, view) {
   if (view === 'timeline') return row.kind === 'event';
+  if (view === 'attribute') return row.kind === 'entity' && row.attribute;
   return (
     row.kind === 'entity' &&
     !row.attribute &&
@@ -103,7 +124,12 @@ export async function readMemories(params, request) {
   };
 }
 
+const validChannel = (channel) =>
+  channel === null || (uuid.test(channel) && channel !== '00000000-0000-0000-0000-000000000000');
+
 async function readMemoryPage(params, request, pageSize) {
+  const channel = params.get('channel');
+  if (!validChannel(channel) || (channel && params.has('id'))) return invalid;
   const status = params.get('status') ?? 'active';
   const kind = params.get('kind');
   const tier = params.get('tier');
@@ -124,6 +150,20 @@ async function readMemoryPage(params, request, pageSize) {
     const query = new URLSearchParams({ status, page, limit: String(pageSize) });
     if (kind) query.set('kind', kind);
     if (tier) query.set('tier', tier);
+    if (channel) {
+      const result = await request(`/api/app/channels/${channel}/memories?${query}`);
+      if (result.code !== 0) return result;
+      const { items, total } = result.data ?? {};
+      if (
+        !Number.isSafeInteger(total) ||
+        total < 0 ||
+        !Array.isArray(items) ||
+        items.length > Math.min(pageSize, total) ||
+        new Set(items.map((item) => item?.memory?.id)).size !== items.length
+      )
+        return malformed;
+      return projectPage(items, { status, kind, tier, total, pageSize });
+    }
     const result = await request(`/api/domain/memories?${query}`);
     if (result.code !== 0) return result;
     const { items, total: count } = result.data;
@@ -170,12 +210,16 @@ export async function searchMemories(params, { query, mode = 'keyword' } = {}, r
     (tier !== null && !tiers.includes(tier))
   )
     return invalid;
+  const channel = params.get('channel');
+  if (!validChannel(channel)) return invalid;
   const result = await request('/api/app/memories/search', {
+    ...(channel && { channel_id: channel }),
     mode,
     query: query.trim(),
     top_k: limit,
     include_archived: status === 'all',
     ...(kind && { kinds: [kind] }),
+    ...(view && kind === 'entity' && { entity_view: view }),
     ...(tier && { tiers: [tier] }),
   });
   if (result.code !== 0) {

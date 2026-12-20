@@ -1,3 +1,4 @@
+import { URLSearchParams } from 'node:url';
 import { projectPage, uuid } from './memories.mjs';
 import { readMemoryGraph } from './memory-graph.mjs';
 
@@ -121,6 +122,70 @@ async function entityLinks(id, includeArchived, request) {
   return ok({ owner, edges });
 }
 
+// Read direct incident links from PG, not the top-N graph. Resolve only the
+// endpoints displayed in the drawer and never forward raw memory/link records.
+async function readConnections(id, archived, request) {
+  const owner = await readBatch([id], archived, true, request);
+  if (owner.code !== 0) return owner;
+  const links = owner.data.items[0].links;
+  if (!Array.isArray(links)) return malformed;
+  const edges = [];
+  for (const link of links) {
+    if (link?.status !== 'active') continue;
+    const outgoing = link.from_kind === 'memory' && link.from_ref === id;
+    if (!outgoing && !(link.to_kind === 'memory' && link.to_ref === id)) return malformed;
+    const kind = outgoing ? link.to_kind : link.from_kind;
+    const peer = outgoing ? link.to_ref : link.from_ref;
+    if (!['memory', 'channel'].includes(kind) || !validID(peer) || !validID(link.id))
+      return malformed;
+    edges.push({
+      id: peer,
+      kind,
+      category: link.category,
+      direction: outgoing ? 'out' : 'in',
+      description: typeof link.description === 'string' ? link.description : '',
+    });
+  }
+  const topics = [];
+  const related = [];
+  for (const kind of ['channel', 'memory']) {
+    const group = edges.filter((edge) => edge.kind === kind);
+    const ids = [...new Set(group.map((edge) => edge.id))];
+    const labels = new Map();
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      if (kind === 'channel') {
+        const query = new URLSearchParams(chunk.map((key) => ['ids', key]));
+        const result = await request(`/api/domain/channels?${query}`);
+        if (result.code !== 0) return result;
+        if (!Array.isArray(result.data?.items)) return malformed;
+        for (const item of result.data.items) {
+          if (
+            !chunk.includes(item?.id) ||
+            typeof item.name !== 'string' ||
+            item.status !== 'active'
+          )
+            return malformed;
+          labels.set(item.id, { label: item.name, status: item.status });
+        }
+      } else {
+        const result = await readBatch(chunk, true, false, request);
+        if (result.code !== 0) return result;
+        for (const row of result.data.rows)
+          labels.set(row.id, { label: row.title || row.text, status: row.status });
+      }
+    }
+    for (const edge of group) {
+      const peer = labels.get(edge.id);
+      if (kind === 'channel' && edge.category === 'membership' && edge.direction === 'out') {
+        // The batch lookup only resolves active topics; the membership may still exist.
+        topics.push({ id: edge.id, name: peer?.label ?? null });
+      } else if (peer) related.push({ ...edge, ...peer });
+    }
+  }
+  return ok({ topics, related });
+}
+
 export async function readMemoryDetail(params, request) {
   const id = params.get('id');
   const section = params.get('section');
@@ -129,12 +194,13 @@ export async function readMemoryDetail(params, request) {
   const status = params.get('status');
   if (
     !validID(id) ||
-    !['attributes', 'content'].includes(section) ||
+    !['attributes', 'content', 'connections'].includes(section) ||
     !['active', 'archived'].includes(status) ||
     params.size !== 3
   )
     return invalid;
   const archived = status === 'archived';
+  if (section === 'connections') return readConnections(id, archived, request);
   if (section === 'content') {
     const result = await request(`/api/app/knowledge/${id}/content?include_archived=${archived}`);
     if (result.code !== 0) return result;

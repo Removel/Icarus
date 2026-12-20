@@ -9,6 +9,72 @@ def run_node(program):
     subprocess.run(['node', '--input-type=module', '-e', program], cwd=ROOT, check=True)
 
 
+def test_channel_browse_and_search_preserve_scope_and_private_fields():
+    run_node("""
+    import assert from 'node:assert/strict';
+    import {readMemories, searchMemories} from './server/memories.mjs';
+    const channel = '019b6fc0-0000-7000-8000-000000000001';
+    const id = '019b6fc0-0000-7000-8000-000000000002';
+    const item = {memory:{id, kind:'knowledge', tier:'long', source:'manual', status:'active',
+       embedding:[123], updated_at:'2026-12-18T07:00:00Z', use_count:2},
+       detail:{memory_id:id,title:'出行',description:'车票',tags:['火车'],document_path:'hidden'}};
+    const params = new URLSearchParams({channel,kind:'knowledge',page:'2'});
+    const page = await readMemories(params, async path => {
+      assert.equal(path, `/api/app/channels/${channel}/memories?status=active&page=2&limit=20&kind=knowledge`);
+      return {code:0, data:{items:[item],total:21}};
+    });
+    assert.equal(page.data.total,21);
+    assert.equal(page.data.items[0].updatedAt,item.memory.updated_at);
+    assert.deepEqual(page.data.items[0].tags,['火车']);
+    assert.doesNotMatch(JSON.stringify(page), /embedding|hidden/);
+    params.delete('page');
+    const result = await searchMemories(params,{query:'车票'},async (path,body) => {
+      assert.equal(body.channel_id,channel); assert.deepEqual(body.kinds,['knowledge']);
+      return {code:0,data:{items:[item]}};
+    });
+    assert.equal(result.data.items[0].id,id);
+    const entities = new URLSearchParams({channel, view:'attribute'});
+    const filtered = await searchMemories(entities,{query:'出行'},async (path,body) => {
+      assert.deepEqual(body.kinds,['entity']);
+      assert.equal(body.entity_view, 'attribute');
+      return {code:0,data:{items:[{memory:{...item.memory, kind:'entity'},
+         detail:{memory_id:id,node_type:'attribute',attr_key:'出行方式',attr_value:'火车'}}]}};
+    });
+    assert.equal(filtered.data.items[0].title, '出行方式');
+    params.set('channel','bad');
+    assert.equal((await readMemories(params, () => assert.fail())).status,400);
+    assert.equal((await searchMemories(params,{query:'x'},()=>assert.fail())).status,400);
+    """)
+
+
+def test_relations_are_direct_labeled_and_resolved_lazily():
+    run_node("""
+    import assert from 'node:assert/strict';
+    import { readMemoryDetail } from './server/memory-details.mjs';
+    const key = n => '019b6fc0-0000-7000-8000-00000000000' + n;
+    const id=key(1),peer=key(2),topic=key(3);
+    const record = (id,content) => ({memory:{id,kind:'event',tier:'short',status:'active',source:'manual'},detail:{memory_id:id,content}});
+    const data = await readMemoryDetail(new URLSearchParams({id,section:'connections',status:'active'}),async (path,body)=>{
+      if(path.startsWith('/api/domain/channels?')){
+        assert.deepEqual(new URL(path,'http://localhost').searchParams.getAll('ids'),[topic,key(6)]);
+        return {code:0,data:{items:[{id:topic,name:'行程',status:'active'}]}};
+      }
+      assert.equal(path,'/api/app/memories/batch-get');
+      if(!body.include_links)return {code:0,data:{items:[record(peer,'海边')]}};
+      return {code:0,data:{items:[{...record(id,'路线'),links:[
+         {id:key(4),from_kind:'memory',from_ref:id,to_kind:'channel',to_ref:topic,category:'membership',status:'active'},
+         {id:key(7),from_kind:'memory',from_ref:id,to_kind:'channel',to_ref:key(6),category:'membership',status:'active'},
+         {id:key(5),from_kind:'memory',from_ref:peer,to_kind:'memory',to_ref:id,category:'related',status:'active',description:'交通'}
+      ]}]}};
+    });
+    assert.equal(data.code,0);
+    assert.deepEqual(data.data.topics,[{id:topic,name:'行程'},{id:key(6),name:null}]);
+    assert.equal(data.data.related[0].label,'海边');
+    assert.equal(data.data.related[0].direction,'in');
+    assert.equal(data.data.related[0].category,'related');
+    """)
+
+
 def test_graph_queries_project_real_node_and_edge_fields_without_fallback():
     run_node("""
     import assert from 'node:assert/strict';
