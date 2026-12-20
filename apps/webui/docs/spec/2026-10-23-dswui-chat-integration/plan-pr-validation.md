@@ -55,6 +55,5 @@ WSL 验证：Node 22.23.3 与 Node 24.22.0 的聚焦文件各 5 passed；Node 22
 
 ## 相关记录
 
-- [人物工作台交付记录](../2026-10-23-relationship-workspace/plan-delivery-report.md)
 - [公共交互稳定性](../2026-10-27-interaction-stability/plan.md)
 - [PR 描述](plan-pull-request.md)

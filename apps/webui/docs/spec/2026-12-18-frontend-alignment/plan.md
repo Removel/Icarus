@@ -33,7 +33,7 @@ WebUI 已有对话、记忆、知识库、人物四个工作台，以及同源�
 | 对话内容与设置 | 图片选择/粘贴/拖入、上传失败重试和历史图片；联网搜索与来源；Markdown、公式、代码复制；浏览器外观设置及 Gateway 共享 Agent/模型设置   | 不提供已有 API Key 的读取或完整凭据管理；共享运行配置主要在新建/重新加载会话生效。见 [图片计划](../2026-10-24-chat-image-input/plan.md)、[ChatServerSettings.tsx](../../../packages/chat-app/src/ChatServerSettings.tsx)                          |
 | 旧记忆管理     | Mem0 服务端分页、文本筛选、分类/用户/范围过滤、手动添加、修正、启停、删除、变更记录、批量启停；手动/焦点/可见页定时刷新              | 使用 Mem0 的文本、归属及有效期模型；尚未接入 icarus-mem。见 [mem0.ts](../../../packages/memory-app/src/mem0.ts)、[useMemories.ts](../../../packages/memory-app/src/useMemories.ts)、[刷新测试](../../../test/packages/memory_app/test_refresh.py) |
 | 旧知识库       | 知识库切换/新建、资料导入、资料和知识阅读、正文编辑与草稿保护、重新生成、移除影响预览；引用/来源画布；显式质量检查与报告管理         | 依赖 OpenKB 的知识库命名、来源链、编译和检查能力；导入等操作使用非流式结果。见 [openkb.ts](../../../packages/knowledge-app/src/openkb.ts)、[知识测试](../../../test/packages/knowledge_app/)                                                      |
-| 人物工作台     | 人物/圈子列表与详情、姓名/别名查找；人物、别名、档案、关系、圈子和成员写表单；已知工具结果中的稳定人物 ID 跳转                       | 使用 rela-mem 专用模型；人物不按当前聊天工作区隔离；不提供人物合并或身份重绑。见 [人物架构](../2026-10-23-relationship-workspace/arch.md)、[人物测试](../../../test/packages/relationship_app/)                                                   |
+| 人物工作台     | 人物/圈子列表与详情、姓名/别名查找；人物、别名、档案、关系、圈子和成员写表单；已知工具结果中的稳定人物 ID 跳转                       | 当时使用 rela-mem 专用模型；人物不按当前聊天工作区隔离；不提供人物合并或身份重绑。                                                   |
 | 服务入口       | Vite 开发代理、Node 生产入口、HTTP/WebSocket 转发；上游凭据在代理侧处理；非回环生产入口访问控制；原生生命周期脚本                    | 新记忆服务尚未加入代理和仓库控制面。见 [vite.config.ts](../../../apps/shell/vite.config.ts)、[index.mjs](../../../server/index.mjs)、[生产入口测试](../../../test/server/test_server.py)                                                          |
 
 最近已经同步进来的进展，不应再列为待开发：

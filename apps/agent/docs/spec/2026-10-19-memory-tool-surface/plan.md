@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.11+、pytest、`ToolDefinition` JSON Schema、mem0 REST。
 
-**Spec:** 本文件是 plan-only spec；架构基线见 `apps/agent/docs/spec/2026-09-15-memory-knowledge-plugin/arch.md`，本轮决策来自 2026-10-19 的 grilling 结论。
+**范围：** 本文记录 2026-10-19 的 Mem0 工具调整，文中的旧架构文件可在 Git 版本 `478fea1` 查阅。当前记忆工具见 [记忆上下文编排](../2026-12-14-memory-context-orchestration/arch.md)。
 
 ## Global Constraints
 

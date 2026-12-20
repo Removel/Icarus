@@ -940,7 +940,7 @@ Skill、Knowledge、Memory 都是普通一级 Plugin。是否注册 Blackboard R
 - 通过固定 Tool 提供主 Agent 显式读写能力；
 - 副流程只读，主流程可读写。
 
-Memory 和 Knowledge 的完整接口见 `apps/agent/docs/spec/2026-09-15-memory-knowledge-plugin/arch.md`。
+上述两个插件是早期设计。当前会话使用 [`icarus-mem` 插件](../2026-12-14-memory-context-orchestration/arch.md)。
 
 ## UI 与控制面 Plugin
 

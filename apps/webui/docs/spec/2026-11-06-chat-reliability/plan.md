@@ -11,8 +11,8 @@
 | --- | --- | --- |
 | 会话排序、实时思考、记忆刷新 | 本文件 | 浏览器行为回归通过 |
 | 历史记忆数据核对 | [数据审计计划](../../../../../docs/spec/2026-10-29-local-environment-reset/plan-memory-data-audit.md) | 明确数据源、缺失记录与重置历史的关系 |
-| Agent 记忆写入反馈 | [写入结果计划](../../../../agent/docs/spec/2026-09-15-memory-knowledge-plugin/plan-write-result.md) | 空写入结果不再支持错误的成功表述 |
-| Mem0 管理分页 | [完整分页计划](../../../../mem0/docs/spec/2026-10-05-memory-browser/plan-complete-pagination.md) | 超过 1000 条也可按条件访问全部记录 |
+| Agent 记忆写入反馈 | `281543f` 中的 `plan-write-result.md` | 空写入结果不再支持错误的成功表述 |
+| Mem0 管理分页 | `281543f` 中的 `plan-complete-pagination.md` | 超过 1000 条也可按条件访问全部记录 |
 | TUI 联网引用显示 | [终端引用计划](../../../../tui/docs/spec/2026-11-06-web-search-citations/plan.md) | 来源编号只在终端展示时隐藏，原始记录保留 |
 
 ## 开发基线与 PR 边界

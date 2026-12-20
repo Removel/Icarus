@@ -333,8 +333,6 @@ SessionRuntime / AgentRuntime 暴露 Steer
 - `apps/agent/docs/spec/2026-08-15-plugin-eventbus-blackboard/arch.md`
 - `apps/agent/docs/spec/2026-08-22-agent-run-intervention/arch.md`
 - `apps/agent/docs/spec/2026-08-18-plugin-event-flow-current-state/arch.md`
-- `apps/agent/docs/spec/2026-09-15-memory-knowledge-plugin/arch.md`
-- `apps/agent/docs/spec/2026-09-15-memory-knowledge-plugin/plan.md`
 - `docs/todo/agent-core.md`
 - 必要时更新其他直接声明 Product Conversation 精简投影的 Agent 文档
 

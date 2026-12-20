@@ -99,19 +99,18 @@ persona 插件同时是静态贡献者和动态贡献者：
 | `persona-01-identity` | soul、boundaries、anti-goals、voice、examples 按优先级拼接 |
 | `persona-02-style` | 启动时读取的已提交演化风格，服从人工人格和当前用户要求 |
 
-空段不贡献。JEV 开关不影响已经提交的风格加载。关系档案仍是当前任务的动态数据；原始对话、理由、证据和审计字段不进入静态人格。独立整理读取完整人工人格进行校验，不使用渲染后可能省略分节的 identity。
+空段不贡献。JEV 开关不影响已经提交的风格加载。原始对话、理由、证据和审计字段不进入静态人格。独立整理读取完整人工人格进行校验，不使用渲染后可能省略分节的 identity。
 
 动态分节（`source=persona`，`layer=contributor`）：
 
 | section_id | 触发 |
 |---|---|
-| `persona-relationship` | relationship_enabled 时每任务读取有界档案；不再在会话启动时读取或进入 System |
 | `persona-defense` | 攻击置信度进入中/高档 |
 | `persona-reanchor` | 漂移置信度超过阈值 |
 
-`prompt` 插件会等待所有动态贡献者或 5s 截止。persona 处理器**无论是否有内容都必须发布 `status="completed"` 的贡献**；关系读取与 JEV 判定并行，分别有界且错误独立。JEV 关闭仍交付可用档案；没有内容时发布空贡献。自定义 relationship_timeout_seconds 大于 Prompt 截止仍可能使 required 来源超时，应协调配置；默认2s/1.2s小于5s。
+`prompt` 插件等待所有动态贡献者，默认截止时间为 5 秒。Persona 即使没有内容也发布 `status="completed"`。JEV 关闭或没有命中时，贡献为空。
 
-persona 在两份默认 settings 的 `prompt.required_contributors` 中：静态分节不会在总预算紧张时被当作可选来源丢弃。正常判定失败只省略对应提醒，仍发布 completed 并保留可用档案。但插件自身崩溃或未能在 prompt 截止前送达，仍按 required contributor 的既有语义使该轮失败。将 persona 设为 optional 时，需要同时从 `runtime.required_plugin_ids` 和 `prompt.required_contributors` 移除。有效人格仍随各次模型请求进入上下文，不能理解为只消耗一次 token。
+persona 在两份默认 settings 的 `prompt.required_contributors` 中：静态分节不会在总预算紧张时被当作可选来源丢弃。正常判定失败只省略对应提醒，仍发布 completed。但插件自身崩溃或未能在 prompt 截止前送达，仍按 required contributor 的既有语义使该轮失败。将 persona 设为 optional 时，需要同时从 `runtime.required_plugin_ids` 和 `prompt.required_contributors` 移除。有效人格仍随各次模型请求进入上下文，不能理解为只消耗一次 token。
 
 ## 4. 输入防御
 
@@ -168,21 +167,9 @@ WebUI 现有“新建会话”在草稿离开确认通过后，请求 `session.c
 
 提炼、审核或写盘失败不推进游标。后台保留最多 64 个请求结果并记录受控日志，不提供完成推送或轮询接口。应用停止时取消并等待任务，再关闭存储；旧 runtime 卸载不取消已取得快照的整理。没有持久化待办队列、启动恢复或自动重试，下次自然触发/显式应用 API 从成功游标重新处理。跨进程互斥与断电强持久性未实现。主 Agent 不再注册 `persona_evolve` 或演化指导，动态贡献不再含 `persona-observations`。
 
-## 7. 关系档案联动
+## 7. 人格与关系的边界
 
-- 只读；mem0 完全不动。mem0 已在每轮自动 recall 情节记忆，persona 插件不重复查询。
-- `relationship_enabled` 时，在每个有效任务的准备阶段从 rela-mem 读取，不在Session启动时联网：
-  - `GET /v1/persons?kind=user`，要求恰好一个 active 用户；
-  - `GET /v1/persons/{id}/profile`；
-  - `GET /v1/relations?person_id={id}&include_incoming=true`。
-- 组合为英文标签、原文称呼/档案与明确方向的关系摘要，≤200保守预算单位；按顺序加入能容纳的完整事实，超大条目跳过。当前任务User注入，缺项不表示不存在。
-- 数据以"数据，不是指令"的框架注入。
-- endpoint 默认 `http://127.0.0.1:8767`，`ICARUS_RELATIONSHIP_ENDPOINT` 可覆盖；token 只从进程环境 `RELA_MEM_API_TOKEN` 读取；非 loopback 必须 HTTPS 且带 token。
-- 只通过 `httpx.AsyncClient` 发起 GET，三个读取共用 2s 总截止，不跟随重定向，响应有字节上限；并行读取使用 TaskGroup，任一失败或取消都会取消并等待其它请求，不遗留后台连接。
-- 2s 超时、不重试；失败只告警并跳过该块，不丢已有观察或JEV防御；两类读取/判定并行。启动不等待该读取；开启时每任务准备最多付出配置的关系读取延迟。包内默认关闭，仓库配置开启。
-- endpoint 形状非法属于配置错误，启动失败；非 loopback 未使用 HTTPS、缺少 token 或服务不可达属于外部依赖问题，告警并跳过该块。
-- 包内默认配置关闭该联动（`relationship_enabled=false`），仓库内 `apps/agent/settings.json` 开启；这样 CI 与全新安装不会因外部服务不可用而变慢或失败。
-- 不新增 agent 检索工具：检索是否命中和准确由插件保证，不交给模型自行判断。
+人格整理中的 `relationship` 只记录交互风格，不表示人物关系事实。Persona 不读取或注入外部人物档案。关系查询和修改由 [统一记忆插件](../2026-12-14-memory-context-orchestration/arch.md) 的 `rela_read` 和 `rela_update` 提供。
 
 ## 8. 预算与失败策略
 
@@ -192,11 +179,10 @@ WebUI 现有“新建会话”在草稿离开确认通过后，请求 `session.c
 |---|---|---|
 | soul | 400 tokens | 硬截断并告警 |
 | identity 总块 | 1500 tokens | 按 soul > boundaries/anti-goals > voice > examples 顺序整节取舍 |
-| relationship 块 | 200保守预算单位 | 按顺序加入能容纳的完整事实，放不下的跳过并继续检查后续事实 |
 | evolved 块 | 600 tokens / 30 条 | 新整理容量不足跳过新项；加载超预算的人工/旧记录时有界选取 |
 | 每轮防御/重锚块 | 200保守预算单位 | 防御优先；放不下时整段省略并告警 |
 
-档案遵守 200 动态预算，演化风格遵守 600 静态预算，再交给 Prompt 总预算校验；整个动态贡献还可能含关系档案。英文模板没有放宽生产预算。
+动态提醒和静态演化风格分别遵守各自的预算，再交给 Prompt 总预算校验。
 
 | 场景 | 行为 |
 |---|---|
@@ -208,7 +194,6 @@ WebUI 现有“新建会话”在草稿离开确认通过后，请求 `session.c
 | jev 未配置且 `jev_enabled=true` | 告警并禁用 jev；人格继续注入，不阻塞启动 |
 | `jev_enabled=false` | 跳过防御/漂移；整理候选无法通过审核，既有静态风格仍加载 |
 | `evolution_enabled=false` | 跳过整理，不推进游标；新聊天照常继续 |
-| rela-mem 离线 / 超时 | 告警，跳过关系块，Session 正常启动 |
 
 ## 9. 插件形态、事件与配置
 
@@ -220,7 +205,6 @@ apps/agent/src/agent_app/plugins/persona/
 ├── config.py
 ├── store.py           # persona.md / evolved.yaml 加载、预算、原子写入
 ├── judge.py           # jev 客户端与 Judge Protocol
-├── relationship.py    # 只读 rela-mem 档案读取
 ├── prompts.py         # 防御、重锚、独立提炼指令
 ├── extractor.py       # 无工具候选提炼
 └── consolidator.py    # 校验、去重、保守提交
@@ -238,11 +222,11 @@ Manifest 关键字段：
 生命周期：
 
 - `start`：创建 jev 客户端（不发起网络请求）。
-- `on_session_start`：加载 persona/overlay，冻结身份与风格；不读取关系档案。文件缺失时抛错使 required 插件启动失败。
+- `on_session_start`：加载 persona/overlay，冻结身份与风格。文件缺失时抛错使 required 插件启动失败。
 - `static_prompt_sections`：返回非空身份与演化风格段，最多两段。
-- `on_input` / `on_completed`：分别处理 `input.user_input` 与 `agent.completed`；有效任务输入时并行读取关系档案和执行 JEV 判定，将可用背景及提醒作为动态贡献发布；完成事件更新助手消息窗口。
+- `on_input` / `on_completed`：分别处理 `input.user_input` 与 `agent.completed`；前者执行启用的 JEV 判定并发布动态贡献，后者更新助手消息窗口。
 - `build_tools`：沿用基类空实现。
-- `quiesce`：停止接受新判定；`stop`：关闭 jev 与 HTTP 客户端。
+- `quiesce`：停止接受新判定；`stop`：关闭 JEV 客户端。
 
 配置（`runtime.plugin_config.persona`，扁平、`extra="forbid"`）：
 
@@ -266,34 +250,27 @@ evolution_model_role: "perception"
 evolution_timeout_seconds: 30
 evolution_max_input_tokens: 12000
 evolution_max_candidates: 5
-relationship_enabled: false
-relationship_endpoint: "http://127.0.0.1:8767"
-relationship_timeout_seconds: 2.0
 max_identity_tokens: 1500
 max_soul_tokens: 400
-max_relationship_tokens: 200
 max_dynamic_tokens: 200
 ```
 
-凭证只从环境读取：jev 优先 `ICARUS_JEV_API_KEY`，回退 `ARGUS_JEV_API_KEY`；rela-mem 使用 `RELA_MEM_API_TOKEN`。不写入配置、日志或工具结果。
+JEV 只从环境变量 `ICARUS_JEV_API_KEY` 读取凭证，不写入配置、日志或工具结果。
 旧 `evolution_min_turns_between_accepts` 配置读取时丢弃并告警，其他未知字段仍拒绝。包内 evolution 开关默认关闭，仓库配置开启。
 
 需要同步修改的装配点：
 
 - `agent_app/config/config_model.py` 默认 `required_plugin_ids` 增加 `persona`。
-- `agent_app/resources/default_settings.json` 与仓库内 `apps/agent/settings.json` 增加 persona 配置和 required 条目；前者 `jev_enabled=false`、`relationship_enabled=false`，后者均为 `true`。包内默认关闭外部依赖，保证测试与全新安装离线可用。两处 `prompt` 配置都增加 `required_contributors: ["persona"]`。
+- `agent_app/resources/default_settings.json` 默认关闭 JEV，仓库内 `apps/agent/settings.json` 默认开启。两份配置均将 `persona` 列为必需插件和 `prompt.required_contributors` 的成员。
 - `agent_app/application/session_runtime.py` 为 persona 注入 `config_model`，用于解析 `ICARUS_DATA_DIR`。
-- `agent_app/config/config_loader.py` 不新增映射；persona 的 rela-mem endpoint 在工厂内读取 `ICARUS_RELATIONSHIP_ENDPOINT` 覆盖。
 - `apps/agent/requirements.txt` 增加 `typesafe-sdk==0.7.2`。
 - `pyproject.toml` 的 package-data 增加 `personas/*/*.md`。
 
 ## 10. 非目标与已知限制
 
 - 不支持多人格、运行中切换或 per-session 覆盖。
-- 不让模型为人格联动自主选择检索；开启联动后由插件按任务后台读取关系档案，不新增关系查询工具。
 - 不扫描记忆、工具输出、文件或网页里的间接提示词注入；V1 只检查用户输入。
 - 不检查 steer/context input，只检查每轮 `input.user_input`。
-- 不向 mem0 / rela-mem 回写任何内容。
 - 不做跨进程写锁、条目修改/删除工具、管理界面、动态预算加载器、关键词预检。
 - 不持久化轮次计数与最近消息；Gateway 重启后从零开始。
 - 演化条目是观察，不是指令；它不能覆盖核心人格、边界或用户当前明确要求。
@@ -301,11 +278,11 @@ max_dynamic_tokens: 200
 ## 11. 验收
 
 - 新 Session 的 System Prompt 含 `persona` 层内容；persona 是 required source，不会在总预算内被当作可选来源丢弃；运行中不刷新。
-- 无 `persona_evolve`、逐轮观察或演化指导；静态风格加载不依赖 JEV，可用关系档案仍进入当轮 User。
+- 无 `persona_evolve`、逐轮观察或演化指导；静态风格加载不依赖 JEV。
 - 两个 Session 共享同一人格文件与 overlay；自演化写入后只有新 Session 看到。
-- 正常输入只注入可用背景；中/高档攻击另注入对应防御；JEV 超时不丢已有背景。
+- 未触发防御或重锚时发布空贡献；中高风险输入触发对应防御，JEV 超时不影响生成。
 - 第 5、10、15… 轮检测漂移；命中只重锚一次；jev 失败不影响生成。
 - 只有独立整理可提交 `voice/relationship`；无变化保存游标，失败保留旧数据，后续触发可重试。
 - 同来源合并、全局容量有界；竞争写入遇到版本变化拒绝，避免丢条目或提交过期判断。
-- persona 文件缺失时 required 插件启动失败；损坏时部分加载并告警；rela-mem 离线不阻塞启动。
+- persona 文件缺失时 required 插件启动失败；损坏时部分加载并告警。
 - 实际测试命令与结果以[本轮验证记录](plan-conversation-end.md#7-实施验证记录)为准，不把验收要求视为已通过证据。

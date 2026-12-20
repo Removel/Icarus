@@ -35,4 +35,4 @@ Agent/Gateway 已有本分支配套提交：共享配置、会话标题、提交
 - 图片限制为 20 MiB，校验 MIME/签名，未做完整解码或像素限制；暂存文件尚无自动回收机制。历史虚拟化受浏览器原生全文查找范围限制，导出读取完整历史。
 - 远端 Fetch 的重定向、DNS/IP 与 rebinding 防护仍需部署方验证，不能用本地 URL 拒绝测试替代。
 
-人物功能与验证见 [人物工作台交付记录](../2026-10-23-relationship-workspace/plan-delivery-report.md)，公共交互修复见 [稳定性记录](../2026-10-27-interaction-stability/plan.md)。
+公共交互修复见 [稳定性记录](../2026-10-27-interaction-stability/plan.md)。

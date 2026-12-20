@@ -19,13 +19,23 @@
 
 ## 会话启动时
 
-`SessionRuntime` 为每个会话准备插件。它把 `icarus-mem` 列为必需插件，并在创建插件对象前**排除旧的 `memory`、`knowledge` 和 `relationship`**。**旧插件的源码和清单仍随安装包发布**。 [会话装配](../../../src/agent_app/application/session_runtime.py) · [打包检查](../../../test/test_packaging.py)
-
-会话把要跳过的插件 ID 传给 `PluginAssembly.excluded_builtin_plugin_ids`。这样旧插件可以随包保留，又不会和新插件同时处理同一条消息。
+`SessionRuntime` 把 `icarus-mem` 列为必需插件。记忆、知识和关系工具都由这个插件提供；安装包不再包含三个独立插件，装配层也不再按插件名排除它们。[会话装配](../../../src/agent_app/application/session_runtime.py) · [打包检查](../../../test/test_packaging.py)
 
 `SessionRuntime` 把记忆插件声明的 `memory` 区域登记到 Blackboard。Blackboard 负责准备发送给模型的输入，它用这个区域记录本条消息的记忆读取是否结束。`memory` 是区域名，`icarus-mem` 是负责更新它的插件名。 [区域登记](../../../src/agent_app/application/session_runtime.py) · [Blackboard](../../../src/agent_app/plugins/blackboard/plugin.py)
 
 插件实现 `PromptContributor.static_prompt_sections()`，在会话启动时向 system prompt 的 `session` 层注入稳定的 `memory-use` 记忆指南，说明记忆类型与引用格式、来源字段、自动召回与截断、演化与关系查询、显式写入的证据要求和回执处理。指南只描述稳定抽象和规则，不包含召回条目或运行期事实；每次用户输入查到的记忆仍放在当前用户消息中。[提示词](../../../src/agent_app/plugins/icarus_mem/plugin.py) · [指南](../../../src/agent_app/plugins/icarus_mem/prompts.py)
+
+## 从旧版升级
+
+新安装直接使用随包配置。已有部署的 `./icarus init` 会保留 `config/agent-settings.json`，不会重写其中的插件设置。升级前备份数据目录下的该文件（自行设置了 `ICARUS_SETTINGS_PATH` 时使用其指向的文件），只调整以下字段：
+
+- `runtime.required_plugin_ids`：移除 `memory`、`knowledge`、`relationship`，确保包含 `icarus-mem`。
+- `runtime.plugin_config`：删除上述三个旧插件的配置，保留 `icarus-mem` 和其他插件设置。
+- `runtime.plugin_config.persona`：删除 `relationship_enabled`、`relationship_endpoint`、`relationship_timeout_seconds` 和 `max_relationship_tokens`。Persona 会拒绝未知字段。
+
+`ICARUS_MEM0_ENDPOINT`、`ICARUS_OPENKB_ENDPOINT` 和 `ICARUS_RELATIONSHIP_ENDPOINT` 不再生效。独立运行 Agent 且启用 JEV 时，如果原来只设置了 `ARGUS_JEV_API_KEY`，请改为向 Agent 进程提供 `ICARUS_JEV_API_KEY`，否则人格判定会停用。不要把密钥写入 JSON。
+
+旧 `memory.get_context` RPC 已下线。记忆范围由会话的频道绑定决定，不再由客户端拼接旧的用户、Agent 或工作区标识。
 
 ## 服务地址和会话绑定
 
