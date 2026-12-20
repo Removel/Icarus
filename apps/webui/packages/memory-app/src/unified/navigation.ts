@@ -5,6 +5,7 @@ export const graphPath = `${memoryRoot}/graph`;
 export const trashPath = `${memoryRoot}/trash`;
 export const topicsPath = `${memoryRoot}/topics`;
 export const topicLink = (id: string) => `${memoryRoot}?${new URLSearchParams({ channel: id })}`;
+export const topicListLink = (id: string) => `${topicLink(id)}&display=list`;
 export const topicName = (name: string) =>
   /^personal-[a-f0-9]{32}$/.test(name) ? '个人记忆' : name;
 

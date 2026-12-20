@@ -1,8 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { ChevronRight, FolderOpen, Loader2, Network, Plus, RefreshCw } from 'lucide-react';
+import { ChevronRight, FolderOpen, List, Loader2, Plus, RefreshCw } from 'lucide-react';
 import { WorkspaceLink } from '@icarus/ui';
-import { graphLink } from './ServiceGraph';
-import { topicsPath, topicName, topicLink, trashPath } from './navigation';
+import { topicsPath, topicName, topicLink, topicListLink, trashPath } from './navigation';
 import type { MemoryWriter } from './ServiceMemories';
 import type { Topic, TopicDirectory } from './TopicSidebar';
 
@@ -202,10 +201,10 @@ export default function ServiceTopics({
               <div className="a-row-actions">
                 <WorkspaceLink
                   className="a-secondary"
-                  title={`查看主题图谱：${topicName(topic.name)}`}
-                  href={graphLink(topic.id, 'channel') + '&category=membership'}
+                  title={`查看主题列表：${topicName(topic.name)}`}
+                  href={topicListLink(topic.id)}
                 >
-                  <Network size={16} />
+                  <List size={16} />
                 </WorkspaceLink>
                 {topics.writable && (
                   <>

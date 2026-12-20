@@ -9,7 +9,13 @@ import {
 import { ChevronDown, ChevronRight, Focus, Loader2, Minus, Plus, RotateCcw } from 'lucide-react';
 import { navigate, WorkspaceLink } from '@icarus/ui';
 import type { MemoryReader } from './ServiceMemories';
-import { graphPath, memoryRoot as memories, topicLink, topicName } from './navigation';
+import {
+  graphPath,
+  memoryRoot as memories,
+  topicLink,
+  topicListLink,
+  topicName,
+} from './navigation';
 
 const categories = {
   related: '相关',
@@ -86,7 +92,7 @@ export default function ServiceGraph({
       <div className="a-row">
         <h1>关系图谱</h1>
         {id && kind === 'channel' && (
-          <WorkspaceLink className="a-secondary" href={topicLink(id)}>
+          <WorkspaceLink className="a-secondary" href={topicListLink(id)}>
             查看主题全部记忆
           </WorkspaceLink>
         )}

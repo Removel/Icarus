@@ -607,8 +607,8 @@ def test_memory_sections_use_backend_topics_entities_and_event_dates(unified):
     nav = page.get_by_role('navigation', name='记忆导航')
     nav.get_by_role('link', name='主题', exact=True).click()
     expect(page.locator('.a-topic-row .a-item')).to_have_attribute('href', f'#/memories/service?channel={SERVICE_ID}')
-    expect(page.get_by_role('link', name='查看主题图谱：测试主题', exact=True)).to_have_attribute(
-        'href', f'#/memories/service/graph?id={SERVICE_ID}&kind=channel&category=membership',
+    expect(page.get_by_role('link', name='查看主题列表：测试主题', exact=True)).to_have_attribute(
+        'href', f'#/memories/service?channel={SERVICE_ID}&display=list',
     )
     nav.get_by_role('link', name='全部记忆', exact=True).click()
     page.get_by_role('button', name='人物', exact=True).click()

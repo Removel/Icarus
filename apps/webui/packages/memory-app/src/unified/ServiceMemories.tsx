@@ -7,6 +7,8 @@ import {
   ChevronRight,
   LayoutGrid,
   List,
+  Maximize2,
+  Minimize2,
   Network,
   Plus,
   SlidersHorizontal,
@@ -33,10 +35,13 @@ import { AttributeLinks, KnowledgeBody, Connections } from './ServiceDetails';
 import TopicSidebar, { useTopicDirectory } from './TopicSidebar';
 import './library.css';
 import ServiceGraph, { graphLink } from './ServiceGraph';
+import ChannelBoard, { nodeLabel as label, type BoardEdge } from './ChannelBoard';
 import ServiceTrash, { DeleteMemory } from './ServiceTrash';
 import ServiceTopics from './ServiceTopics';
 import {
   graphPath,
+  topicLink,
+  topicListLink,
   topicName,
   memoryRoot as root,
   memorySection,
@@ -75,6 +80,7 @@ type Page = {
   writable: boolean;
   knowledgeWritable: boolean;
   items: Row[];
+  edges?: BoardEdge[];
   total: number;
   limit: number;
 };
@@ -96,7 +102,7 @@ function isRow(value: unknown): value is Row {
     (row.context == null || typeof row.context === 'string')
   );
 }
-function parsePage(value: unknown): Page {
+function parsePage(value: unknown, graph: boolean): Page {
   const data = value as Partial<Page> | null;
   if (
     !data ||
@@ -110,10 +116,23 @@ function parsePage(value: unknown): Page {
     data.limit < 1
   )
     throw new Error('记忆服务返回的数据格式不正确。');
+  if (graph) {
+    const ids = new Set(data.items.map((row) => row.id));
+    if (
+      ids.size !== data.total ||
+      data.items.length !== data.total ||
+      !Array.isArray(data.edges) ||
+      !data.edges.every(
+        (edge) => edge && typeof edge.id === 'string' && ids.has(edge.from) && ids.has(edge.to),
+      )
+    )
+      throw new Error('主题图谱不完整，请重新读取。');
+  }
   return {
     writable: data.writable === true,
     knowledgeWritable: data.knowledgeWritable === true,
     items: data.items,
+    edges: graph ? data.edges : undefined,
     total: data.total,
     limit: data.limit,
   };
@@ -130,14 +149,15 @@ function useRead(read: MemoryReader, query: string) {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    const params = new URLSearchParams(query);
     setRefreshing(true);
     // Skip a mount cancelled immediately by React StrictMode before issuing the request.
     Promise.resolve()
       .then(() => {
         signal.throwIfAborted();
-        return read(new URLSearchParams(query), signal);
+        return read(params, signal);
       })
-      .then(parsePage)
+      .then((data) => parsePage(data, params.get('view') === 'graph'))
       .then((page) => {
         if (!signal.aborted) {
           setResult({ query, page });
@@ -173,15 +193,6 @@ function timestamp(value?: string | null) {
     hour12: false,
   }).format(new Date(value));
 }
-function label(row: Row) {
-  return row.kind === 'entity'
-    ? row.attribute
-      ? '属性'
-      : row.text.trim().toLowerCase() === 'person'
-        ? '人物'
-        : '事物'
-    : kinds[row.kind];
-}
 type EditProps = {
   edit?: (value: Edit) => void;
   replaceKnowledge?: (row: Row, content?: string) => void;
@@ -200,9 +211,13 @@ function RecordDetail({
   readDetail,
   write,
   remove,
-}: { row: Row } & DetailProps) {
+  refreshBoard,
+}: { row: Row; refreshBoard?: () => void } & DetailProps) {
+  const reading = row.kind === 'knowledge' && !!refreshBoard;
   const Icon = icons[row.kind];
   const [relations, setRelations] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const ExpandIcon = expanded ? Minimize2 : Maximize2;
   return (
     <>
       <div className="a-memory-scroll">
@@ -228,6 +243,16 @@ function RecordDetail({
           <button aria-pressed={relations} onClick={() => setRelations(true)}>
             关联
           </button>
+          {reading && (
+            <button
+              className="kb-expand"
+              aria-pressed={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <ExpandIcon aria-hidden />
+              {expanded ? '退出全屏' : '全屏阅读'}
+            </button>
+          )}
         </div>
         <div hidden={relations}>
           {row.context && (
@@ -236,8 +261,8 @@ function RecordDetail({
               {row.context}
             </p>
           )}
-          {row.kind === 'knowledge' && <p className="a-field-label">知识摘要</p>}
-          {(row.kind !== 'entity' || row.attribute) && (
+          {row.kind === 'knowledge' && !reading && <p className="a-field-label">知识摘要</p>}
+          {!reading && (row.kind !== 'entity' || row.attribute) && (
             <p className="a-entry-content">{row.text}</p>
           )}
           {row.tags?.length ? (
@@ -250,6 +275,7 @@ function RecordDetail({
           {row.kind === 'knowledge' && (
             <KnowledgeBody
               row={row}
+              initiallyOpen={reading}
               readDetail={readDetail}
               editText={
                 replaceKnowledge && row.status === 'active'
@@ -262,6 +288,7 @@ function RecordDetail({
             <summary>元数据</summary>
             <dl className="a-detail-meta">
               {Object.entries({
+                知识摘要: reading ? row.text : undefined,
                 实体类型: row.kind === 'entity' && !row.attribute ? row.text : undefined,
                 创建时间: timestamp(row.createdAt),
                 更新时间: timestamp(row.updatedAt),
@@ -296,6 +323,7 @@ function RecordDetail({
               readDetail={readDetail}
               write={write}
               editable={!!edit && row.status === 'active'}
+              onChange={refreshBoard}
             />
           )}
         </div>
@@ -410,9 +438,6 @@ export default function ServiceMemories({
   const params = new URLSearchParams(hash.split('?')[1]);
   const id = params.get('id');
   params.delete('id');
-  const requestParams = new URLSearchParams(params);
-  if (!requestParams.has('q')) requestParams.delete('mode');
-  const query = requestParams.toString();
   const path = hash.split('?')[0];
   const graph = path === graphPath;
   const topics = path === topicsPath;
@@ -461,7 +486,6 @@ export default function ServiceMemories({
         />
       ) : (
         <ServiceList
-          query={query}
           params={params}
           title={channel ? (topic ? topicName(topic.name) : '主题记忆') : section.name}
           refreshTopics={directory.reload}
@@ -476,7 +500,6 @@ export default function ServiceMemories({
 }
 
 function ServiceList({
-  query,
   params,
   title,
   refreshTopics,
@@ -485,7 +508,6 @@ function ServiceList({
   readDetail,
   write,
 }: {
-  query: string;
   params: URLSearchParams;
   title: string;
   refreshTopics: () => void;
@@ -494,6 +516,14 @@ function ServiceList({
   readDetail: MemoryReader;
   write: MemoryWriter;
 }) {
+  const channel = params.get('channel');
+  // Bare topic links open the board. Old filter and pagination bookmarks stay lists.
+  const board = channel && params.size === 1;
+  const requestParams = new URLSearchParams(params);
+  requestParams.delete('display');
+  if (board) requestParams.set('view', 'graph');
+  if (!requestParams.has('q')) requestParams.delete('mode');
+  const query = requestParams.toString();
   const result = useRead(read, query);
   const { page } = result;
   const current = Number(params.get('page') ?? 1);
@@ -506,7 +536,6 @@ function ServiceList({
     setDraft(keyword ?? '');
   }, [keyword]);
   const [filterOpen, setFilterOpen] = useState(false);
-  const channel = params.get('channel');
   const [density, setDensity] = useState<'list' | 'grid'>(() => {
     try {
       return localStorage.getItem('icarus.memory.density') === 'grid' ? 'grid' : 'list';
@@ -526,6 +555,8 @@ function ServiceList({
   const [editing, setEditing] = useState<Edit>();
   const [editingFile, setEditingFile] = useState<{ row?: Row; initialText?: string }>();
   const [deleting, setDeleting] = useState<Row>();
+  // Back/Forward also closes the routed sheet, without calling Sheet.close.
+  useEffect(() => setDeleting(undefined), [id]);
   const edit = page?.writable ? setEditing : undefined;
   const remove = page?.writable ? setDeleting : undefined;
   const replaceKnowledge = page?.knowledgeWritable
@@ -552,6 +583,11 @@ function ServiceList({
   function showSaved(key: string, nextStatus: Row['status']) {
     setEditing(undefined);
     setEditingFile(undefined);
+    if (board && nextStatus === 'archived') {
+      result.retry();
+      returnToList(list);
+      return;
+    }
     if (key === id && (status === nextStatus || status === 'all')) {
       result.retry();
       return;
@@ -560,6 +596,39 @@ function ServiceList({
     if (channel) destination.set('channel', channel);
     if (query === `status=${nextStatus}`) result.retry();
     navigate(`${root}?${destination}`, !!id);
+  }
+  function refresh() {
+    result.retry();
+    refreshTopics();
+  }
+  if (board) {
+    return page?.edges ? (
+      <>
+        <ChannelBoard
+          key={channel}
+          title={title}
+          listHref={topicListLink(channel)}
+          items={page.items}
+          edges={page.edges}
+          selectedId={id}
+          onSelect={(key) => navigate(link('id', key))}
+          refresh={refresh}
+          refreshing={result.refreshing}
+        />
+        {panels()}
+      </>
+    ) : (
+      <>
+        <div className="a-row library-heading">
+          <h1>{title}</h1>
+          <WorkspaceLink className="a-secondary" href={topicListLink(channel)}>
+            <List aria-hidden />
+            列表
+          </WorkspaceLink>
+        </div>
+        <Message {...result} />
+      </>
+    );
   }
   return (
     <>
@@ -571,19 +640,12 @@ function ServiceList({
             disabled={result.refreshing || (!page && !result.error)}
             aria-label="刷新"
             title="刷新"
-            onClick={() => {
-              result.retry();
-              refreshTopics();
-            }}
+            onClick={refresh}
           >
             <RefreshCw className={result.refreshing ? 'spinning' : undefined} aria-hidden />
           </button>
           {channel && (
-            <WorkspaceLink
-              className="a-secondary"
-              title="主题图谱"
-              href={graphLink(channel, 'channel') + '&category=membership'}
-            >
+            <WorkspaceLink className="a-secondary" title="主题图谱" href={topicLink(channel)}>
               <Network aria-hidden />
             </WorkspaceLink>
           )}
@@ -869,58 +931,77 @@ function ServiceList({
               );
             })}
           </div>
-          {editing && (
-            <ServiceEditor
-              initial={editing}
-              write={write}
-              read={read}
-              close={() => setEditing(undefined)}
-              saved={showSaved}
-            />
-          )}
-          {editingFile && (
-            <KnowledgeFileEditor
-              row={editingFile.row}
-              initialText={editingFile.initialText}
-              write={write}
-              readDetail={readDetail}
-              close={() => setEditingFile(undefined)}
-              saved={showSaved}
-            />
-          )}
-          {id && !editing && !editingFile && (
-            <Sheet
-              key={id}
-              drawer
-              title="记忆详情"
-              close={() => {
-                if (deleting?.id === id) {
-                  setDeleting(undefined);
-                  result.retry();
-                }
-                returnToList(list);
-              }}
-            >
-              {deleting?.id === id ? (
-                <DeleteMemory row={deleting} write={write} cancel={() => setDeleting(undefined)} />
-              ) : selected ? (
-                <RecordDetail
-                  row={selected}
-                  {...{ edit, replaceKnowledge, read, readDetail, write, remove }}
-                />
-              ) : searching ? (
-                <p role="alert">该记忆不在当前搜索结果中。</p>
-              ) : (
-                <LinkedDetail
-                  id={id}
-                  status={status}
-                  {...{ edit, replaceKnowledge, read, readDetail, write, remove }}
-                />
-              )}
-            </Sheet>
-          )}
+          {panels()}
         </>
       )}
     </>
   );
+
+  function panels() {
+    return (
+      <>
+        {editing && (
+          <ServiceEditor
+            initial={editing}
+            write={write}
+            read={read}
+            close={() => setEditing(undefined)}
+            saved={showSaved}
+          />
+        )}
+        {editingFile && (
+          <KnowledgeFileEditor
+            row={editingFile.row}
+            initialText={editingFile.initialText}
+            write={write}
+            readDetail={readDetail}
+            close={() => setEditingFile(undefined)}
+            saved={showSaved}
+          />
+        )}
+        {id && !editing && !editingFile && (
+          <Sheet
+            key={id}
+            drawer
+            title="记忆详情"
+            className={
+              board
+                ? selected?.kind === 'knowledge'
+                  ? 'board-drawer board-document'
+                  : 'board-drawer'
+                : undefined
+            }
+            close={() => {
+              if (!board && deleting?.id === id) result.retry();
+              returnToList(list);
+            }}
+          >
+            {deleting?.id === id ? (
+              <DeleteMemory
+                row={deleting}
+                write={board ? (body) => write(body).finally(result.retry) : write}
+                cancel={() => setDeleting(undefined)}
+              />
+            ) : selected ? (
+              <RecordDetail
+                row={selected}
+                refreshBoard={board ? result.retry : undefined}
+                {...{ edit, replaceKnowledge, read, readDetail, write, remove }}
+              />
+            ) : board ? (
+              <p role="alert">该记忆不在当前主题中。</p>
+            ) : searching ? (
+              <p role="alert">该记忆不在当前搜索结果中。</p>
+            ) : (
+              <LinkedDetail
+                id={id}
+                status={status}
+                {...{ edit, replaceKnowledge, read, readDetail, write, remove }}
+              />
+            )}
+          </Sheet>
+        )}
+      </>
+    );
+  }
 }

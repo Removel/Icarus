@@ -55,21 +55,24 @@ function parseContent(data: unknown) {
 
 export function KnowledgeBody({
   editText,
+  initiallyOpen = false,
   ...props
-}: DetailProps & { editText?: (content: string) => void }) {
-  const [open, setOpen] = useState(false);
+}: DetailProps & { initiallyOpen?: boolean; editText?: (content: string) => void }) {
+  const [open, setOpen] = useState(initiallyOpen);
   const [source, setSource] = useState(false);
   const detail = useDetail(props, 'content', parseContent, open);
   return (
     <section className="a-service-section" aria-label="知识正文">
-      <div className="a-row a-section-head">
-        <h3>知识正文</h3>
-        {!open && (
-          <button className="a-secondary" onClick={() => setOpen(true)}>
-            阅读正文
-          </button>
-        )}
-      </div>
+      {!initiallyOpen && (
+        <div className="a-row a-section-head">
+          <h3>知识正文</h3>
+          {!open && (
+            <button className="a-secondary" onClick={() => setOpen(true)}>
+              阅读正文
+            </button>
+          )}
+        </div>
+      )}
       {open &&
         (detail.error ? (
           <div className="a-note">
@@ -210,8 +213,14 @@ export function AttributeLinks({
   read,
   write,
   editable,
+  onChange,
   ...props
-}: DetailProps & { read: MemoryReader; write: MemoryWriter; editable: boolean }) {
+}: DetailProps & {
+  read: MemoryReader;
+  write: MemoryWriter;
+  editable: boolean;
+  onChange?: () => void;
+}) {
   const detail = useDetail(props, 'attributes', parseAttributes);
   const [keyword, setKeyword] = useState('');
   const [query, setQuery] = useState<{ term: string }>();
@@ -261,6 +270,7 @@ export function AttributeLinks({
       })) as { outcome?: string } | null;
       if (result?.outcome === 'saved') {
         setNotice(action === 'attach' ? '属性已关联。' : '关联已解除，属性记录仍保留。');
+        onChange?.();
         setChosen('');
         setDetach(undefined);
       } else if (result?.outcome === 'rejected') {
