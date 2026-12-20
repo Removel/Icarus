@@ -32,19 +32,14 @@ and repository tests. `make typecheck-agent` checks both canonical Python packag
 `make check-package-agent` checks wheel resources in an isolated environment.
 
 Validate the smallest affected test first, then its application suite, then compile and
-`git diff --check`. `make test-mem0` and `make test-openkb` run the offline contract gates;
-`make test-mem0-full` and `make test-openkb-full` run the complete retained suites and
-return their actual exit codes. Optional-provider collection errors are missing
-prerequisites, not passing tests. Compare failures by test identity against the same
-baseline and environment; do not fix unrelated failures or hide them with skip rules.
+`git diff --check`. Compare failures by test identity against the same baseline and
+environment; do not fix unrelated failures or hide them with skip rules.
 
-The root `make test` first runs `scripts/tests/` with the existing Agent pytest interpreter,
-then aggregates Agent/Gateway/TUI, Mem0/OpenKB/rela-mem offline checks and WebUI tests.
-`make test-webui` starts and cleans up a dedicated dev server; isolated service tests remain
-explicit (`python apps/rela-mem/scripts/ci-integration.py`). No root test environment is installed. CI calls the same service scripts
-rather than defining a second list of test files. Real-service/model smoke tests use
-isolated data and require explicit execution/cost authorization. Never publish credentials
-or use production databases as test fixtures.
+The root `make test` runs CLI and repository tests with the Agent pytest interpreter,
+then the Agent, TUI, WebUI, Backend and icarus-mem suites. `make test-webui` starts and
+cleans up a dedicated dev server. No root test environment is installed. Real-service
+and model smoke tests require isolated data and explicit execution/cost authorization.
+Never publish credentials or use production databases as test fixtures.
 
 CI check layers, change-impact rules and release validation are documented in the
 [CI implementation plan](docs/spec/2026-10-29-ci-quality-gates/plan.md) and
@@ -54,15 +49,9 @@ local verification from pending Actions runs and repository protection settings.
 
 ## Dependencies and builds
 
-OpenKB's private environment uses `uv sync --locked`; update and review `uv.lock` when
-its dependency metadata changes. Its Dockerfile currently installs using pip and does
-not consume that lock. Mem0 retains `poetry.lock` for provenance, but its current pip
-installation does not consume it either. Do not label these Docker builds fully locked.
-Other applications keep their existing app-owned requirements declarations.
-
-Build application images from the repository's own Dockerfiles and app contexts. Do
-not replace modified vendored source with an upstream distribution, publish images
-without authorization, or centralize dependencies in a root requirements/venv.
+Keep dependencies, lock files and development environments in the owning application.
+Use the application's Dockerfile and build context for images. Do not publish images
+without authorization or create a shared root requirements file or virtual environment.
 
 ## Spec-driven development
 
@@ -94,9 +83,8 @@ full research copies. Git history preserves superseded documents.
 
 `.agents/skills/` contains development-time references and workflows. Root `skills/`
 is reserved for Icarus production baseline skills; it does not automatically install
-or inject them into the Agent. OpenKB's bundled deck themes/critic remain app-owned
-runtime assets. Imported skills do not override this repository's approval, branch,
-architecture, or data-protection rules.
+or inject them into the Agent. Imported skills do not override this repository's
+approval, branch, architecture, or data-protection rules.
 
 ## Branches and changes
 
@@ -108,12 +96,3 @@ unrelated refactors or experiment artifacts into a feature change.
 Create branches, commit, amend, rebase, or push only when explicitly authorized. Run
 relevant verification before an authorized commit. Never overwrite other developers'
 working changes or stop unknown external services.
-
-## Third-party source
-
-Mem0 and OpenKB are maintained Icarus forks frozen at the recorded upstream import
-commits, not untouched copies. Retain LICENSE/copyright notices and document changes in
-the owning `MODIFICATIONS.md`; root `THIRD_PARTY_NOTICES.md` indexes source and skill
-locations. Freeze means no automatic whole-tree upstream sync, not a ban on reviewed
-security fixes. Do not inherit upstream CLA, account-vouching, release credentials,
-or trademark endorsement claims.

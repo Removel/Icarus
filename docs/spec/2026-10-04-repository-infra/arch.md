@@ -1,8 +1,7 @@
-# Icarus 仓库基建设计
+# Icarus 仓库基建设计（2026-10-04 历史记录）
 
-- 日期：2026-10-04，首次进入 Git 前核对日期。
-- 状态：第一批已实施并补齐源码镜像、Actionlint、ShellCheck 和隔离服务验收；未提交，全量测试既有红基线继续如实记录。
-- [跨应用约定](../../../spec/2026-10-04-vendored-app-slimming.md) · [第一批实施计划](plan.md)
+本文记录 Mem0 和 OpenKB 仍在仓库时的[第一批实施计划](plan.md)及其设计。
+当前开发、部署和验证入口见 [CONTRIBUTING.md](../../../CONTRIBUTING.md)。
 
 ## 背景与目标
 
@@ -20,7 +19,7 @@
 - 根仅少量 `.gitignore`、快照 whitespace `.gitattributes`、AGENTS、第三方声明，无根统一依赖或虚拟环境。
 - PR6 尚 OPEN，head `87d12c19bb900e6ce7b21b411ffb5039ecb5018c` 带 backend-contracts/images/webui workflows、app-specific history/report tests 和文档；本批需能在合入前独立工作、合入后正确衔接。
 
-文档路径规则来自根 AGENTS 与 `spec/2026-09-21-feature-document-layout.md`。当前应用详述见 [Mem0 设计](../../../apps/mem0/docs/spec/2026-10-04-vendored-app-slimming/arch.md) 和 [OpenKB 设计](../../../apps/openkb/docs/spec/2026-10-04-vendored-app-slimming/arch.md)，本设计不重复删除清单。
+文档路径规则来自根 AGENTS 与 `spec/2026-09-21-feature-document-layout.md`。
 
 ## 目标职责与目录
 

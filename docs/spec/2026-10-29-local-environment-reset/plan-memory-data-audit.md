@@ -26,7 +26,7 @@
 
 ## 必须保留的解释边界
 
-既有 [portable integration 计划](plan-portable-integration.md) 明确记录“old local databases have already been cleared”。因此当前缺口可能与已授权环境重置有关，也可能涉及未迁移的数据或其他操作；仅凭历史 ADD 仍在，不能判定迁移失败、未授权删除或永久丢失。
+当时的部署计划（`git show a736cda:docs/spec/2026-10-29-local-environment-reset/plan-portable-integration.md`）明确记录“old local databases have already been cleared”。因此当前缺口可能与已授权环境重置有关，也可能涉及未迁移的数据或其他操作；仅凭历史 ADD 仍在，不能判定迁移失败、未授权删除或永久丢失。
 
 旧 history.db 包含过删除事件；它是审计材料，不是应当全部重新写回的目标清单。不能将所有历史 ADD、用户会话文本或截断工具预览自动重新导入，以免恢复用户曾要求删除或停用的内容。
 

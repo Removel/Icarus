@@ -19,24 +19,22 @@ WebUI 四分片与耗时报告是后续变更，已按用户授权推送至个�
 ## 验证执行单元
 
 - [lint.yml](../../../.github/workflows/lint.yml) 运行 actionlint 与 [checks.py](../../../scripts/ci/checks.py)。后者逐个检查 Git 跟踪的 Shell 脚本、编译所有维护的 Python 源码目录，并对事件对应的 Git 差异做空白检查。手动运行检查所选提交，根提交才与空树比较。Shell 输入按 Git 的 LF 约定规范化后检查，不重写工作区。
-- [control.yml](../../../.github/workflows/control.yml) 使用 Agent 私有环境运行 `scripts/tests/`，不安装根环境。
-- [backend-contracts.yml](../../../.github/workflows/backend-contracts.yml) 保留 Windows 的应用自有契约入口、Gateway 双平台套件；Linux 运行 Agent 完整套件、mypy 和 wheel 安装检查。wheel 校验不再继承 system-site-packages。
+- [control.yml](../../../.github/workflows/control.yml) 使用 Agent 私有环境运行 `cli/test` 和 `scripts/tests`，不安装根环境。
+- [backend-contracts.yml](../../../.github/workflows/backend-contracts.yml) 在 Windows 运行 Agent 契约测试，Linux 运行 Agent 完整套件、mypy 和 wheel 安装检查。
 - [tui.yml](../../../.github/workflows/tui.yml) 安装 TUI 自有开发依赖并运行完整套件，包含当前布局和交互验收。最新 TUI 已移除旧 SVG 快照，本次未恢复它们。
-- [apps.yml](../../../.github/workflows/apps.yml) 根据传入应用数组执行 Mem0/OpenKB 既有默认契约和 rela-mem 离线测试；rela-mem 另通过 [ci-integration.py](../../../apps/rela-mem/scripts/ci-integration.py) 创建临时 PostgreSQL/FalkorDB，运行全部测试后清理本次容器和匿名卷。
+- [apps.yml](../../../.github/workflows/apps.yml) 按应用矩阵运行 Go 测试，默认执行 `make test-backend` 和 `make test-icarus-mem`。
 - [webui.yml](../../../.github/workflows/webui.yml) 固定 Playwright 1.58 支持的 Ubuntu 24.04，默认测试在四个独立 runner 分片；第一组先执行 lint/format/typecheck/build 并复用该构建验证生产服务。各组独立上传报告，汇总门禁检查完整 collection 每项恰好执行一次及所有分片成功，耗时按 setup/call/teardown 展示。细节见 [WebUI 测试架构](../../../apps/webui/docs/spec/2026-10-29-test-performance/arch.md)。[应用测试入口](../../../apps/webui/scripts/test.py) 在临时端口以 strictPort 启动 dev server，移除继承的真实服务 opt-in，以不可用的 loopback 端点及测试凭据覆盖根 .env 的代理配置，返回原测试退出码并清理进程树。服务集成测试仍可显式替换为其自有临时上游。
-- [extended.yml](../../../.github/workflows/extended.yml) 每周或手动在 `feature` 的精确 checkout 上运行 Mem0/OpenKB retained 全套，保留实际失败；只有该文件进入 GitHub 默认分支后定时触发才生效。
+- [extended.yml](../../../.github/workflows/extended.yml) 每周或手动检出 `feature`，对 Backend 和 icarus-mem 执行 `go test -race ./...`。定时触发要求该工作流位于默认分支。
 
 测试报告失败也上传。外部 Actions 固定完整 commit SHA，[Dependabot](../../../.github/dependabot.yml) 通过面向 `feature` 的更新 PR 维护。应用依赖的锁定现状未被本次改写，不能据此宣称全部构建可复现。
 
 ## 镜像与发布
 
-[images.yml](../../../.github/workflows/images.yml) 以所选应用为矩阵构建并加载 amd64 镜像，不发布。通用 [smoke_image.py](../../../scripts/ci/smoke_image.py) 读取应用测试目录的 `image-smoke.json`，创建随机命名的 internal Docker network、临时依赖服务和应用容器，等待镜像声明的健康检查成功。没有宿主机服务端口、开发者配置或真实模型访问；清理仅操作本次创建的资源。
+[images.yml](../../../.github/workflows/images.yml) 当前只构建并加载 WebUI 的 amd64 镜像，不发布。[smoke_image.py](../../../scripts/ci/smoke_image.py) 读取 [WebUI 镜像测试配置](../../../apps/webui/test/image-smoke.json)，在隔离的 Docker 网络内启动容器并等待健康检查成功。不暴露宿主机端口，不使用开发者配置或真实模型；清理仅操作本次创建的资源。
 
-smoke 发现 Mem0 生产镜像缺少 psycopg 所需 `libpq`；[Dockerfile](../../../apps/mem0/server/Dockerfile) 已补 `libpq5`。测试夹具选择 OpenAI embedder 的初始化模式，端点为容器本地不可用地址，不下载 FastEmbed 模型或发送推理请求。
+[publish-images.yml](../../../.github/workflows/publish-images.yml) 限定在 `Removel/Icarus` 发布。准备步骤验证 tag、checkout、触发 SHA 一致，正式版本属于 `main`，预发布属于 `main/dev/feature`。随后复用完整 CI，才允许构建 WebUI 的 amd64/arm64 产物。
 
-[publish-images.yml](../../../.github/workflows/publish-images.yml) 限定在 `Removel/Icarus` 发布。准备步骤验证 tag、checkout、触发 SHA 一致，正式版本属于 `main`，预发布属于 `main/dev/feature`。随后复用完整 CI，才允许构建各应用的 amd64/arm64 产物。
-
-各架构构建一次，先加载并 smoke，再登录 `DOCKER` Environment 推送候选；记录应用、架构、commit 和 digest。最终 [release.py](../../../scripts/ci/release.py) 检查全部八条记录与既有版本后，按 digest 合成 manifest，不重建产物。正式版本才能更新 `latest`，低版本不能覆盖较新版本，相同版本不能替换为不同平台 digest。发布 workflow 跨 ref 串行且不中断运行中的发布。
+各架构构建一次，先加载并 smoke，再登录 `DOCKER` Environment 推送候选；记录应用、架构、commit 和 digest。最终 [release.py](../../../scripts/ci/release.py) 检查两个架构的记录与既有版本后，按 digest 合成 manifest，不重建产物。正式版本才能更新 `latest`，低版本不能覆盖较新版本，相同版本不能替换为不同平台 digest。发布 workflow 跨 ref 串行且不中断运行中的发布。
 
 旧 `latest` 若没有版本 annotation，正式晋级会明确失败，要求先核验并建立版本基线；预发布无需读取或修改 `latest`。手动 `dry_run` 默认开启，仅演练最终标签晋级，前序可信候选构建/推送仍会执行。晋级后重新读取 manifest，核对平台 digest，并按 registry 原始字节计算最终 manifest digest；中途失败仍保存已完成应用与失败状态。版本、commit、平台/manifest digest 和验证记录上传 90 天；长期发布归档、签名、SBOM 与扫描仍是后续工作。
 
