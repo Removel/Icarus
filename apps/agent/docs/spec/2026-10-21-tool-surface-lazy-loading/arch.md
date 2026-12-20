@@ -6,11 +6,9 @@
 
 ## 1. 文档定位与问题
 
-Icarus 默认会话当前向模型平铺暴露 27 个 Agent 可见 Tool，不含 MCP 动态工具；包含默认不加载的
-relationship 工具时为 32 个。每次模型调用都携带全量定义，工具数量继续增长会增加上下文成本并降低
-调用准确率。
+如果把所有插件和外部服务的工具定义都放入每次模型请求，工具数量增长会增加上下文成本并降低调用准确率。
 
-本设计将默认 Session Agent 的模型面固定为 9 个常驻 Tool，通过 `tool_search` 发现延迟工具、通过
+默认 Session Agent 使用固定的常驻工具集合，通过 `tool_search` 发现延迟工具、通过
 `tool_execute` 调用已加载工具。加载过程只改变 Run 内的执行门控名单，不改变送给模型的
 `tool_definitions` 数组。
 
@@ -82,9 +80,14 @@ tool_execute
 mcp_tool_list
 mcp_tool_search
 mcp_tool_execute
+remote_tool_list
+remote_tool_search
+remote_tool_execute
+memory_recall
 ```
 
-- Agent 插件装配处硬编码该 9 元组并传给既有 `tools` 参数，不新增 Agent 入口参数或 config 字段。
+- AgentPlugin 将 [`RESIDENT_TOOLS`](../../../src/icarus/core/tools/tool_surface.py) 传给 `tools` 参数。
+- [RemoteToolPlugin](../2026-12-20-remote-tools/arch.md) 的三个入口常驻；Backend 实时返回的服务能力与动态 MCP 工具一样，不逐个注册到 `ToolRegistry`。
 - 白名单与可执行全集求交；未注册名称沿用 `ToolRegistry.select` 的 skip-missing 语义，不阻断 Run。
 - 默认 Session Agent 的模型面在单个 Run 内保持字节冻结。底层其他调用方不传 `tools` 时仍保持
   全部可见的既有行为，包括 Skill Evolver。
@@ -112,12 +115,12 @@ mcp_tool_execute
 
 | 组件 | 位置与所有者 | 当前职责 |
 |---|---|---|
-| `ToolSurfaceCatalog` | 新增于 `icarus.core.tools` | 从 `(tool_name, plugin_id)` 与 Registry 原始定义构建不可变快照；排除常驻 9 元组；按 `plugin_id` 精确返回整组定义 |
+| `ToolSurfaceCatalog` | 新增于 `icarus.core.tools` | 从 `(tool_name, plugin_id)` 与 Registry 原始定义构建不可变快照；排除常驻工具集合；按 `plugin_id` 精确返回整组定义 |
 | `ToolSearchTool` | 新增于 `icarus.core.tools`，由 SessionRuntime 直接注册 | 在定义描述中携带功能面目录；返回命中工具的完整说明与 Schema；通过 `metadata["tools_loaded"]` 报告本次加载名 |
 | `ToolExecuteTool` | 新增于 `icarus.core.tools`，由 SessionRuntime 直接注册 | 校验 `name` / `arguments`、执行硬门控、校验目标 Schema，并以目标工具真实身份走既有 ToolExecutor 链路 |
 | `_RunState` | `icarus.core.agents.react_agent` | 持有冻结的 `tool_definitions` 和本 Run 有序、去重的 `loaded_tools` |
 | `SessionRuntime` | `agent_app.application` | 在 freeze 前注册双桥；READY 前构建 Catalog、写入目录并 late-bind 全量 Registry |
-| `AgentPlugin` | `agent_app.plugins.agent` | 为默认 Session Run 传入常驻 9 元组白名单，发布原始执行流 |
+| `AgentPlugin` | `agent_app.plugins.agent` | 为默认 Session Run 传入常驻工具名单，发布原始执行流 |
 | Base Prompt | `agent_app.plugins.prompt` | 说明先搜索、后分发调用，以及新 Run 必须重新搜索的门控规则 |
 
 双桥均不是独立 Plugin，不需要 manifest；`ToolSearchTool` 与 `ToolExecuteTool` 由 SessionRuntime
@@ -130,7 +133,7 @@ mcp_tool_execute
 `ToolSurfaceCatalog.build(pairs, registry)` 消费 `build_snapshot().tools` 和 Registry 原始定义：
 
 1. 按 `(tool_name, plugin_id)` 派生功能面，不修改 manifest，不增加 usage/examples 字段。
-2. 排除常驻 9 元组；MCP 动态工具本来就不在该快照中。
+2. 排除常驻工具集合；MCP 和 Backend 的动态工具不在该快照中。
 3. 保存不可变的 `(name, plugin_id, definition)` 快照；定义不含 `_execution` 包装。
 4. `search(scope)` 只按 `plugin_id` 精确查组，命中后返回组内全部定义，不做关键词评分或组内过滤。
 
@@ -169,7 +172,7 @@ scope_id(N): tool1, tool2, ...
 
 ```text
 创建 _RunState
-  ├─ ToolExecutor.snapshot(tools=常驻9元组)
+  ├─ ToolExecutor.snapshot(tools=RESIDENT_TOOLS)
   ├─ tool_definitions 单次生成并冻结
   └─ loaded_tools = []
 
