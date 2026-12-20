@@ -47,6 +47,60 @@ def test_channel_browse_and_search_preserve_scope_and_private_fields():
     """)
 
 
+def test_channel_graph_reads_all_members_and_internal_edges():
+    run_node("""
+    import assert from 'node:assert/strict';
+    import {readMemories} from './server/memories.mjs';
+    const key = i => `019b6fc0-0000-7000-8000-${String(i).padStart(12,'0')}`;
+    const channel = key(200);
+    const params = new URLSearchParams({channel, view:'graph'});
+    const records = Array.from({length:101}, (_, i) => ({
+      memory:{id:key(i), kind:'event', status:'active', tier:'long', source:'manual', embedding:[1]},
+      detail:{memory_id:key(i), content:`事件 ${i}`, document_path:'hidden'},
+    }));
+    const link = {id:key(300), from_kind:'memory', from_ref:key(0), to_kind:'memory',
+      to_ref:key(100), category:'related', description:'次日', status:'active', source_ref:'private'};
+    const batches = [];
+    const result = await readMemories(params, async (path, body) => {
+      if (!body) {
+        const url = new URL(path,'http://localhost');
+        assert.equal(url.pathname,`/api/app/channels/${channel}/memories`);
+        assert.equal(url.searchParams.get('status'),'active');
+        assert.equal(url.searchParams.get('limit'),'100');
+        const start = (Number(url.searchParams.get('page')) - 1) * 100;
+        return {code:0,data:{items:records.slice(start,start+100),total:101}};
+      }
+      assert.equal(path,'/api/app/memories/batch-get');
+      assert.equal(body.include_links,true);
+      batches.push(body.ids.length);
+      return {code:0,data:{items:body.ids.map(id=>({memory:{id},links:id===key(0)?[
+        link, {...link,id:key(301),to_ref:key(120)}, {...link,id:key(302),status:'deleted'},
+        {...link,id:key(303),category:'membership',to_kind:'channel',to_ref:channel},
+      ]:id===key(100)?[link]:[]}))}};
+    });
+    assert.equal(result.code,0);
+    assert.deepEqual(batches,[100,1]);
+    assert.equal(result.data.items.length,101);
+    assert.equal(result.data.items[20].text,'事件 20');
+    assert.deepEqual(result.data.edges,[{id:key(300),from:key(0),to:key(100),category:'related',description:'次日'}]);
+    assert.doesNotMatch(JSON.stringify(result.data),/embedding|document_path|source_ref/);
+    const membership = await readMemories(params, async (_,body) => ({code:0,data:{total:2,
+      items:[records[0],records[100]].map(item=>body ? {...item,links:[{...link,category:'membership'}]} : item),
+    }}));
+    assert.equal(membership.code,0);
+    assert.equal(membership.data.edges[0].category,'membership');
+    const empty = await readMemories(params, async (_,body) => {
+      assert.equal(body,undefined); return {code:0,data:{total:0,items:[]}};
+    });
+    assert.deepEqual(empty.data.edges,[]);
+    const failed = await readMemories(params, async path => path.includes('page=1')
+      ? {code:0,data:{items:records.slice(0,100),total:101}} : {code:100004,status:200});
+    assert.equal(failed.code,100004);
+    params.delete('channel');
+    assert.equal((await readMemories(params, () => assert.fail())).status,400);
+    """)
+
+
 def test_relations_are_direct_labeled_and_resolved_lazily():
     run_node("""
     import assert from 'node:assert/strict';

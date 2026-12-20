@@ -90,9 +90,73 @@ function orderTimeline(rows) {
   return timed.map(({ row }) => row);
 }
 
+// A channel is a scope, not a graph anchor. Load all members before filtering
+// incident links: a peer can be on a later page, or outside this channel.
+async function readChannelGraph(channel, request) {
+  const size = 100;
+  const query = new URLSearchParams({ channel });
+  const members = new Map();
+  let total;
+  for (let page = 1; ; page++) {
+    query.set('page', String(page));
+    const result = await readMemoryPage(query, request, size);
+    if (result.code !== 0) return result;
+    const data = result.data;
+    total ??= data.total;
+    if (data.total !== total || data.items.length !== Math.min(size, total - members.size))
+      return malformed;
+    for (const row of data.items) {
+      if (members.has(row.id)) return malformed;
+      members.set(row.id, row);
+    }
+    if (members.size === total) break;
+  }
+
+  const ids = [...members.keys()];
+  const edges = new Map();
+  for (let offset = 0; offset < total; offset += size) {
+    const batch = ids.slice(offset, offset + size);
+    const result = await request('/api/app/memories/batch-get', {
+      ids: batch,
+      include_archived: false,
+      include_links: true,
+    });
+    if (result.code !== 0) return result;
+    const records = result.data?.items;
+    if (!Array.isArray(records) || records.length !== batch.length) return malformed;
+    for (const [i, record] of records.entries()) {
+      if (record?.memory?.id !== batch[i] || !Array.isArray(record.links)) return malformed;
+      for (const link of record.links) {
+        if (link?.status !== 'active' || link.from_kind !== 'memory' || link.to_kind !== 'memory')
+          continue;
+        const { id, from_ref: from, to_ref: to, category, description } = link;
+        if (!members.has(from) || !members.has(to)) continue;
+        if (
+          (from !== batch[i] && to !== batch[i]) ||
+          !uuid.test(id) ||
+          !['related', 'identity', 'attribute', 'evolution', 'membership'].includes(category) ||
+          typeof description !== 'string'
+        )
+          return malformed;
+        edges.set(id, { id, from, to, category, description });
+      }
+    }
+  }
+  return {
+    status: 200,
+    code: 0,
+    data: { items: [...members.values()], edges: [...edges.values()], total, limit: total || size },
+  };
+}
+
 export async function readMemories(params, request) {
   const view = params.get('view');
   if (view === null) return readMemoryPage(params, request, limit);
+  if (view === 'graph') {
+    const channel = params.get('channel');
+    if (!channel || !validChannel(channel) || params.size !== 2) return invalid;
+    return readChannelGraph(channel, request);
+  }
   const page = params.get('page') ?? '1';
   if (
     !Object.hasOwn(views, view) ||
