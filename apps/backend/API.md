@@ -33,6 +33,15 @@
 
 `parameters` 为自包含的 JSON Schema。无工具服务传 `{"capabilities":[]}`。建议每 30 秒上报，默认 90 秒过期，校验失败不更新状态。服务身份由凭据决定，不在请求体指定。
 
+### Agent 远程工具
+
+两个接口都使用已启用的 `agent` 服务自身的 `service_key`，不使用用户代理或目标服务的凭据。
+
+- `GET /tools`：`data.items` 按服务返回 `service_id`、`service_name` 和 `capabilities`（与心跳相同的结构）。仅包含在线、已启用、允许 Agent 控制且能力非空的服务。没有可用工具时返回空数组。
+- `POST /tools/call`：传 `{"id":"call_1","service_id":"<服务 UUID>","tool_name":"read","arguments":{"id":1}}`，其中 `id` 为本次工具调用 ID，`arguments` 必须是 JSON 对象。后端按最新工具声明校验并转发，不自动重试。
+
+`code=0` 表示拿到了工具结果；`data.success` 才表示工具是否执行成功，`data.output` 保留原始 JSON 值（可以是 `null`），`data.error` 是工具返回的错误文本。超时或通信中断无法确认目标是否已经执行。
+
 ### 动态代理
 
 使用来源服务的 `user_key` 请求 `/proxy/{service_name}/{path...}`。例如 `/proxy/mem/api/search?q=test` 转发到示例中的 `http://memory:9001/api/search?q=test`。目标必须启用、在线、开放用户控制，并配置 URL 和有效用户凭据。后端替换为目标的 `user_key`，透传请求方法、业务路径、查询、正文及上游响应。支持 HTTP、SSE 和 WebSocket，不查询 Tool 声明。代理错误使用 HTTP 状态码。

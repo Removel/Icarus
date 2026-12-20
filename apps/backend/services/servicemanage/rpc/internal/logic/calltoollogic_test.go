@@ -48,18 +48,26 @@ func TestCallTool(t *testing.T) {
 	created := registerToolService(t, client, user, "meter", upstream.URL+"/api/")
 	id := created.Service.ServiceId
 	call := &pb.CallToolRequest{ServiceId: id, ToolName: "read", Id: "call_1", Arguments: `{"id":9007199254740993}`}
-	out, err := client.CallTool(t.Context(), call)
+	if _, err := client.CallTool(t.Context(), call); status.Code(err) != codes.Unauthenticated || calls.Load() != 0 {
+		t.Fatalf("匿名请求不能触发工具：%v", err)
+	}
+	other := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+sensor.Keys.ServiceKey)
+	if _, err := client.CallTool(other, call); status.Code(err) != codes.PermissionDenied || calls.Load() != 0 {
+		t.Fatalf("普通服务不能以 Agent 身份调用：%v", err)
+	}
+	agent := agentContext(t, client, user)
+	out, err := client.CallTool(agent, call)
 	if err != nil || !out.GetSuccess() || out.Output != `{"n":9007199254740993}` || calls.Load() != 1 || <-auth != "Bearer "+created.Keys.AgentKey {
 		t.Fatalf("未使用目标服务的 Agent Key 完成转发：%v", err)
 	}
 	call.Id = "call_2"
-	out, err = client.CallTool(t.Context(), call)
+	out, err = client.CallTool(agent, call)
 	if err != nil || out.Success || out.Error != "设备繁忙" || out.Output != "null" || calls.Load() != 2 {
 		t.Fatalf("执行失败应原样返回，不应重试：%v", err)
 	}
 	check := func(want codes.Code) {
 		t.Helper()
-		if _, err := client.CallTool(t.Context(), call); status.Code(err) != want || calls.Load() != 2 {
+		if _, err := client.CallTool(agent, call); status.Code(err) != want || calls.Load() != 2 {
 			t.Fatalf("应在转发前返回 %v，实际 %v", want, err)
 		}
 	}
@@ -109,15 +117,16 @@ func TestCallToolTransportFailures(t *testing.T) {
 	}))
 	defer upstream.Close()
 	created := registerToolService(t, client, user, "meter", upstream.URL)
+	agent := agentContext(t, client, user)
 	call := &pb.CallToolRequest{ServiceId: created.Service.ServiceId, ToolName: "read", Arguments: `{"id":1}`}
 	for i, id := range []string{"redirect", "failure", "malformed"} {
 		call.Id = id
-		if _, err := client.CallTool(t.Context(), call); status.Code(err) != codes.Unavailable || int(calls.Load()) != i+1 {
+		if _, err := client.CallTool(agent, call); status.Code(err) != codes.Unavailable || int(calls.Load()) != i+1 {
 			t.Fatalf("%s 不应重试或误报成功：%v", id, err)
 		}
 	}
 	call.Id = "timeout"
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(agent, 200*time.Millisecond)
 	defer cancel()
 	if _, err := client.CallTool(ctx, call); status.Code(err) != codes.DeadlineExceeded {
 		t.Fatalf("调用超时应返回 DeadlineExceeded：%v", err)

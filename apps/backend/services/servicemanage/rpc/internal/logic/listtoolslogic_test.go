@@ -1,6 +1,7 @@
 package logic_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -19,6 +20,12 @@ func TestListTools(t *testing.T) {
 	}
 	a := registerToolService(t, client, user, "meter-a", "https://a.example.test")
 	b := registerToolService(t, client, user, "meter-b", "https://b.example.test")
+	for _, caller := range []context.Context{ctx, user, service} {
+		if _, err := client.ListTools(caller, &pb.Empty{}); err == nil {
+			t.Fatal("只有 Agent 服务身份能读取可调用工具")
+		}
+	}
+	ctx = agentContext(t, client, user)
 	list, err := client.ListTools(ctx, &pb.Empty{})
 	if err != nil || len(list.GetItems()) != 2 {
 		t.Fatalf("仅应返回两个允许控制的服务：%v", err)
@@ -30,7 +37,7 @@ func TestListTools(t *testing.T) {
 		}
 		delete(want, group.ServiceId)
 	}
-	bctx := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+b.Keys.ServiceKey)
+	bctx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+b.Keys.ServiceKey)
 	if _, err := client.ReportStatus(bctx, &pb.ReportStatusRequest{}); err != nil {
 		t.Fatal(err)
 	}

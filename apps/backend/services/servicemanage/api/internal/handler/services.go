@@ -31,6 +31,8 @@ func RegisterServices(server *rest.Server, client pb.ServiceManageClient) {
 		{Method: http.MethodPost, Path: "/services/:service_id/keys/reset", Handler: serviceHandler(s.reset)},
 		{Method: http.MethodPost, Path: "/services/status", Handler: serviceHandler(s.report)},
 		{Method: http.MethodPost, Path: "/services/offline", Handler: serviceHandler(s.offline)},
+		{Method: http.MethodGet, Path: "/tools", Handler: serviceHandler(s.listTools)},
+		{Method: http.MethodPost, Path: "/tools/call", Handler: serviceHandler(s.callTool)},
 	})
 }
 
@@ -130,15 +132,23 @@ func (s services) get(ctx context.Context, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	caps := make([]capability, len(out.Capabilities))
-	for i, item := range out.Capabilities {
+	caps, err := capabilityViews(out.Capabilities)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"service": view(out.Service), "capabilities": caps, "last_heartbeat_at": out.LastHeartbeatAt}, nil
+}
+
+func capabilityViews(items []*pb.Capability) ([]capability, error) {
+	caps := make([]capability, len(items))
+	for i, item := range items {
 		params := json.RawMessage(item.Parameters)
 		if !json.Valid(params) {
 			return nil, status.Error(codes.Internal, "能力声明格式错误")
 		}
 		caps[i] = capability{Name: item.Name, Description: item.Description, Parameters: params}
 	}
-	return map[string]any{"service": view(out.Service), "capabilities": caps, "last_heartbeat_at": out.LastHeartbeatAt}, nil
+	return caps, nil
 }
 
 func (s services) update(ctx context.Context, r *http.Request) (any, error) {

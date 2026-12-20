@@ -28,6 +28,9 @@ func NewCallToolLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CallTool
 }
 
 func (l *CallToolLogic) CallTool(in *pb.CallToolRequest) (*pb.CallToolResponse, error) {
+	if err := requireAgent(l.ctx); err != nil {
+		return nil, err
+	}
 	id, err := serviceID(in.GetServiceId())
 	if err != nil {
 		return nil, err

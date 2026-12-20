@@ -37,6 +37,15 @@ func statusFixture(t *testing.T) (pb.ServiceManageClient, *pb.CreateServiceRespo
 	return pb.NewServiceManageClient(conn), created, r
 }
 
+func agentContext(t *testing.T, client pb.ServiceManageClient, user context.Context) context.Context {
+	t.Helper()
+	agent, err := client.CreateService(user, &pb.CreateServiceRequest{ServiceName: "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+agent.Keys.ServiceKey)
+}
+
 func registerToolService(t *testing.T, client pb.ServiceManageClient, user context.Context, name, baseURL string) *pb.CreateServiceResponse {
 	t.Helper()
 	created, err := client.CreateService(user, &pb.CreateServiceRequest{ServiceName: name, Url: baseURL, AllowAgentControl: true})

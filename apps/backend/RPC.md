@@ -15,8 +15,8 @@
 | `VerifyServiceKey` | 校验入站 `service_key` 或 `user_key`，返回服务 ID、名称、凭据类型及权限 |
 | `ResolveProxy` | 校验来源 `user_key`，按名称查询允许用户操作的在线目标，返回 URL 和目标 `user_key`，仅供 API 透传 |
 | `ResolveEventTarget` | 内部按名称查询已启用、在线且有 URL 的服务，返回 ID、URL 及 `allow_user_control`，不下发凭据。仅聊天投递要求允许用户控制 |
-| `ListTools` | Agent 内部调用，按服务返回已启用、在线且允许 Agent 控制的非空能力列表 |
-| `CallTool` | Agent 内部调用，传 `id`、`service_id`、`tool_name` 和 JSON 对象文本 `arguments` |
+| `ListTools` | `agent` 服务的 `service_key`；按服务返回已启用、在线且允许 Agent 控制的非空能力列表 |
+| `CallTool` | `agent` 服务的 `service_key`；传 `id`、`service_id`、`tool_name` 和 JSON 对象文本 `arguments` |
 
 工具调用按声明校验参数，后端携带目标 `agent_key` 请求 `POST {url}/tools/call`，正文 `{"id":"call_1","name":"read","arguments":{}}`。目标返回 `{"success":true,"output":{},"error":null}`。工具执行失败通过 `success:false` 表达，网络和协议错误使用 gRPC 状态码。默认 30 秒超时，不自动重试。
 

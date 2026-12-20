@@ -17,6 +17,9 @@ func NewListToolsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ListToo
 }
 
 func (l *ListToolsLogic) ListTools(_ *pb.Empty) (*pb.ToolList, error) {
+	if err := requireAgent(l.ctx); err != nil {
+		return nil, err
+	}
 	rows, err := l.svcCtx.Services.ListControllable(l.ctx)
 	if err != nil {
 		return nil, serviceError(err)

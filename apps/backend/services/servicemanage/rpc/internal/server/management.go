@@ -24,5 +24,7 @@ func ServiceAuth(services *model.Store) grpc.UnaryServerInterceptor {
 		pb.ServiceManage_ResolveProxy_FullMethodName:    pb.KeyType_KEY_TYPE_USER,
 		pb.ServiceManage_ReportStatus_FullMethodName:    pb.KeyType_KEY_TYPE_SERVICE,
 		pb.ServiceManage_Offline_FullMethodName:         pb.KeyType_KEY_TYPE_SERVICE,
+		pb.ServiceManage_ListTools_FullMethodName:       pb.KeyType_KEY_TYPE_SERVICE,
+		pb.ServiceManage_CallTool_FullMethodName:        pb.KeyType_KEY_TYPE_SERVICE,
 	})
 }
