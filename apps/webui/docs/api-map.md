@@ -12,9 +12,16 @@ WebUI 通过同源 `/api/unified` 接入新版后端。Vite 与生产 Node 共�
 | 会话与图片 | `/api/unified/agent/rpc`、`/api/unified/agent/resources` | Service Manage `/proxy/{agent}/rpc` 与 `/proxy/{agent}/resources` |
 | 记忆 | `/api/unified/memories`、`/search`、`/detail`、`/write`、`/knowledge`（记忆前缀下） | Service Manage `/proxy/{mem}` 下的 icarus-mem `/api/domain` 和 `/api/app` |
 
-记忆侧栏从 `/api/domain/memories` 与 `/api/app/memories/batch-get` 读取内容分类和归档。人物使用 `entity_type=person`，事物显示其他实体，属性在所属实体详情里展示。时间线按可解析的事件发生时间降序浏览，无可解析时间的事件排在末尾。主题列表读取 `/api/domain/channels`，从主题进入图谱时查询 `membership` 关系。主题写入使用 `POST /api/app/channels` 及 `PATCH/DELETE /api/app/channels/:id`，删除主题会解除关联并保留记忆。写入开关和模型依赖见部署说明。旧记忆、人物和知识书签分别跳转到新版记忆的全部、人物和知识视图。
+## 记忆浏览与写入
+
+- 侧栏按「全部记忆、主题、已归档、回收站」导航。主题目录读取 `/api/domain/channels`；点主题按 `channel` 请求 `/api/app/channels/:id/memories`，按活跃归属边分页，不用有限的图谱邻居推算总数。全局列表和归档仍用 `/api/domain/memories` 与 `/api/app/memories/batch-get`。
+- 类型、层级、状态和视图在主区切换。关键词、语义和混合搜索使用 `/api/app/memories/search`，保留当前 `channel_id`，最多展示 20 条；人物、事物和属性传 `kinds: ["entity"]` 与 `entity_view`。事件时间线按可解析的发生时间降序，缺失时间排在末尾。旧记忆、人物和知识书签分别指向全部、人物和知识视图。
+- 详情「关联」按需以 `include_links=true` 读取直接关系，批量解析对端名称和所属主题；主题图谱另查 `membership` 关系。写入主题使用 `POST /api/app/channels` 及 `PATCH/DELETE /api/app/channels/:id`，删除主题会解除关联并保留记忆。
+- 在「全部记忆」手工新增记忆或上传知识，不自动绑定主题。知识文件和直接输入共用 `POST /api/app/knowledge`，编辑正文用 `PATCH /api/app/knowledge/:id`。正文按需从 `GET /api/app/knowledge/:id/content` 读取，可切换 Markdown 与原文；知识关键词匹配标题、摘要和标签，不索引文件全文。写入开关和模型依赖见部署说明。
 
 回收站从 `/api/domain/memories` 和 `/api/domain/channels` 读取 `deleted` 记录。恢复通过对应资源的 `PATCH` 将状态改为 `active`。永久删除使用 `/api/app/{memories,channels}/:id/hard` 或 `/api/app/{memories,channels}/batch/hard`，仅提交当页选中并确认的记录。恢复不会重建原有关系。
+
+## 会话投递
 
 会话输入框默认「直接发送」（`kind=chat, priority=urgent`），选择「后台执行」则以 `normal` 投递本条消息。两种方式均绑定已订阅会话的 `workspace_key`、`session_id`，携带 `submission_id`、`content`、可选 `resources` 和 `request_options`。WebUI 不向 Event 提交工作区路径或服务身份。
 
