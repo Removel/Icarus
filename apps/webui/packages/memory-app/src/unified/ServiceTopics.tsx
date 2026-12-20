@@ -1,67 +1,35 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronRight, FolderOpen, Loader2, Plus, RefreshCw } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { ChevronRight, FolderOpen, Loader2, Network, Plus, RefreshCw } from 'lucide-react';
 import { WorkspaceLink } from '@icarus/ui';
 import { graphLink } from './ServiceGraph';
-import { topicsPath, trashPath } from './navigation';
-import type { MemoryReader, MemoryWriter } from './ServiceMemories';
-
-type Topic = { id: string; name: string; description: string };
-type Topics = {
-  items: Topic[];
-  total: number;
-  limit: number;
-  writable: boolean;
-};
+import { topicsPath, topicName, topicLink, trashPath } from './navigation';
+import type { MemoryWriter } from './ServiceMemories';
+import type { Topic, TopicDirectory } from './TopicSidebar';
 
 export default function ServiceTopics({
   page,
-  read,
+  creating,
+  directory,
   write,
 }: {
   page: string;
-  read: MemoryReader;
+  creating: boolean;
+  directory: TopicDirectory;
   write: MemoryWriter;
 }) {
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ page?: string; topics?: Topics; error?: string }>({});
-  const [refreshing, setRefreshing] = useState(true);
-  const [editor, setEditor] = useState<{ action: 'create' | 'edit' | 'delete'; topic?: Topic }>();
+  const { data: topics, error, refreshing } = directory;
+  const [editor, setEditor] = useState<
+    { action: 'create' | 'edit' | 'delete'; topic?: Topic } | undefined
+  >(creating ? { action: 'create' } : undefined);
   const [saveError, setSaveError] = useState('');
   const [uncertain, setUncertain] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    setRefreshing(true);
-    read(new URLSearchParams({ section: 'topics', page }), signal).then(
-      (data) => {
-        if (!signal.aborted) {
-          setResult({ page, topics: data as Topics });
-          setRefreshing(false);
-        }
-      },
-      (error: unknown) => {
-        if (!signal.aborted) {
-          setResult((prev) => ({
-            page,
-            topics: prev.page === page ? prev.topics : undefined,
-            error: error instanceof Error ? error.message : '无法读取主题。',
-          }));
-          setRefreshing(false);
-        }
-      },
-    );
-    return () => controller.abort();
-  }, [page, read, attempt]);
-  const topics = result.page === page ? result.topics : undefined;
-  const error = result.page === page ? result.error : undefined;
   const current = Number(page);
   function reload() {
     setEditor(undefined);
     setSaveError('');
     setUncertain(false);
-    setRefreshing(true);
-    setAttempt((value) => value + 1);
+    directory.reload();
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -134,7 +102,7 @@ export default function ServiceTopics({
           </button>
         </div>
       </div>
-      {editor && (
+      {topics?.writable && editor && (
         <form className="a-confirm-inline" onSubmit={save}>
           {editor.action === 'delete' ? (
             <p>删除「{editor.topic?.name}」？主题关联会解除，主题里的记忆会保留。</p>
@@ -223,35 +191,41 @@ export default function ServiceTopics({
           {!topics.items.length && <p className="a-note">暂无可浏览的主题。</p>}
           {topics.items.map((topic) => (
             <div key={topic.id} className="a-topic-row">
-              <WorkspaceLink
-                href={graphLink(topic.id, 'channel') + '&category=membership'}
-                className="a-item"
-              >
+              <WorkspaceLink href={topicLink(topic.id)} className="a-item">
                 <FolderOpen aria-hidden />
                 <span className="a-memory-copy">
-                  <strong>{topic.name}</strong>
+                  <strong>{topicName(topic.name)}</strong>
                   {topic.description && <span className="a-summary">{topic.description}</span>}
                 </span>
                 <ChevronRight aria-hidden />
               </WorkspaceLink>
-              {topics.writable && (
-                <div className="a-row-actions">
-                  <button
-                    className="a-secondary"
-                    disabled={!!editor}
-                    onClick={() => setEditor({ action: 'edit', topic })}
-                  >
-                    编辑主题
-                  </button>
-                  <button
-                    className="a-secondary"
-                    disabled={!!editor}
-                    onClick={() => setEditor({ action: 'delete', topic })}
-                  >
-                    删除主题
-                  </button>
-                </div>
-              )}
+              <div className="a-row-actions">
+                <WorkspaceLink
+                  className="a-secondary"
+                  title={`查看主题图谱：${topicName(topic.name)}`}
+                  href={graphLink(topic.id, 'channel') + '&category=membership'}
+                >
+                  <Network size={16} />
+                </WorkspaceLink>
+                {topics.writable && (
+                  <>
+                    <button
+                      className="a-secondary"
+                      disabled={!!editor}
+                      onClick={() => setEditor({ action: 'edit', topic })}
+                    >
+                      编辑主题
+                    </button>
+                    <button
+                      className="a-secondary"
+                      disabled={!!editor}
+                      onClick={() => setEditor({ action: 'delete', topic })}
+                    >
+                      删除主题
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           ))}
         </>

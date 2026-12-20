@@ -1,9 +1,13 @@
 /* The memory drawer scrolls its content, not the title or primary action. */
 .a-shell .a-drawer:has(.a-memory-scroll) {
   width: min(504px, 100vw);
+  /* Keep the query container on the dialog. Chromium can skip the inner
+     header and footer on a close/showModal cycle in React StrictMode. */
+  container-type: inline-size;
 }
 
 .a-shell .a-drawer > .a-sheet-body:has(.a-memory-scroll) {
+  container-type: normal;
   --inset: 26px;
   display: flex;
   flex-direction: column;

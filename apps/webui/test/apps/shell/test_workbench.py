@@ -20,10 +20,8 @@ def test_primary_navigation_and_activity(page, width):
     if width < 768:
         page.get_by_role('button', name='展开侧栏').click()
     memory_nav = page.get_by_role('complementary', name='记忆导航')
-    expect(memory_nav.get_by_role('link')).to_have_text([
-        '全部记忆', '主题', '知识', '人际关系', '事件', '规则', '事物',
-        '关系图谱', '时间线', '已归档', '回收站',
-    ])
+    expect(memory_nav.get_by_role('link')).to_have_text(['全部记忆', '主题', '已归档', '回收站'])
+    expect(memory_nav.get_by_text('内容分类')).to_have_count(0)
     memory_nav.get_by_role('link', name='回收站', exact=True).click()
     expect(page.get_by_role('heading', name='回收站')).to_be_visible()
     nav.get_by_role('link', name='观测与交互').click()

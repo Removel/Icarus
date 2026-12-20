@@ -336,7 +336,6 @@ export default function App() {
                 readDetail={readMemoryDetail}
                 write={writeMemory}
                 key={accountRevision}
-                accountOpen={false}
               />
             </Suspense>
           </div>

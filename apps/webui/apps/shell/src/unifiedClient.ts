@@ -34,6 +34,7 @@ export class UnifiedError extends Error {
       reason = status === 429 ? '尝试次数过多，请稍后再试。' : loginReasons[code];
     if (action === 'memories' || action === 'memories/search' || action === 'memories/detail') {
       if (code === -2) reason = '记忆服务尚未配置。';
+      if (code === 100004) reason = '该主题不存在或已删除，请重新选择主题。';
       if (status === 200 && code === 200001) reason = '记忆不存在或不可见，请刷新后重试。';
       if (status === 400 && code === 100001) reason = '记忆链接或筛选参数无效。';
     }

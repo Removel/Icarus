@@ -533,8 +533,9 @@ def test_service_memory_page_and_batch_details(unified):
     expect(page.get_by_role('link', name='座位数 12', exact=False)).to_be_visible()
     expect(page.get_by_role('link', name='会议室 location', exact=False)).to_be_visible()
     expect(page.get_by_role('link', name='日程说明 排期摘要', exact=False)).to_be_visible()
-    assert state.calls[-2][1] == '/proxy/test-mem/api/domain/memories?status=active&page=1&limit=20'
-    server, path, headers, body = state.calls[-1]
+    memory_calls = [call for call in state.calls if '/memories' in call[1]]
+    assert memory_calls[-2][1] == '/proxy/test-mem/api/domain/memories?status=active&page=1&limit=20'
+    server, path, headers, body = memory_calls[-1]
     assert server == proxy and path == '/proxy/test-mem/api/app/memories/batch-get'
     assert headers['Authorization'] == f'Bearer {KEY}' and not headers.get('X-Device-ID')
     assert body == {'ids': [r['memory']['id'] for r in state.rows[:20]],
@@ -551,7 +552,8 @@ def test_service_memory_page_and_batch_details(unified):
     expect(page.get_by_role('status')).to_contain_text('第 2 页')
     expect(page.get_by_role('link', name='记录 21', exact=False)).to_be_visible()
     expect(page.get_by_role('button', name='下一页')).to_be_disabled()
-    page.get_by_label('记忆类型').select_option('rule')
+    page.get_by_role('button', name='规则', exact=True).click()
+    page.get_by_role('button', name='筛选', exact=True).click()
     expect(page.get_by_role('status')).to_contain_text('共 1 条 · 第 1 页')
     page.get_by_label('记忆状态').select_option('archived')
     expect(page.get_by_role('link', name='归档规则', exact=False)).to_be_visible()
@@ -571,7 +573,7 @@ def test_service_memory_page_and_batch_details(unified):
     key = state.rows[20]['memory']['id']
     page.goto(f'/#/memories/service?id={key}')
     expect(drawer).to_contain_text('记录 21')
-    assert state.calls[-1][3]['ids'] == [key]
+    assert [body for _, path, _, body in state.calls if path.endswith('/memories/batch-get')][-1]['ids'] == [key]
     page.keyboard.press('Escape')
     expect(drawer).not_to_be_visible()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -604,14 +606,16 @@ def test_memory_sections_use_backend_topics_entities_and_event_dates(unified):
     account.get_by_role('link', name='查看服务端记忆').click()
     nav = page.get_by_role('navigation', name='记忆导航')
     nav.get_by_role('link', name='主题', exact=True).click()
-    expect(page.get_by_role('link', name='测试主题', exact=False)).to_have_attribute(
+    expect(page.locator('.a-topic-row .a-item')).to_have_attribute('href', f'#/memories/service?channel={SERVICE_ID}')
+    expect(page.get_by_role('link', name='查看主题图谱：测试主题', exact=True)).to_have_attribute(
         'href', f'#/memories/service/graph?id={SERVICE_ID}&kind=channel&category=membership',
     )
-    nav.get_by_role('link', name='人际关系', exact=True).click()
+    nav.get_by_role('link', name='全部记忆', exact=True).click()
+    page.get_by_role('button', name='人物', exact=True).click()
     expect(page.locator('.a-item strong')).to_have_text(['测试联系人'])
-    nav.get_by_role('link', name='事物', exact=True).click()
+    page.get_by_role('button', name='事物', exact=True).click()
     expect(page.locator('.a-item strong')).to_have_text(['测试设备'])
-    nav.get_by_role('link', name='时间线', exact=True).click()
+    page.get_by_role('button', name='事件时间线', exact=True).click()
     expect(page.locator('.a-item strong')).to_have_text(['较晚事件', '较早事件', '无日期事件'])
 
 
@@ -650,7 +654,8 @@ def test_keyword_search_uses_ranked_details_without_paging(unified):
     expect(page.get_by_role('dialog', name='记忆详情')).to_contain_text('仅限测试')
     assert len(state.calls) == before + 1
     page.keyboard.press('Escape')
-    page.get_by_label('记忆类型').select_option('rule')
+    page.get_by_role('button', name='规则', exact=True).click()
+    page.get_by_role('button', name='筛选', exact=True).click()
     expect(status).to_contain_text('显示 1 条')
     with page.expect_response('**/api/unified/memories/search?*tier=long'):
         page.get_by_label('记忆层级').select_option('long')
@@ -700,7 +705,8 @@ def test_switching_search_mode_preserves_filters_and_handles_model_errors(unifie
     assert not any(path.endswith('/search') for _, path, *_ in state.calls)
     field.press('Enter')
     expect(page.get_by_role('status')).to_contain_text('显示 0 条')
-    page.get_by_label('记忆类型').select_option('rule')
+    page.get_by_role('button', name='规则', exact=True).click()
+    page.get_by_role('button', name='筛选', exact=True).click()
     page.get_by_label('记忆层级').select_option('long')
     page.get_by_label('记忆状态').select_option('all')
     expect(page.get_by_role('link', name='星舟归档规则')).to_be_visible()
@@ -846,6 +852,8 @@ def test_create_edit_and_delete_topic(unified):
     page.get_by_label('主题名称').fill('更新后的主题')
     page.get_by_role('button', name='保存主题').click()
     expect(row).to_contain_text('更新后的主题')
+    shortcut = page.get_by_role('navigation', name='记忆导航').get_by_role('link', name='更新后的主题')
+    expect(shortcut).to_be_visible()
     assert any(path == f'{TOPIC_PATH}/{MANAGED_ID}' and body == {'name': '更新后的主题'}
                for _, path, _, body in state.calls)
     row.get_by_role('button', name='删除主题').click()
@@ -854,12 +862,14 @@ def test_create_edit_and_delete_topic(unified):
     expect(row).to_have_count(0)
     expect(page.get_by_role('status')).to_contain_text('共 1 个主题')
     assert state.topic['status'] == 'deleted'
+    expect(shortcut).to_have_count(0)
     page.get_by_role('link', name='主题回收站').click()
     expect(page.get_by_text('更新后的主题')).to_be_visible()
     page.get_by_role('button', name='恢复主题').click()
     page.get_by_role('button', name='确认恢复为活跃').click()
     expect(page.get_by_text('主题已恢复为活跃，原有关系保持解除。')).to_be_visible()
     assert state.topic['status'] == 'active'
+    expect(shortcut).to_be_visible()
 
     page.goto('/#/memories/service/topics')
     row.get_by_role('button', name='删除主题').click()
@@ -1111,6 +1121,8 @@ def test_manage_entity_attribute_links(unified, uncertain):
     search.press('Enter')
     select = detail.get_by_label('选择已有属性')
     expect(select).not_to_contain_text('同名实体')
+    assert [body.get('entity_view') for _, path, _, body in state.calls
+            if path.endswith('/memories/search')] == ['attribute']
     select.select_option(attr_id)
     detail.get_by_role('button', name='关联所选属性').click()
     if uncertain:
@@ -1156,6 +1168,7 @@ def test_knowledge_content_lazy_read_archived_and_retry(unified):
     state.content = '# 正文\n<img src="https://invalid.test" onerror="alert(1)">'
     state.content_error = True
     open_service(page)
+    page.get_by_role('button', name='筛选', exact=True).click()
     page.get_by_label('记忆状态').select_option('archived')
     page.get_by_role('link', name='实验航线手册', exact=False).click()
     detail = page.get_by_role('dialog', name='记忆详情')

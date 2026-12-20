@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
+import { ChevronDown, Search, FolderOpen, ArrowUpRight, ArrowDownLeft } from 'lucide-react';
+import { WorkspaceLink } from '@icarus/ui';
+import { memoryRoot, topicLink, topicName } from './navigation';
 import type { MemoryReader, MemoryWriter, Row } from './ServiceMemories';
 
 type DetailProps = { row: Row; readDetail: MemoryReader };
@@ -12,7 +14,7 @@ function errorText(error: unknown, fallback: string) {
 
 function useDetail<T>(
   { row, readDetail }: DetailProps,
-  section: 'attributes' | 'content',
+  section: 'attributes' | 'content' | 'connections',
   parse: (data: unknown) => T,
   enabled = true,
 ) {
@@ -82,6 +84,90 @@ export function KnowledgeBody(props: DetailProps) {
   );
 }
 
+const relationLabels = {
+  related: '相关',
+  identity: '同一身份',
+  attribute: '属性',
+  evolution: '演化',
+  membership: '主题归属',
+};
+type Related = {
+  id: string;
+  kind: 'channel' | 'memory';
+  status: string;
+  label: string;
+  category: keyof typeof relationLabels;
+  direction: 'in' | 'out';
+  description?: string;
+};
+type Links = { topics: { id: string; name: string | null }[]; related: Related[] };
+function parseLinks(data: unknown) {
+  const value = data as Links;
+  if (!Array.isArray(value?.topics) || !Array.isArray(value?.related))
+    throw Error('关联数据格式有误。');
+  return value;
+}
+
+export function Connections(props: DetailProps) {
+  const detail = useDetail(props, 'connections', parseLinks);
+  if (detail.error)
+    return (
+      <div className="a-note">
+        <p role="alert">{detail.error}</p>
+        <button onClick={detail.reload}>重试</button>
+      </div>
+    );
+  if (!detail.value) return <p role="status">正在读取关联…</p>;
+  const { topics, related } = detail.value;
+  return (
+    <div className="library-connections">
+      <h3>所属主题</h3>
+      <div className="library-tags">
+        {topics.map((t) =>
+          t.name === null ? (
+            <span key={t.id} title={t.id}>
+              主题不可用
+            </span>
+          ) : (
+            <WorkspaceLink key={t.id} href={topicLink(t.id)}>
+              <FolderOpen aria-hidden />
+              {topicName(t.name)}
+            </WorkspaceLink>
+          ),
+        )}
+        {!topics.length && <small>未关联主题</small>}
+      </div>
+      <h3>直接关联</h3>
+      {!related.length && <small>暂无其他关联</small>}
+      {related.map((peer) => {
+        const outgoing = peer.direction === 'out';
+        const Icon = outgoing ? ArrowUpRight : ArrowDownLeft;
+        return (
+          <WorkspaceLink
+            key={`${peer.kind}:${peer.id}:${peer.category}:${peer.direction}`}
+            className="library-related"
+            href={
+              peer.kind === 'channel'
+                ? topicLink(peer.id)
+                : `${memoryRoot}?${new URLSearchParams({ id: peer.id, status: peer.status })}`
+            }
+          >
+            <Icon aria-label={outgoing ? '指向' : '来自'} />
+            <span>
+              <strong>{peer.kind === 'channel' ? topicName(peer.label) : peer.label}</strong>
+              {peer.description && <small>{peer.description}</small>}
+            </span>
+            <small>
+              {relationLabels[peer.category]}
+              {peer.status === 'archived' ? ' · 已归档' : ''}
+            </small>
+          </WorkspaceLink>
+        );
+      })}
+    </div>
+  );
+}
+
 function parseAttributes(data: unknown): Attribute[] {
   const items = (data as { attributes?: unknown } | null)?.attributes;
   if (
@@ -121,7 +207,7 @@ export function AttributeLinks({
     if (!query) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const params = new URLSearchParams({ q: query.term, kind: 'entity', status: 'active' });
+    const params = new URLSearchParams({ q: query.term, view: 'attribute', status: 'active' });
     read(params, signal)
       .then((data) => {
         if (signal.aborted) return;

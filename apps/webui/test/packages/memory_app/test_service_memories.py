@@ -1,7 +1,84 @@
 import re
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.sync_api import expect
+
+
+@pytest.mark.parametrize('width', [390, 1280])
+def test_topic_browsing_filters_and_details_keep_the_scoped_list(blank_page, width):
+    page = blank_page
+    page.set_viewport_size({'width': width, 'height': 840})
+    channel = '019b6fc0-0000-7000-8000-000000000041'
+    record = {
+        'id': '019b6fc0-0000-7000-8000-000000000042', 'title': '雪山行程', 'text': '检查装备',
+        'kind': 'knowledge', 'tier': 'long', 'source': 'manual', 'status': 'active',
+        'updatedAt': '2026-12-17T09:00:00Z',
+    }
+    topic = {'id': channel, 'name': '周末出行', 'description': '备忘'}
+    related = {
+        'id': '019b6fc0-0000-7000-8000-000000000043', 'label': '防雨清单', 'kind': 'memory',
+        'category': 'related', 'direction': 'out', 'status': 'active',
+    }
+
+    def memory(route):
+        p = parse_qs(urlsplit(route.request.url).query)
+        if p.get('section') == ['topics']:
+            data = {'items': [topic], 'limit': 20, 'total': 1}
+        elif p.get('section') == ['connections']:
+            data = {'topics': [topic], 'related': [related]}
+        elif p.get('section') == ['graph']:
+            anchor = 'channel:' + channel
+            data = {
+                'anchor': anchor, 'truncated': False,
+                'nodes': [{'kind': 'channel', 'id': channel, 'depth': 0, 'label': ''},
+                          {'kind': 'memory', 'id': record['id'], 'depth': 1, 'label': '雪山行程出发前需核对的准备事项'}],
+                'edges': [{'id': 'edge', 'from': 'memory:' + record['id'], 'to': anchor,
+                           'category': 'membership', 'description': '周末计划'}],
+            }
+        else:
+            scoped = p.get('channel') == [channel]
+            if '/search' in route.request.url:
+                scoped = scoped and p.get('kind') == ['knowledge'] and route.request.post_data_json['query'] == '装备'
+            data = {'items': [record] if scoped else [], 'total': int(scoped), 'limit': 20,
+                    'knowledgeWritable': True, 'writable': True}
+        route.fulfill(json={'code': 0, 'data': data})
+
+    page.route('**/api/unified/memories**', memory)
+    page.goto('/#/memories/service')
+    if width == 390:
+        page.get_by_role('button', name='展开侧栏').click()
+    nav = page.get_by_role('navigation', name='记忆导航')
+    expect(nav.get_by_text('内容分类')).to_have_count(0)
+    nav.get_by_role('link', name='周末出行').click()
+    expect(page.get_by_role('status')).to_contain_text('共 1 条')
+    page.get_by_role('button', name='知识', exact=True).click()
+    field = page.get_by_role('searchbox', name='搜索服务端记忆')
+    field.fill('装备')
+    field.press('Enter')
+    expect(page.get_by_role('status')).to_contain_text('1 条匹配记忆')
+    page.get_by_role('link', name='雪山行程').click()
+    detail = page.get_by_role('dialog', name='记忆详情')
+    expect(detail).to_contain_text('检查装备')
+    detail.get_by_text('元数据', exact=True).click()
+    expect(detail).to_contain_text('2026')
+    detail.get_by_role('button', name='关联', exact=True).click()
+    expect(detail.get_by_role('link', name='周末出行')).to_be_visible()
+    expect(detail.get_by_role('link', name='防雨清单')).to_be_visible()
+    detail.get_by_role('button', name='内容', exact=True).click()
+    page.keyboard.press('Escape')
+    expect(field).to_have_value('装备')
+    assert 'channel=' + channel in page.url and 'kind=knowledge' in page.url
+    categories = page.get_by_role('group', name='按类型筛选')
+    assert categories.evaluate('el => el.scrollWidth <= el.clientWidth')
+    assert page.get_by_role('button', name='筛选', exact=True).evaluate('el => el.scrollWidth <= el.clientWidth')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.get_by_role('link', name='主题图谱').click()
+    expect(page.locator('.is-root .a-graph-node-title')).to_have_text('周末出行')
+    assert page.locator('.a-graph-node-title').evaluate_all('''nodes => nodes.every(node =>
+        node.getComputedTextLength() <= node.parentNode.querySelector('rect').width.baseVal.value)''')
+    page.get_by_role('link', name='查看主题全部记忆').click()
+    expect(page.get_by_role('heading', name='周末出行')).to_be_visible()
 
 
 def test_uncertain_soft_delete_can_be_checked_in_trash_without_resubmitting(blank_page):
@@ -51,6 +128,8 @@ def test_knowledge_upload_and_file_replacement(blank_page):
             route.fulfill(json={'code': 0, 'data': {
                 'id': record_id, 'outcome': 'saved', 'status': 'active',
             }})
+        elif 'section=topics' in route.request.url:
+            route.fulfill(json={'code': 0, 'data': {'items': [],'total': 0,'limit': 20}})
         elif '/detail?' in route.request.url:
             route.fulfill(json={'code': 0, 'data': {'content': writes[-1]['content']}})
         else:
@@ -119,7 +198,7 @@ def test_filter_change_cancels_previous_page_without_overwriting_new_result(blan
     ''')
     page.goto('/#/memories/service?kind=event')
     page.wait_for_function('window.previous && !window.previous.aborted')
-    page.get_by_label('记忆类型').select_option('rule')
+    page.get_by_role('button', name='规则', exact=True).click()
     expect(page.get_by_text('保留当前筛选结果')).to_be_visible()
     assert page.evaluate('window.previous.aborted')
     page.evaluate('window.finish()')

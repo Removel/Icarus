@@ -135,11 +135,13 @@ export function DeleteMemory({
 export default function ServiceTrash({
   page,
   topics,
+  refreshTopics,
   read,
   write,
 }: {
   page: string;
   topics: boolean;
+  refreshTopics: () => void;
   read: MemoryReader;
   write: MemoryWriter;
 }) {
@@ -245,6 +247,7 @@ export default function ServiceTrash({
     }
     pending.current = false;
     setBusy(false);
+    if (topics && id) refreshTopics();
     refresh();
   }
 

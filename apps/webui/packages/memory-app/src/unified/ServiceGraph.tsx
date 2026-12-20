@@ -9,7 +9,7 @@ import {
 import { ChevronDown, ChevronRight, Focus, Loader2, Minus, Plus, RotateCcw } from 'lucide-react';
 import { navigate, WorkspaceLink } from '@icarus/ui';
 import type { MemoryReader } from './ServiceMemories';
-import { graphPath, memoryRoot as memories } from './navigation';
+import { graphPath, memoryRoot as memories, topicLink, topicName } from './navigation';
 
 const categories = {
   related: '相关',
@@ -53,16 +53,14 @@ export function graphLink(id: string, kind = 'memory', status = 'active', evolut
   return `${graphPath}?${params}`;
 }
 
-function nodeLabel(node: Node) {
-  return node.label || (node.kind === 'channel' ? `中心主题 · ${node.id}` : '中心记忆');
-}
-
 export default function ServiceGraph({
   params,
   read,
+  channelName,
 }: {
   params: URLSearchParams;
   read: MemoryReader;
+  channelName?: string;
 }) {
   const id = params.get('id');
   const kind = params.get('kind') ?? 'memory';
@@ -87,6 +85,11 @@ export default function ServiceGraph({
     <>
       <div className="a-row">
         <h1>关系图谱</h1>
+        {id && kind === 'channel' && (
+          <WorkspaceLink className="a-secondary" href={topicLink(id)}>
+            查看主题全部记忆
+          </WorkspaceLink>
+        )}
         {id && kind === 'memory' && (
           <div className="a-row-actions">
             <WorkspaceLink
@@ -171,14 +174,27 @@ export default function ServiceGraph({
               </label>
             )}
           </div>
-          <GraphResults key={query.toString()} query={query.toString()} read={read} />
+          <GraphResults
+            key={query.toString()}
+            query={query.toString()}
+            read={read}
+            channelName={channelName}
+          />
         </>
       )}
     </>
   );
 }
 
-function GraphResults({ query, read }: { query: string; read: MemoryReader }) {
+function GraphResults({
+  query,
+  read,
+  channelName,
+}: {
+  query: string;
+  read: MemoryReader;
+  channelName?: string;
+}) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ graph?: Graph; error?: string }>({});
   useEffect(() => {
@@ -230,14 +246,27 @@ function GraphResults({ query, read }: { query: string; read: MemoryReader }) {
       </div>
     );
   const evolution = new URLSearchParams(query).get('section') === 'evolution';
-  return <GraphCanvas graph={graph} evolution={evolution} />;
+  return <GraphCanvas graph={graph} evolution={evolution} channelName={channelName} />;
 }
 
-function shortLabel(text: string, max = 14) {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+function shortLabel(text: string, max: number) {
+  const chars = Array.from(text);
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text;
 }
 
-function GraphCanvas({ graph, evolution }: { graph: Graph; evolution: boolean }) {
+function GraphCanvas({
+  graph,
+  evolution,
+  channelName,
+}: {
+  graph: Graph;
+  evolution: boolean;
+  channelName?: string;
+}) {
+  function nodeLabel(node: Node) {
+    if (node.kind === 'channel') return topicName(node.label || channelName || '当前主题');
+    return node.label || '中心记忆';
+  }
   const [selected, setSelected] = useState<string>(graph.anchor);
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -472,7 +501,7 @@ function GraphCanvas({ graph, evolution }: { graph: Graph; evolution: boolean })
                     fill="none"
                     markerEnd={`url(#arrow-${edge.category})`}
                   />
-                  {active && (
+                  {active && presentCategories.length > 1 && (
                     <text x={cx} y={cy - 6} textAnchor="middle" className="a-graph-edge-label">
                       {categories[edge.category]}
                     </text>
@@ -487,7 +516,7 @@ function GraphCanvas({ graph, evolution }: { graph: Graph; evolution: boolean })
               const isRoot = key === graph.anchor;
               const isSelected = key === selected;
               const dimmed = connectedNodes.size > 0 && !connectedNodes.has(key);
-              const text = shortLabel(nodeLabel(node), isRoot ? 16 : 12);
+              const text = shortLabel(nodeLabel(node), isRoot ? 10 : 8);
               const w = isRoot ? 148 : 124;
               const h = isRoot ? 54 : 44;
               return (
@@ -501,6 +530,7 @@ function GraphCanvas({ graph, evolution }: { graph: Graph; evolution: boolean })
                     if (!isRoot) navigate(graphLink(node.id, node.kind, node.status, evolution));
                   }}
                 >
+                  <title>{nodeLabel(node)}</title>
                   <rect x={-w / 2} y={-h / 2} width={w} height={h} rx={isRoot ? 16 : 12} />
                   <text textAnchor="middle" dy={isRoot ? 2 : 1} className="a-graph-node-title">
                     {text}
@@ -566,6 +596,11 @@ function GraphCanvas({ graph, evolution }: { graph: Graph; evolution: boolean })
                 >
                   <Focus size={14} aria-hidden />
                   设为中心
+                </WorkspaceLink>
+              )}
+              {selectedNode.kind === 'channel' && `channel:${selectedNode.id}` !== graph.anchor && (
+                <WorkspaceLink className="a-secondary" href={topicLink(selectedNode.id)}>
+                  打开主题
                 </WorkspaceLink>
               )}
               {selectedNode.kind === 'memory' && (
