@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Search, FolderOpen, ArrowUpRight, ArrowDownLeft } from 'lucide-react';
 import { WorkspaceLink } from '@icarus/ui';
 import { memoryRoot, topicLink, topicName } from './navigation';
+import KnowledgeMarkdown from './KnowledgeMarkdown';
 import type { MemoryReader, MemoryWriter, Row } from './ServiceMemories';
 
 type DetailProps = { row: Row; readDetail: MemoryReader };
@@ -52,8 +53,12 @@ function parseContent(data: unknown) {
   return data.content;
 }
 
-export function KnowledgeBody(props: DetailProps) {
+export function KnowledgeBody({
+  editText,
+  ...props
+}: DetailProps & { editText?: (content: string) => void }) {
   const [open, setOpen] = useState(false);
+  const [source, setSource] = useState(false);
   const detail = useDetail(props, 'content', parseContent, open);
   return (
     <section className="a-service-section" aria-label="知识正文">
@@ -78,7 +83,23 @@ export function KnowledgeBody(props: DetailProps) {
         ) : detail.value === '' ? (
           <p className="a-detail-empty">这篇知识没有正文。</p>
         ) : (
-          <pre className="a-entry-content a-knowledge-body">{detail.value}</pre>
+          <>
+            <div className="kb-reader-actions">
+              <button className="a-secondary" onClick={() => setSource(!source)}>
+                {source ? '阅读模式' : '查看原文'}
+              </button>
+              {editText && (
+                <button className="a-secondary" onClick={() => editText(detail.value!)}>
+                  编辑正文
+                </button>
+              )}
+            </div>
+            {source ? (
+              <pre className="a-entry-content a-knowledge-body">{detail.value}</pre>
+            ) : (
+              <KnowledgeMarkdown text={detail.value} />
+            )}
+          </>
         ))}
     </section>
   );

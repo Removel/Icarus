@@ -1180,6 +1180,9 @@ def test_knowledge_content_lazy_read_archived_and_retry(unified):
     state.content_error = False
     with page.expect_response('**/api/unified/memories/detail?*') as pending:
         detail.get_by_role('button', name='重新读取正文').click()
+    expect(detail.get_by_role('heading', name='正文', exact=True)).to_be_visible()
+    expect(detail.locator('.kb-prose img')).to_have_count(0)
+    detail.get_by_role('button', name='查看原文').click()
     expect(detail.locator('pre')).to_have_text(state.content)
     expect(detail.locator('pre img')).to_have_count(0)
     assert pending.value.json() == {'code': 0, 'data': {'content': state.content}}

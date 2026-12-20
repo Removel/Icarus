@@ -20,13 +20,17 @@ def test_topic_browsing_filters_and_details_keep_the_scoped_list(blank_page, wid
         'id': '019b6fc0-0000-7000-8000-000000000043', 'label': '防雨清单', 'kind': 'memory',
         'category': 'related', 'direction': 'out', 'status': 'active',
     }
+    content = '# 装备清单'
 
     def memory(route):
+        nonlocal content
         p = parse_qs(urlsplit(route.request.url).query)
         if p.get('section') == ['topics']:
             data = {'items': [topic], 'limit': 20, 'total': 1}
         elif p.get('section') == ['connections']:
             data = {'topics': [topic], 'related': [related]}
+        elif p.get('section') == ['content']:
+            data = {'content': content}
         elif p.get('section') == ['graph']:
             anchor = 'channel:' + channel
             data = {
@@ -36,6 +40,11 @@ def test_topic_browsing_filters_and_details_keep_the_scoped_list(blank_page, wid
                 'edges': [{'id': 'edge', 'from': 'memory:' + record['id'], 'to': anchor,
                            'category': 'membership', 'description': '周末计划'}],
             }
+        elif route.request.url.endswith('/knowledge'):
+            fields = route.request.post_data_json
+            assert fields['id'] == record['id']
+            content = fields['content']
+            data = {'id': record['id'], 'outcome': 'saved', 'status': 'active'}
         else:
             scoped = p.get('channel') == [channel]
             if '/search' in route.request.url:
@@ -66,6 +75,14 @@ def test_topic_browsing_filters_and_details_keep_the_scoped_list(blank_page, wid
     expect(detail.get_by_role('link', name='周末出行')).to_be_visible()
     expect(detail.get_by_role('link', name='防雨清单')).to_be_visible()
     detail.get_by_role('button', name='内容', exact=True).click()
+    detail.get_by_role('button', name='阅读正文').click()
+    detail.get_by_role('button', name='编辑正文').click()
+    editor = page.get_by_role('dialog', name='编辑知识正文')
+    expect(editor.get_by_label('文档正文')).to_have_value('# 装备清单')
+    editor.get_by_label('文档正文').fill('# 装备清单\n\n**带水**')
+    editor.get_by_role('button', name='保存正文').click()
+    detail.get_by_role('button', name='阅读正文').click(timeout=4000)
+    expect(detail.locator('strong').filter(has_text='带水')).to_be_visible()
     page.keyboard.press('Escape')
     expect(field).to_have_value('装备')
     assert 'channel=' + channel in page.url and 'kind=knowledge' in page.url
@@ -79,6 +96,46 @@ def test_topic_browsing_filters_and_details_keep_the_scoped_list(blank_page, wid
         node.getComputedTextLength() <= node.parentNode.querySelector('rect').width.baseVal.value)''')
     page.get_by_role('link', name='查看主题全部记忆').click()
     expect(page.get_by_role('heading', name='周末出行')).to_be_visible()
+
+
+def test_paste_markdown_preview_and_upload_without_executing_html(blank_page):
+    page = blank_page
+    writes = []
+
+    def memory(route):
+        if '/knowledge' in route.request.url:
+            writes.append(route.request.post_data_json)
+            route.fulfill(json={'code': 0, 'data': {'outcome': 'rejected'}})
+        else:
+            route.fulfill(json={'code': 0, 'data': {
+                'items': [], 'total': 0, 'limit': 20, 'writable': True, 'knowledgeWritable': True,
+            }})
+
+    page.route('**/api/unified/memories**', memory)
+    page.goto('/#/memories/service')
+    page.get_by_role('button', name='上传知识文件').click()
+    form = page.get_by_role('dialog', name='上传知识文件')
+    form.get_by_label('标题').fill('清单')
+    form.get_by_label('摘要').fill('近期安排')
+    form.get_by_role('button', name='直接输入').click()
+    content = '# 事项\n\n- **准备**\n\n<img onerror="alert(1)" src="x">'
+    form.get_by_label('文档正文').fill(content)
+    form.get_by_role('button', name='预览', exact=True).click()
+    expect(form.get_by_role('heading', name='事项')).to_be_visible()
+    expect(form.locator('strong').filter(has_text='准备')).to_be_visible()
+    expect(form.locator('img')).to_have_count(0)
+    form.get_by_role('button', name='上传', exact=True).click()
+    expect(form.get_by_role('alert')).to_be_visible()
+    page.keyboard.press('Escape')
+    discard = page.get_by_role('dialog', name='放弃未保存的修改？')
+    expect(discard).to_be_visible()
+    discard.get_by_role('button', name='继续编辑').click()
+    form.get_by_role('button', name='继续编辑').click()
+    expect(form.get_by_label('文档正文')).to_have_value(content)
+    page.keyboard.press('Escape')
+    discard.get_by_role('button', name='放弃', exact=True).click()
+    expect(form).not_to_be_visible()
+    assert len(writes) == 1 and writes[0]['content'] == content and writes[0]['filename'].endswith('.md')
 
 
 def test_uncertain_soft_delete_can_be_checked_in_trash_without_resubmitting(blank_page):

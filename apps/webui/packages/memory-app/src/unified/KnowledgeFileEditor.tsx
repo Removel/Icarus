@@ -1,23 +1,31 @@
 import { useRef, useState } from 'react';
 import { Sheet, useUnsavedChanges } from '@icarus/ui';
+import KnowledgeMarkdown from './KnowledgeMarkdown';
 import type { MemoryReader, MemoryWriter, Row } from './ServiceMemories';
 
 const maxBytes = 64 * 1024;
 
 export default function KnowledgeFileEditor({
   row,
+  initialText,
   write,
   readDetail,
   close,
   saved,
 }: {
   row?: Row;
+  initialText?: string;
   write: MemoryWriter;
   readDetail: MemoryReader;
   close: () => void;
   saved: (id: string, status: Row['status']) => void;
 }) {
   const [file, setFile] = useState<File>();
+  const [typing, setTyping] = useState(initialText !== undefined);
+  const [draft, setDraft] = useState(initialText ?? '');
+  const [preview, setPreview] = useState(false);
+  const filename = typing ? 'document.md' : file?.name;
+  const size = typing ? new TextEncoder().encode(draft).length : (file?.size ?? 0);
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -28,9 +36,9 @@ export default function KnowledgeFileEditor({
   const guard = useUnsavedChanges(changed || busy || !!uncertain);
 
   async function submit(form: FormData) {
-    if (pending.current || uncertain || !file) return;
+    if (pending.current || uncertain || !filename) return;
     setMessage('');
-    if (!file.size || file.size > maxBytes) {
+    if (!size || size > maxBytes) {
       setMessage('请选择不超过 64 KiB 的非空 UTF-8 文本文件。');
       return;
     }
@@ -39,9 +47,11 @@ export default function KnowledgeFileEditor({
     try {
       let content: string;
       try {
-        content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-          await file.arrayBuffer(),
-        );
+        content = typing
+          ? draft
+          : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+              await file!.arrayBuffer(),
+            );
       } catch {
         setMessage('无法读取 UTF-8 文件，请转换编码后再试。');
         return;
@@ -53,7 +63,7 @@ export default function KnowledgeFileEditor({
       submitted.current = content;
       const result = (await write({
         kind: 'knowledge-file',
-        filename: file.name,
+        filename,
         content,
         ...(row
           ? { id: row.id }
@@ -113,7 +123,11 @@ export default function KnowledgeFileEditor({
   }
 
   return (
-    <Sheet drawer title={row ? '替换知识文件' : '上传知识文件'} close={leave}>
+    <Sheet
+      drawer
+      title={initialText !== undefined ? '编辑知识正文' : row ? '替换知识文件' : '上传知识文件'}
+      close={leave}
+    >
       <form
         className="a-memory-editor"
         onChange={() => setChanged(true)}
@@ -185,17 +199,60 @@ export default function KnowledgeFileEditor({
               </div>
             </>
           )}
-          <label>
+          {initialText === undefined && (
+            <div className="kb-mode" role="group" aria-label="正文来源">
+              <button
+                type="button"
+                disabled={busy || !!uncertain}
+                aria-pressed={!typing}
+                onClick={() => setTyping(false)}
+              >
+                选择文件
+              </button>
+              <button
+                type="button"
+                disabled={busy || !!uncertain}
+                aria-pressed={typing}
+                onClick={() => setTyping(true)}
+              >
+                直接输入
+              </button>
+            </div>
+          )}
+          <label hidden={typing} style={typing ? { display: 'none' } : undefined}>
             文件
             <input
               className="a-file-input"
               type="file"
               accept=".md,.markdown,.txt"
-              required
-              disabled={busy || !!uncertain}
+              required={!typing}
+              disabled={typing || busy || !!uncertain}
               onChange={(event) => setFile(event.target.files?.[0])}
             />
           </label>
+          {typing && (
+            <div className="kb-compose">
+              <div className="kb-compose-head">
+                <span>文档正文</span>
+                <small>{(size / 1024).toFixed(1)} / 64 KiB</small>
+                <button type="button" className="a-secondary" onClick={() => setPreview(!preview)}>
+                  {preview ? '继续编辑' : '预览'}
+                </button>
+              </div>
+              {preview ? (
+                <KnowledgeMarkdown text={draft} />
+              ) : (
+                <textarea
+                  rows={12}
+                  aria-label="文档正文"
+                  placeholder="直接输入或粘贴 Markdown 和纯文本…"
+                  disabled={busy || !!uncertain}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                />
+              )}
+            </div>
+          )}
           {message && <p role="alert">{message}</p>}
           {uncertain?.id && (
             <small className="a-hint">
@@ -219,11 +276,28 @@ export default function KnowledgeFileEditor({
               核对正文
             </button>
           )}
-          <button type="submit" className="a-primary" disabled={busy || !!uncertain || !file}>
-            {busy ? '处理中…' : row ? '确认替换' : '上传'}
+          <button
+            type="submit"
+            className="a-primary"
+            disabled={busy || !!uncertain || !filename || (typing && !draft.trim())}
+          >
+            {busy ? '处理中…' : initialText !== undefined ? '保存正文' : row ? '确认替换' : '上传'}
           </button>
         </footer>
       </form>
+      {guard.confirming && (
+        <Sheet title="放弃未保存的修改？" close={guard.keepEditing}>
+          <p>关闭后将丢弃本地草稿，已发出的请求不会撤销。</p>
+          <div className="a-discard-actions">
+            <button disabled={busy} onClick={guard.discardChanges}>
+              放弃
+            </button>
+            <button className="a-primary" onClick={guard.keepEditing}>
+              继续编辑
+            </button>
+          </div>
+        </Sheet>
+      )}
     </Sheet>
   );
 }

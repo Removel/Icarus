@@ -184,7 +184,7 @@ function label(row: Row) {
 }
 type EditProps = {
   edit?: (value: Edit) => void;
-  replaceKnowledge?: (row: Row) => void;
+  replaceKnowledge?: (row: Row, content?: string) => void;
 };
 type DetailProps = EditProps & {
   read: MemoryReader;
@@ -248,7 +248,15 @@ function RecordDetail({
             </div>
           ) : null}
           {row.kind === 'knowledge' && (
-            <KnowledgeBody row={row} readDetail={readDetail} />
+            <KnowledgeBody
+              row={row}
+              readDetail={readDetail}
+              editText={
+                replaceKnowledge && row.status === 'active'
+                  ? (text) => replaceKnowledge(row, text)
+                  : undefined
+              }
+            />
           )}
           <details className="library-metadata">
             <summary>元数据</summary>
@@ -516,12 +524,12 @@ function ServiceList({
     }
   };
   const [editing, setEditing] = useState<Edit>();
-  const [editingFile, setEditingFile] = useState<{ row?: Row }>();
+  const [editingFile, setEditingFile] = useState<{ row?: Row; initialText?: string }>();
   const [deleting, setDeleting] = useState<Row>();
   const edit = page?.writable ? setEditing : undefined;
   const remove = page?.writable ? setDeleting : undefined;
   const replaceKnowledge = page?.knowledgeWritable
-    ? (row: Row) => setEditingFile({ row })
+    ? (row: Row, initialText?: string) => setEditingFile({ row, initialText })
     : undefined;
   const selected = page?.items.find((item) => item.id === id);
   const list = params.size ? `${root}?${params}` : root;
@@ -873,6 +881,7 @@ function ServiceList({
           {editingFile && (
             <KnowledgeFileEditor
               row={editingFile.row}
+              initialText={editingFile.initialText}
               write={write}
               readDetail={readDetail}
               close={() => setEditingFile(undefined)}

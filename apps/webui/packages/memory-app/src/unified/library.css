@@ -110,6 +110,9 @@
 .library-types,
 .library-types > div,
 .library-detail-tabs,
+.kb-mode,
+.kb-reader-actions,
+.kb-compose-head,
 .library-tags {
   display: flex;
   align-items: center;
@@ -120,7 +123,7 @@
   justify-content: space-between;
   margin-bottom: 12px;
 }
-.a-shell :is(.library-types, .library-detail-tabs) button {
+.a-shell :is(.library-types, .library-detail-tabs, .kb-mode) button {
   min-height: 32px;
   padding: 5px 12px;
   border-radius: 8px;
@@ -128,7 +131,7 @@
   font-size: 13px;
   font-weight: 500;
 }
-.a-shell :is(.library-types, .library-detail-tabs) button[aria-pressed='true'],
+.a-shell :is(.library-types, .library-detail-tabs, .kb-mode) button[aria-pressed='true'],
 .a-shell .library-types button[aria-expanded='true'] {
   color: var(--rose);
   background: var(--tint);
@@ -242,6 +245,103 @@
 .library-related > svg {
   color: var(--rose);
   flex: none;
+}
+.kb-compose-head {
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.kb-compose-head > span {
+  margin-right: auto;
+}
+.kb-reader-actions {
+  margin: 12px 0;
+  gap: 8px;
+}
+.a-shell .a-sheet:has(.kb-prose, .kb-compose) {
+  width: min(680px, 100%);
+}
+.a-shell .a-sheet .kb-prose {
+  font-size: 15px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  color: var(--text);
+}
+.a-shell .a-sheet .kb-prose :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--text);
+  font-weight: 650;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  margin: 1.2em 0 0.45em;
+}
+.kb-prose h1 {
+  font-size: 1.45em;
+}
+.kb-prose h2 {
+  font-size: 1.2em;
+}
+.a-shell .a-sheet .kb-prose p {
+  white-space: normal;
+  margin: 10px 0;
+}
+.kb-prose :is(ul, ol) {
+  padding-left: 1.45em;
+  margin: 0.75em 0;
+}
+.kb-prose ul {
+  list-style: disc;
+}
+.kb-prose ol {
+  list-style: decimal;
+}
+.kb-prose li::marker {
+  color: var(--rose);
+}
+.kb-prose blockquote {
+  border-left: 3px solid var(--rose);
+  margin: 14px 0;
+  padding: 1px 14px;
+  background: var(--wash-subtle);
+}
+.kb-prose code {
+  font-size: 0.9em;
+  background: var(--wash-subtle);
+  border-radius: 5px;
+  padding: 2px 4px;
+}
+.kb-prose pre {
+  max-width: 100%;
+  overflow: auto;
+  background: var(--wash-subtle);
+  border-radius: 10px;
+  padding: 14px;
+}
+.kb-prose pre code {
+  padding: 0;
+}
+.a-shell .a-sheet .kb-prose a {
+  display: inline;
+  color: var(--rose);
+  text-decoration: underline;
+  font: inherit;
+  padding: 0;
+}
+.kb-table {
+  max-width: 100%;
+  overflow: auto;
+}
+.kb-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+}
+.kb-table :is(td, th) {
+  border: 1px solid var(--control-edge);
+  padding: 6px 10px;
+  text-align: left;
+}
+.kb-table th {
+  background: var(--wash-subtle);
 }
 @media (max-width: 760px) {
   .a-shell .a-page .library-heading h1 {
