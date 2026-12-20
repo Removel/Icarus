@@ -46,7 +46,7 @@ if [[ ${1:-} != --runtime ]]; then
     mkdir -p dist
     install -m 600 .example.env "$stage/.env"
     file="dist/icarus-$(go env GOOS)-$(go env GOARCH)-$($py -c 'import sys;print(sys.implementation.cache_tag)').tar.gz"
-    tar -czf "$stage/release.tar.gz" icarus icarus.toml cli/*.py cli/compose.yaml runtime LICENSE THIRD_PARTY_NOTICES.md -C "$stage" .env
+    tar -czf "$stage/release.tar.gz" icarus icarus.toml cli/*.py cli/compose.yaml runtime LICENSE -C "$stage" .env
     mv "$stage/release.tar.gz" "$file"
     printf '分发包: %s\n' "$file"
 fi

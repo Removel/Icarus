@@ -45,7 +45,7 @@ def select_tasks(paths: list[str], *, full: bool = False) -> dict:
     reasons = []
     for path in paths:
         # Markdown and JSON inside source trees can be runtime resources.
-        if path.startswith("docs/") or path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "LICENSE", "THIRD_PARTY_NOTICES.md"}:
+        if path.startswith("docs/") or path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "LICENSE"}:
             reasons.append(f"documentation: {path}")
             continue
         parts = path.split("/")

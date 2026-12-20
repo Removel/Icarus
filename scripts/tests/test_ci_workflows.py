@@ -43,7 +43,8 @@ def test_tui_has_a_real_application_test_job():
 def test_backend_verifies_wheel_and_keeps_test_selection_in_the_app():
     runs = "\n".join(step.get("run", "") for step in workflow("backend-contracts.yml")["jobs"]["agent"]["steps"])
     assert "make check-package-agent" in runs
-    assert "apps/agent/test/agent_app/plugins/memory/test_factory.py" not in runs
+    assert "apps/agent/scripts/test-contracts.py" in runs
+    assert "apps/agent/test/" not in runs
 
 
 def test_webui_fast_checks_precede_browser_install_and_tests():

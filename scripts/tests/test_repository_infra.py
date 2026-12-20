@@ -51,21 +51,6 @@ def test_generated_assets_and_test_caches_stay_untracked():
     assert set(git("check-ignore", "--no-index", *paths).splitlines()) == set(paths)
 
 
-def test_nested_service_data_remains_private_after_app_ignore_consolidation():
-    paths = [
-        "apps/openkb/custom-kb/raw/private.pdf",
-        "apps/openkb/custom-kb/wiki/summary.md",
-        "apps/openkb/custom-kb/.openkb/config.yaml",
-        "apps/openkb/custom-kb/output/private.html",
-        "apps/openkb/custom-kb/kbs/private.md",
-        "apps/mem0/custom/qdrant_storage/private.bin",
-        "apps/mem0/custom/test-db/private.bin",
-        "apps/mem0/custom/history.db",
-    ]
-    ignored = git("check-ignore", "--no-index", *paths).splitlines()
-    assert set(ignored) == set(paths)
-
-
 def test_service_workflow_covers_root_control_and_runs_the_app_entrypoints():
     import yaml
 

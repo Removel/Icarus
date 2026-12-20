@@ -19,7 +19,7 @@ def changes_module():
 
 
 @pytest.mark.parametrize("path", [
-    "icarus.toml", "bin/icarus", "infra/postgres/compose.yaml",
+    "icarus.toml", "bin/icarus", "cli/compose.yaml",
     "packages/gateway_protocol/models.py", ".github/workflows/ci.yml",
     "scripts/ci/changes.py", "apps/new-app/src/main.py", "new-config.toml",
 ])
