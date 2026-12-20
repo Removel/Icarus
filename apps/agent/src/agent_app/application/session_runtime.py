@@ -35,10 +35,6 @@ from agent_app.plugins.prompt.composer import prompt_context_block
 from icarus.core.tools.result_budget import conservative_token_count
 
 
-# 通用的"不加载"插件排斥, 这里目前是为了排除旧的记忆插件, 新插件使用icarus-mem
-_EXCLUDED_BUILTIN_PLUGINS = frozenset({"memory", "knowledge", "relationship"})
-
-
 class SessionRuntime(SessionHost):
     """Manage one fixed Session through a manifest-driven Runtime Host."""
 
@@ -80,14 +76,12 @@ class SessionRuntime(SessionHost):
         self.plugin_manager = PluginManager(
             hook_dispatcher=HookDispatcher(self.hook_registry),
         )
-        required = (frozenset(config.runtime.required_plugin_ids) | {"icarus-mem"}) - _EXCLUDED_BUILTIN_PLUGINS
         self.runtime_host = PluginRuntimeHost(
             identity.workspace_path,
             identity.session_id,
             plugin_dirs=tuple(config.runtime.plugin_dirs),
             builtin_package="agent_app.plugins",
-            excluded_builtin_plugin_ids=_EXCLUDED_BUILTIN_PLUGINS,
-            required_plugin_ids=required,
+            required_plugin_ids=frozenset(config.runtime.required_plugin_ids) | {"icarus-mem"},
             plugin_configs=self._with_facilities({
                 **config.runtime.plugin_config,
                 "prompt": {
@@ -154,9 +148,6 @@ class SessionRuntime(SessionHost):
                         config.agent.tool_execution.max_page_size
                     ),
                 },
-                "memory": {
-                    **config.runtime.plugin_config.get("memory", {}),
-                },
                 "icarus-mem": {
                     **config.runtime.plugin_config.get("icarus-mem", {}),
                     "resolve_binding": memory_binding_resolver,
@@ -169,15 +160,6 @@ class SessionRuntime(SessionHost):
                 },
                 "web-search": {
                     **config.runtime.plugin_config.get("web-search", {}),
-                },
-                "knowledge": {
-                    **config.runtime.plugin_config.get("knowledge", {}),
-                    "default_page_size": (
-                        config.agent.tool_execution.default_page_size
-                    ),
-                    "max_page_size": (
-                        config.agent.tool_execution.max_page_size
-                    ),
                 },
                 "process": {
                     **config.runtime.plugin_config.get("process", {}),
@@ -205,7 +187,6 @@ class SessionRuntime(SessionHost):
             user_configs.setdefault(key, {})
         user_configs["builtin-tools"] = {k: v for k, v in configs["builtin-tools"].items()}
         user_configs["mcp"] = {k: v for k, v in configs["mcp"].items()}
-        user_configs["knowledge"] = {k: v for k, v in configs["knowledge"].items()}
         user_configs["process"] = {k: v for k, v in configs["process"].items()}
         return {key: {**value, "runtime": self.persistence, "identity": self.identity,
                       "task_channels": self.task_channels, "_user_config": user_configs[key]}
@@ -214,12 +195,11 @@ class SessionRuntime(SessionHost):
     async def _register_links(self, host):
         from agent_app.plugins.blackboard.plugin import BlackboardPlugin
         registrations = host.graph.registrations
-        memory = registrations.get("icarus-mem") or registrations.get("memory")
-        if memory is not None:
-            for registration in registrations.values():
-                board = registration.plugin
-                if isinstance(board, BlackboardPlugin):
-                    memory.plugin.region_registration = board.region_registry.register(memory.plugin.region_definition)
+        memory = registrations["icarus-mem"].plugin
+        for registration in registrations.values():
+            board = registration.plugin
+            if isinstance(board, BlackboardPlugin):
+                memory.region_registration = board.region_registry.register(memory.region_definition)
 
     async def _finalize_links(self, host):
         from agent_app.plugins.agent.plugin import AgentPlugin

@@ -29,12 +29,8 @@ class PersonaConfig(BaseModel):
     evolution_timeout_seconds: float = Field(default=30, gt=0, le=120)
     evolution_max_input_tokens: StrictInt = Field(default=12000, ge=1)
     evolution_max_candidates: StrictInt = Field(default=5, ge=1, le=10)
-    relationship_enabled: StrictBool = False
-    relationship_endpoint: str = "http://127.0.0.1:8767"
-    relationship_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
     max_identity_tokens: StrictInt = Field(default=1500, ge=1)
     max_soul_tokens: StrictInt = Field(default=400, ge=1)
-    max_relationship_tokens: StrictInt = Field(default=200, ge=1)
     max_dynamic_tokens: StrictInt = Field(default=200, ge=1)
 
     @model_validator(mode="before")
@@ -46,15 +42,14 @@ class PersonaConfig(BaseModel):
             logging.getLogger(__name__).warning("Removed persona tool cooldown setting ignored")
         return value
 
-    @field_validator("jev_base_url", "relationship_endpoint")
+    @field_validator("jev_base_url")
     @classmethod
-    def validate_endpoint(cls, value, info):
+    def validate_endpoint(cls, value):
         try:
             parsed = urlsplit(value)
             if (parsed.scheme not in {"http", "https"} or not parsed.hostname
                     or parsed.username is not None or parsed.password is not None
-                    or parsed.query or parsed.fragment or parsed.port == 0
-                    or (info.field_name == "relationship_endpoint" and parsed.path not in {"", "/"})):
+                    or parsed.query or parsed.fragment or parsed.port == 0):
                 raise ValueError
         except ValueError:
             raise ValueError("Endpoint must be an HTTP(S) URL without credentials, query or fragment") from None

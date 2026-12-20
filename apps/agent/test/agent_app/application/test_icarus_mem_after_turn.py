@@ -234,7 +234,6 @@ def _session(
     binding: Binding, *, hooks: tuple[BaseHook, ...] = (), **session_settings,
 ):
     config = make_config(workspace / "data")
-    config.runtime.plugin_config["relationship"] = {"endpoint": "http://127.0.0.1:8767"}
     config.runtime.plugin_config["icarus-mem"] = {
         "endpoint": "http://memory.test",
         "recall_context_tokens": 30000,

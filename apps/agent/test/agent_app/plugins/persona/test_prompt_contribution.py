@@ -41,32 +41,6 @@ def test_static_sections_are_frozen_and_new_session_loads_evolution(tmp_path):
     asyncio.run(run())
 
 
-def test_relationship_snapshot_is_refreshed_for_each_task_and_never_in_system(tmp_path):
-    async def run():
-        value = plugin(tmp_path)
-        calls = []
-        captured = []
-        async def load():
-            calls.append(True)
-            return f"PROFILE-{len(calls)}"
-        async def publish(event):
-            captured.append(event)
-        value.relationship.load = load
-        value.publish = publish
-        await value.on_session_start()
-        assert not calls
-        static = value.static_prompt_sections()
-        from icarus.core.contracts.input import UserInputEvent
-        for number in (1, 2):
-            await value.on_input("user-input", UserInputEvent(task_id=f"t{number}", prompt="hello"))
-            assert captured[-1].sections[0].layer == "contributor"
-            assert captured[-1].sections[0].content == f"PROFILE-{number}"
-        assert value.static_prompt_sections() == static
-        assert "PROFILE" not in "".join(s.content for s in static)
-        await value.stop()
-    asyncio.run(run())
-
-
 def test_missing_persona_fails_start(tmp_path):
     async def run():
         value = plugin(tmp_path, persona_id="missing")

@@ -12,10 +12,6 @@ from icarus.core.agents import (
 from agent_app.plugins.persistence import (
     SessionIdentity,
 )
-from agent_app.plugins.memory.models import (
-    MemoryItem,
-    MemoryRecallResult,
-)
 from agent_app.application.session_runtime import (
     DEFAULT_SYSTEM_PROMPT,
     SessionRuntime,
@@ -27,14 +23,6 @@ from agent_app.config import (
     ThinkMode,
 )
 from icarus.core.models.messages import ImagePart, Message, TextPart, ToolCall, Usage
-
-
-@pytest.fixture
-def legacy_memory_plugins(monkeypatch):
-    monkeypatch.setattr(
-        "agent_app.application.session_runtime._EXCLUDED_BUILTIN_PLUGINS",
-        frozenset({"icarus-mem"}),
-    )
 
 
 def make_config(data_dir) -> ConfigModel:
@@ -49,12 +37,6 @@ def make_config(data_dir) -> ConfigModel:
         openai_base_url="https://openai.example.com/v1",
         anthropic_base_url="https://anthropic.example.com",
         icarus_data_dir=data_dir,
-        runtime={
-            "plugin_config": {
-                "memory": {"user_id": "test-user", "agent_id": "test-agent"},
-                "knowledge": {"knowledge_base": "test-kb"},
-            }
-        },
         model_settings=ModelSettings(thinking=model, perception=model),
     )
 
@@ -133,53 +115,6 @@ class AgentStub:
                 finish_reason="stop",
                 steps=1,
                 messages=[Message("user", [TextPart(prompt)]), message],
-                task_message_start=0,
-            ),
-        )
-
-
-class MemoryBackendStub:
-    def __init__(self, items=()):
-        self.items = tuple(items)
-        self.calls = []
-        self.closed = False
-
-    def recall(self, query, **kwargs):
-        self.calls.append((query, kwargs))
-        return MemoryRecallResult(self.items, query)
-
-    async def arecall(self, query, **kwargs):
-        return self.recall(query, **kwargs)
-
-    def close(self):
-        self.closed = True
-
-    async def aclose(self):
-        pass
-
-
-class MemoryAwareAgent:
-    def __init__(self):
-        self.context = None
-        self.input_prompt = None
-
-    async def astream(self, **kwargs):
-        self.input_prompt = kwargs["input_prompt"]
-        self.context = kwargs["run_control"].drain_context(
-            applied_before_step=1
-        )
-        input_text = kwargs["input_prompt"]
-        if self.context is not None:
-            input_text = (
-                f"{self.context.message.content[0].text}\n\n{input_text}"
-            )
-        message = Message("assistant", [TextPart("used memory")])
-        yield AgentCompletedEvent(
-            step=1,
-            response=AgentResponse(
-                message=message, usage=Usage(10, 2), last_usage=Usage(10, 2),
-                finish_reason="stop", steps=1,
-                messages=[Message("user", [TextPart(input_text)]), message],
                 task_message_start=0,
             ),
         )
@@ -605,138 +540,3 @@ def test_session_runtime_e2e持久化完整agent_run历史(tmp_path):
     assert "tool result" in serialized
     assert "secret context" in serialized
     assert {"blackboard_list", "blackboard_read"}.issubset(tools)
-
-
-def test_session_runtime_e2e自动记忆先注入再进入完整历史(tmp_path, monkeypatch, legacy_memory_plugins):
-    async def run():
-        backend = MemoryBackendStub(
-            [MemoryItem("memory:1", "user prefers concise docs", 0.95, "global")]
-        )
-        config = make_config(tmp_path / "data")
-        monkeypatch.setattr(
-            "agent_app.plugins.memory.factory.Mem0HttpAdapter",
-            lambda *args, **kwargs: backend,
-        )
-        identity = SessionIdentity.create(tmp_path, "session-memory")
-        runtime = SessionRuntime(
-            identity, config=config,
-            publish_update=lambda update: asyncio.sleep(0),
-        )
-        await runtime.start()
-        agent = MemoryAwareAgent()
-        runtime.runtime_host.get_plugin("agent").agent_factory.get_agent = lambda role: agent
-        await runtime.submit("write a design")
-        for _ in range(200):
-            if not runtime.snapshot().has_work:
-                break
-            await asyncio.sleep(0.01)
-        blackboard = runtime.runtime_host.get_plugin("blackboard")
-        region = blackboard.region_store.get("memory")
-        messages = blackboard.get_messages()
-        tools = set(runtime.tool_registry.names())
-        await runtime.stop("test", timeout=1)
-        return backend, agent, region, messages, tools
-
-    backend, agent, region, messages, tools = asyncio.run(run())
-    assert len(backend.calls) == 1
-    assert agent.context is not None
-    assert "user prefers concise docs" in agent.context.message.content[0].text
-    assert '"memory":' in agent.input_prompt
-    assert region.complete_for_input is True
-    assert region.state.status == "idle"
-    assert [message.role for message in messages] == ["user", "assistant"]
-    assert "user prefers concise docs" in messages[0].content[0].text
-    assert "write a design" in messages[0].content[0].text
-    assert messages[1] == Message("assistant", [TextPart("used memory")])
-    assert {
-        "memory_recall", "memory_read", "memory_remember",
-        "memory_correct", "memory_set_recall", "memory_delete",
-    }.issubset(tools)
-    assert not {
-        "memory_get", "memory_history",
-        "memory_stop_reference", "memory_restore_reference",
-    }.intersection(tools)
-
-
-def test_session_runtime_e2e知识工具按需执行且不注册region(tmp_path, monkeypatch, legacy_memory_plugins):
-    from agent_app.plugins.knowledge.models import (
-        KnowledgeCatalog,
-        KnowledgeDocument,
-        KnowledgePage,
-        KnowledgeQueryResult,
-        KnowledgeRecompileDocument,
-        KnowledgeRecompileResult,
-        KnowledgeUploadItem,
-        KnowledgeUploadResult,
-    )
-
-    class KnowledgeBackendStub:
-        def __init__(self):
-            self.calls = []
-
-        def query(self, question):
-            self.calls.append(("query", question))
-            return KnowledgeQueryResult("Icarus uses plugin-owned capabilities.")
-
-        def list(self):
-            self.calls.append(("list",))
-            return KnowledgeCatalog(
-                (KnowledgeDocument("knowledge-document:h1", "guide.md", "md", "Markdown"),),
-                ("summaries/guide",), (), (), (),
-            )
-
-        def read(self, path):
-            self.calls.append(("read", path))
-            return KnowledgePage(path, "Icarus architecture guide")
-
-        def upload(self, sources):
-            self.calls.append(("upload", tuple(source.name for source in sources)))
-            return KnowledgeUploadResult(
-                (KnowledgeUploadItem("guide.md", "added", "compiled"),), 1, 0, 0
-            )
-
-        def recompile(self, *, document, all_documents, refresh_schema):
-            self.calls.append(("recompile", document, all_documents, refresh_schema))
-            return KnowledgeRecompileResult(
-                "done", 1, 1, 0,
-                (KnowledgeRecompileDocument("guide.md", "guide", "md", "recompiled"),),
-            )
-
-        def close(self):
-            pass
-
-    async def run():
-        backend = KnowledgeBackendStub()
-        monkeypatch.setattr(
-            "agent_app.plugins.knowledge.factory.OpenKBHttpAdapter",
-            lambda *args, **kwargs: backend,
-        )
-        runtime = SessionRuntime(
-            SessionIdentity.create(tmp_path / "workspace", "session-knowledge"),
-            config=make_config(tmp_path / "data"),
-            publish_update=lambda update: asyncio.sleep(0),
-        )
-        runtime.workspace_path.mkdir(parents=True)
-        (runtime.workspace_path / "guide.md").write_text("guide", encoding="utf-8")
-        await runtime.start()
-        tools = {name: runtime.tool_registry.get(name) for name in runtime.tool_registry.names()}
-        outputs = [
-            tools["knowledge_upload"].invoke({"paths": ["guide.md"]}),
-            tools["knowledge_list"].invoke({}),
-            tools["knowledge_read"].invoke({"path": "summaries/guide"}),
-            tools["knowledge_query"].invoke({"question": "What is Icarus?"}),
-            tools["knowledge_recompile"].invoke({"document": "guide"}),
-        ]
-        region_names = {
-            item.region
-            for item in runtime.runtime_host.get_plugin("blackboard").region_store.snapshots()
-        }
-        await runtime.stop("test", timeout=1)
-        return backend.calls, outputs, region_names
-
-    calls, outputs, region_names = asyncio.run(run())
-    assert all(output.success for output in outputs)
-    assert [call[0] for call in calls] == [
-        "upload", "list", "read", "query", "recompile"
-    ]
-    assert "knowledge" not in region_names

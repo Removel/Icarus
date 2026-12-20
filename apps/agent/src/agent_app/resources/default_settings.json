@@ -22,19 +22,7 @@
       },
       "persona": {
         "evolution_enabled": false,
-        "jev_enabled": false,
-        "relationship_enabled": false
-      },
-      "memory": {
-        "user_id": "removel",
-        "agent_id": "icarus"
-      },
-      "relationship": {
-        "endpoint": "http://127.0.0.1:8767",
-        "timeout_seconds": 10
-      },
-      "knowledge": {
-        "knowledge_base": "icarus-project"
+        "jev_enabled": false
       }
     },
     "required_plugin_ids": [
@@ -47,8 +35,7 @@
       "blackboard",
       "runtime-update",
       "mcp",
-      "memory",
-      "knowledge",
+      "icarus-mem",
       "process",
       "persona"
     ]

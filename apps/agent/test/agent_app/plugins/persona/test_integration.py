@@ -5,8 +5,6 @@ import pytest
 
 from agent_app.application.session_runtime import SessionRuntime
 from agent_app.config import ConfigModel, LLMConfig, ModelSettings, ThinkMode
-from agent_app.plugins.memory.mem0_http_adapter import Mem0HttpAdapter
-from agent_app.plugins.memory.models import MemoryRecallResult
 from agent_app.plugins.persona.store import EvolvedEntry
 from agent_app.contracts.persona import PersonaSnapshot
 from icarus.core.agents import AgentCompletedEvent, AgentMessageCompletedEvent, AgentResponse
@@ -20,8 +18,6 @@ def config(data_dir, **persona):
     return ConfigModel(openai_base_url="https://test.example/v1", anthropic_base_url="https://test.example",
         icarus_data_dir=data_dir, model_settings=ModelSettings(thinking=model, perception=model),
         runtime={"plugin_config": {
-            "memory": {"user_id": "test-user", "agent_id": "icarus"},
-            "knowledge": {"knowledge_base": "test"},
             "prompt": {"required_contributors": ["persona"]},
             "persona": persona,
         }})
@@ -30,9 +26,6 @@ def config(data_dir, **persona):
 def test_real_runtime_routes_persona_and_pins_snapshot_across_sessions(tmp_path, monkeypatch, judge):
     async def run():
         monkeypatch.setattr("agent_app.plugins.persona.plugin.create_judge", lambda config: judge)
-        async def recall(self, query, **kwargs):
-            return MemoryRecallResult((), query)
-        monkeypatch.setattr(Mem0HttpAdapter, "arecall", recall)
         updates, captured = [], []
         finished = asyncio.Event()
         async def publish(update):

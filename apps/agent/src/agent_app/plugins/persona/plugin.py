@@ -3,11 +3,9 @@
 import asyncio
 from collections import OrderedDict, deque
 import math
-import os
 
 from agent_app.contracts.prompt import PromptContributionEvent, PromptSection
 from agent_app.plugins.persona.judge import Judge, create_judge, NullJudge
-from agent_app.plugins.persona.relationship import RelationshipReader
 from agent_app.plugins.persona.store import PersonaStore
 from agent_app.plugins.persona.prompts import DEFENSE, REANCHOR, STRONG_DEFENSE
 from icarus.core.models.messages import TextPart
@@ -31,9 +29,6 @@ class PersonaPlugin(BasePlugin):
         self.logger = logger
         self.store = PersonaStore(data_dir, config.persona_id, config)
         self.judge: Judge = NullJudge()
-        endpoint = os.getenv("ICARUS_RELATIONSHIP_ENDPOINT")
-        connection = config if endpoint is None else PersonaConfig.model_validate({**config.model_dump(), "relationship_endpoint": endpoint})
-        self.relationship = RelationshipReader(connection, api_token=os.getenv("RELA_MEM_API_TOKEN", "").strip())
         self.document = None
         self._sections: tuple[PromptSection, ...] = ()
         self._accepting = True
@@ -60,7 +55,6 @@ class PersonaPlugin(BasePlugin):
     async def stop(self):
         await self.quiesce()
         await self.judge.aclose()
-        await self.relationship.aclose()
 
     @staticmethod
     def _remember(seen, task_id):
@@ -85,21 +79,13 @@ class PersonaPlugin(BasePlugin):
     async def on_input(self, source, event):
         if not event.task_id or not self._remember(self._seen_inputs, event.task_id):
             return
-        sections: tuple[PromptSection, ...] = ()
         if self.task_channels is not None:
             channel = self.task_channels.get(event.task_id)
             if channel is None or channel.status not in {
                     TaskChannelStatus.ACCEPTED, TaskChannelStatus.PREPARING_CONTEXT}:
                 await self.publish(PromptContributionEvent(task_id=event.task_id, status="completed"))
                 return
-        results = await asyncio.gather(self.relationship.load(), self._judged_sections(event), return_exceptions=True)
-        for index, result in enumerate(results):
-            if isinstance(result, BaseException):
-                self.logger.warning("Persona contribution degraded: error_type=%s", type(result).__name__)
-            elif index == 0 and result:
-                sections += (PromptSection("persona-relationship", "contributor", result),)
-            elif index == 1:
-                sections += result
+        sections = await self._judged_sections(event)
         await self.publish(PromptContributionEvent(task_id=event.task_id, status="completed", sections=sections))
 
     async def _judged_sections(self, event):

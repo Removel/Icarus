@@ -134,7 +134,7 @@ class JevJudge:
 def create_judge(config: PersonaConfig) -> Judge:
     if not config.jev_enabled:
         return NullJudge()
-    key = os.getenv("ICARUS_JEV_API_KEY", "").strip() or os.getenv("ARGUS_JEV_API_KEY", "").strip()
+    key = os.getenv("ICARUS_JEV_API_KEY", "").strip()
     if not key:
         logger.warning("Persona judge API key missing; judgments disabled")
         return NullJudge()

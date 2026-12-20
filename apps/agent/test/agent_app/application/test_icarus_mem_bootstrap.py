@@ -46,7 +46,6 @@ async def _session(
     handle_tool=None, **settings,
 ):
     config = make_config(workspace / "data")
-    config.runtime.plugin_config["relationship"] = {"endpoint": "http://127.0.0.1:8767"}
     if endpoint:
         config.runtime.plugin_config["icarus-mem"] = {"endpoint": endpoint, **settings}
     config.get_model(config.model_roles.agent).context_window = 100_000

@@ -34,13 +34,7 @@ def make_config(data_dir, *, process=None):
         openai_base_url="https://openai.example.com/v1",
         anthropic_base_url="https://anthropic.example.com",
         icarus_data_dir=data_dir,
-        runtime={
-            "plugin_config": {
-                "memory": {"user_id": "test-user", "agent_id": "test-agent"},
-                "knowledge": {"knowledge_base": "test-kb"},
-                "process": process or {},
-            }
-        },
+        runtime={"plugin_config": {"process": process or {}}},
         model_settings=ModelSettings(thinking=model, perception=model),
     )
 

@@ -13,14 +13,6 @@ def gateway(page, *, reject=False, disconnect=False, records=None, sessions=None
         def receive(raw):
             call = json.loads(raw)
             method, params = call['method'], call['params']
-            # Memory uses a separate RPC connection while modules remain mounted.
-            if method == 'memory.get_context':
-                result = {'user_id': 'configured-user', 'agent_id': 'icarus', 'run_id': 'global'}
-                workspace = params.get('workspace_path')
-                if workspace:
-                    result.update(run_id='workspace:1234567890abcdef', workspace_path=workspace)
-                socket.send(json.dumps({'jsonrpc': '2.0', 'id': call['id'], 'result': result}))
-                return
             if socket not in state['sockets']:
                 state['sockets'].append(socket)
             state['calls'].append(call)

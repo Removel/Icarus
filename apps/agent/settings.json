@@ -20,15 +20,7 @@
       },
       "persona": {
         "evolution_enabled": true,
-        "jev_enabled": true,
-        "relationship_enabled": true
-      },
-      "memory": {
-        "user_id": "removel",
-        "agent_id": "icarus"
-      },
-      "knowledge": {
-        "knowledge_base": "icarus-project"
+        "jev_enabled": true
       }
     },
     "required_plugin_ids": [
@@ -40,8 +32,7 @@
       "blackboard",
       "runtime-update",
       "mcp",
-      "memory",
-      "knowledge",
+      "icarus-mem",
       "process",
       "persona"
     ]

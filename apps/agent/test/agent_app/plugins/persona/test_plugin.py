@@ -90,26 +90,6 @@ def test_detection_runs_in_parallel_and_failure_is_independent(make_persona, jud
     asyncio.run(run())
 
 
-def test_relationship_refresh_and_detection_are_parallel_and_fail_independently(make_persona, judge):
-    async def run():
-        plugin, published = make_persona()
-        await plugin.on_session_start()
-        relationship_started, attack_started = asyncio.Event(), asyncio.Event()
-        async def relationship():
-            relationship_started.set()
-            await attack_started.wait()
-            raise RuntimeError("unavailable")
-        async def attack(text):
-            attack_started.set()
-            await relationship_started.wait()
-            return 0.9
-        plugin.relationship.load = relationship
-        judge.attack_confidence = attack
-        await asyncio.wait_for(plugin.on_input("user-input", user(1)), 0.3)
-        assert [s.section_id for s in published[0].sections] == ["persona-defense"]
-    asyncio.run(run())
-
-
 def test_dynamic_budget_keeps_defense_before_reanchor(make_persona, judge):
     async def run():
         plugin, published = make_persona(max_dynamic_tokens=110)

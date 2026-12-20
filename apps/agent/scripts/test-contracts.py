@@ -7,12 +7,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 TESTS = (
-    "agent_app/plugins/memory/test_factory.py",
-    "agent_app/plugins/memory/test_plugin.py",
-    "agent_app/plugins/memory/test_adapter.py",
-    "agent_app/plugins/memory/test_tools.py",
+    "agent_app/plugins/icarus_mem",
     "agent_app/plugins/builtin_tools/test_tools.py",
-    "agent_app/application/test_memory_context.py",
+    "agent_app/application/test_icarus_mem_bootstrap.py",
     "agent_app/application/test_agent_runtime.py",
 )
 

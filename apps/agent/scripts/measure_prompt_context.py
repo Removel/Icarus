@@ -16,13 +16,13 @@ import os
 from pathlib import Path
 import tempfile
 import threading
+from uuid import UUID
 
 import tiktoken
 
 from agent_app.application.session_runtime import SessionRuntime
 from agent_app.config import ConfigModel
-from agent_app.plugins.memory.mem0_http_adapter import Mem0HttpAdapter
-from agent_app.plugins.memory.models import MemoryRecallResult
+from agent_app.contracts.memory import MemoryChannelBinding
 from icarus.core.identity import SessionIdentity
 from icarus.core.tools.result_budget import conservative_token_count
 
@@ -54,20 +54,21 @@ class ScriptedProvider(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        assert self.path.endswith("/chat/completions"), self.path
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path in {"/api/app/memories/recall/shallow", "/api/app/memories/search"}:
+            data = {"channel_id": payload["channel_id"], "mode": payload["mode"], "items": []}
+            return self.reply("application/json", json.dumps({"code": 0, "data": data}).encode())
+        assert self.path.endswith("/chat/completions"), self.path
         type(self).requests.append(payload)
         messages = payload["messages"]
         current_user = max(i for i, message in enumerate(messages) if message["role"] == "user")
         tail = messages[current_user + 1:]
         lookup = "LOOKUP-FIXTURE" in encode(messages[current_user]["content"])
         if lookup and not tail:
-            name, arguments = "tool_search", {"query": "memory", "name": "memory_recall"}
-        elif lookup and tail[-1].get("role") == "tool" and "scope_guidance" in encode(tail[-1]):
-            name, arguments = "tool_execute", {"name": "memory_recall", "arguments": {"query": "fixture preference"}}
+            name, arguments = "tool_search", {"query": "icarus-mem"}
         elif lookup and len(tail) == 2:
-            # Baseline search has no scope_guidance.
-            name, arguments = "tool_execute", {"name": "memory_recall", "arguments": {"query": "fixture preference"}}
+            # memory_recall is resident; tool_execute is only for deferred tools.
+            name, arguments = "memory_recall", {"query": "fixture preference"}
         else:
             name = None
         delta = ({"tool_calls": [{"index": 0, "id": f"call-{len(self.requests)}", "type": "function",
@@ -79,8 +80,11 @@ class ScriptedProvider(BaseHTTPRequestHandler):
         ]
         raw = ("".join("data: " + json.dumps({"id": "fixture", "object": "chat.completion.chunk", "created": 1,
                       "model": "fixture", **chunk}) + "\n\n" for chunk in chunks) + "data: [DONE]\n\n").encode()
+        self.reply("text/event-stream", raw)
+
+    def reply(self, content_type, raw):
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -99,8 +103,11 @@ async def scenario(root, port, skill_count):
     config = ConfigModel(openai_base_url=endpoint + "/v1", anthropic_base_url=endpoint,
         openai_api_key="loopback-fixture-only", icarus_data_dir=root / "data",
         model_settings={"thinking": model, "perception": model},
-        runtime={"plugin_config": {"memory": {"user_id": "fixture", "agent_id": "fixture"},
-                                   "knowledge": {"knowledge_base": "fixture"}}})
+        runtime={"plugin_config": {"icarus-mem": {"endpoint": endpoint}}})
+
+    async def binding(identity):
+        return MemoryChannelBinding(UUID(int=1), auto_extract_enabled=False)
+
     finished = asyncio.Event()
     updates = []
     async def publish(update):
@@ -108,7 +115,8 @@ async def scenario(root, port, skill_count):
         if update.type == "task.finished":
             assert update.payload["status"] == "completed", update
             finished.set()
-    runtime = SessionRuntime(SessionIdentity.create(workspace, "fixture"), config=config, publish_update=publish)
+    runtime = SessionRuntime(SessionIdentity.create(workspace, "fixture"), config=config,
+                             publish_update=publish, memory_binding_resolver=binding)
     await runtime.start()
     try:
         offset = len(ScriptedProvider.requests)
@@ -123,8 +131,8 @@ async def scenario(root, port, skill_count):
         assert len(calls) == 5, len(calls)
         results = [json.loads(message["content"]) for message in calls[3]["messages"] if message["role"] == "tool"]
         assert len(results) == 2 and all(result["success"] for result in results), results
-        if hasattr(runtime.tool_search._catalog, "guidance"):
-            assert results[0]["output"]["scope_guidance"] == runtime.tool_search._catalog.guidance("memory")
+        assert results[0]["output"]["scope_guidance"] == runtime.tool_search._catalog.guidance("icarus-mem")
+        assert results[1]["output"]["items"] == []
         systems = [next(message["content"] for message in call["messages"] if message["role"] == "system") for call in calls]
         assert all(system == systems[0] for system in systems)
         assert "你好，请简短回答。" in encode(calls[0]["messages"])
@@ -160,11 +168,6 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     logging.basicConfig(level=logging.CRITICAL)
-    # Boundaries are production objects; only external recall data is replaced.
-    async def arecall(self, query, **kwargs):
-        return MemoryRecallResult((), query)
-    Mem0HttpAdapter.arecall = arecall
-    Mem0HttpAdapter.recall = lambda self, query, **kwargs: MemoryRecallResult((), query)
     server = ThreadingHTTPServer(("127.0.0.1", 0), ScriptedProvider)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -182,15 +185,15 @@ def main():
         server.server_close()
         thread.join(timeout=5)
     surfaces = {}
-    for module_name in ("prompt.base_prompt", "builtin_tools.prompts", "memory.prompts", "relationship.prompts",
-                        "process.prompts", "knowledge.prompts", "skill.prompts", "mcp.prompts", "persona.prompts",
+    for module_name in ("prompt.base_prompt", "builtin_tools.prompts", "icarus_mem.prompts",
+                        "process.prompts", "skill.prompts", "mcp.prompts", "persona.prompts",
                         "blackboard.history_compactor", "skill.producer", "skill.evolver"):
         module = importlib.import_module("agent_app.plugins." + module_name)
         for name, text in vars(module).items():
             if name.isupper() and isinstance(text, str):
                 surfaces[module_name + "." + name] = measure(text)
     report = {"label": args.label, "tiktoken_version": importlib.metadata.version("tiktoken"),
-        "method": "Production SessionRuntime, ReActAgent, executor, history and OpenAI adapter; scripted loopback HTTP responses, empty memory. No paid model or remote service. JEV/relationship snapshots/MCP disabled; empty workspace rules/private instructions. Tools and plugin graph use default configuration.",
+        "method": "Production SessionRuntime, ReActAgent, executor, history and OpenAI adapter; scripted loopback HTTP responses, empty memory. No paid model or remote service. JEV/automatic extraction/MCP disabled; empty workspace rules/private instructions. Tools and plugin graph use default configuration.",
         "limits": "Serialized messages/tools tokenizer proxies exclude provider framing, cache/billing and non-OpenAI tokenization. Fixture usage counters are fake and not used. Search output totals are individual cost measurements, not a complete all-scopes trajectory. No inference about model quality.",
         "scenarios": scenarios, "instruction_texts": surfaces}
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")

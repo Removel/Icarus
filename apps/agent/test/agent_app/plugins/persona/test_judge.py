@@ -124,21 +124,19 @@ def test_failed_calls_raise_safe_judge_unavailable_without_retries(mode):
     asyncio.run(run())
 
 
-def test_key_precedence_and_missing_key_degrades(monkeypatch, caplog):
-    monkeypatch.delenv("ICARUS_JEV_API_KEY", raising=False)
-    monkeypatch.delenv("ARGUS_JEV_API_KEY", raising=False)
-    assert isinstance(create_judge(PersonaConfig(jev_enabled=True)), NullJudge)
-    assert caplog.records
+def test_only_icarus_key_enables_judgments(monkeypatch, caplog):
     seen = []
     def factory(**kwargs):
         seen.append(kwargs)
         return object()
     monkeypatch.setattr("agent_app.plugins.persona.judge.AsyncTypeSafeClient", factory)
+    monkeypatch.delenv("ICARUS_JEV_API_KEY", raising=False)
     monkeypatch.setenv("ARGUS_JEV_API_KEY", "argus-test")
-    create_judge(PersonaConfig(jev_enabled=True))
+    assert isinstance(create_judge(PersonaConfig(jev_enabled=True)), NullJudge)
+    assert caplog.records
     monkeypatch.setenv("ICARUS_JEV_API_KEY", "icarus-test")
     create_judge(PersonaConfig(jev_enabled=True))
-    assert [options["api_key"] for options in seen] == ["argus-test", "icarus-test"]
+    assert [options["api_key"] for options in seen] == ["icarus-test"]
     assert all(options["retry"].max_retries == 0 for options in seen)
 
 

@@ -9,7 +9,6 @@ import pytest
 from agent_app.application.session_runtime import SessionRuntime
 from agent_app.application.agent_runtime import AgentRuntime
 from agent_app.plugins.persistence import SessionIdentity
-from agent_app.plugins.memory.models import MemoryRecallResult
 from agent_app.plugins.web_search.http_backend import SearchHttpBackend
 from icarus.core.models.messages import LLMStreamChunk, ToolCall, Usage
 from icarus.core.tools.tool_surface import RESIDENT_TOOLS
@@ -37,10 +36,7 @@ def assert_frozen_tool_surface(calls):
 
 
 @pytest.mark.parametrize("mode", ["off", "deep-off", "skip", "missing-key", "timeout", "on", "default", "direct", "search-failed", "empty", "fetch-failed", "cancel-search", "cancel-fetch"])
-def test_real_agent_drives_tools_and_progress(tmp_path, monkeypatch, mode):
-    async def empty_recall(self, query, **kwargs):
-        return MemoryRecallResult((), query)
-    monkeypatch.setattr("agent_app.plugins.memory.mem0_http_adapter.Mem0HttpAdapter.arecall", empty_recall)
+def test_real_agent_drives_tools_and_progress(tmp_path, mode):
 
     async def run():
         updates, requests = [], []
@@ -182,10 +178,7 @@ def test_real_agent_drives_tools_and_progress(tmp_path, monkeypatch, mode):
     asyncio.run(run())
 
 
-def test_session_rebuild_cannot_publish_late_response_from_stopped_plugin(tmp_path, monkeypatch):
-    async def empty_recall(self, query, **kwargs):
-        return MemoryRecallResult((), query)
-    monkeypatch.setattr("agent_app.plugins.memory.mem0_http_adapter.Mem0HttpAdapter.arecall", empty_recall)
+def test_session_rebuild_cannot_publish_late_response_from_stopped_plugin(tmp_path):
 
     async def run():
         entered, release = asyncio.Event(), asyncio.Event()
@@ -235,10 +228,7 @@ def test_session_rebuild_cannot_publish_late_response_from_stopped_plugin(tmp_pa
 
 
 @pytest.mark.parametrize("mode", ["complete", "cancel-search", "cancel-fetch"])
-def test_application_persists_citations_and_cancel_order_with_real_sequences(tmp_path, monkeypatch, mode):
-    async def empty_recall(self, query, **kwargs):
-        return MemoryRecallResult((), query)
-    monkeypatch.setattr("agent_app.plugins.memory.mem0_http_adapter.Mem0HttpAdapter.arecall", empty_recall)
+def test_application_persists_citations_and_cancel_order_with_real_sequences(tmp_path, mode):
 
     async def run():
         entered = asyncio.Event()

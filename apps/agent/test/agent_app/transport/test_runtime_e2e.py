@@ -74,8 +74,6 @@ def config_for(data_dir, provider_port):
         openai_base_url=endpoint + "/v1", anthropic_base_url=endpoint,
         openai_api_key="local-e2e-only", icarus_data_dir=data_dir,
         model_settings={"thinking": model, "perception": model},
-        runtime={"plugin_config": {"memory": {"user_id": "e2e", "agent_id": "e2e", "endpoint": endpoint},
-                                   "knowledge": {"knowledge_base": "e2e", "endpoint": endpoint}}},
     )
 
 
