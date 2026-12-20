@@ -50,6 +50,7 @@ class SessionRuntime(SessionHost):
         instructions: str | None = None,
         memory_binding_resolver: MemoryBindingResolver | None = None,
         memory_client=None,
+        remote_tool_client=None,
         logger: logging.Logger | None = None,
     ) -> None:
         self.identity = identity
@@ -147,6 +148,9 @@ class SessionRuntime(SessionHost):
                     "max_page_size": (
                         config.agent.tool_execution.max_page_size
                     ),
+                },
+                "remote-tools": {
+                    "remote_tool_client": remote_tool_client,
                 },
                 "icarus-mem": {
                     **config.runtime.plugin_config.get("icarus-mem", {}),

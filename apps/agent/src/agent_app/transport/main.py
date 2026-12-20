@@ -21,6 +21,7 @@ from agent_app.application.repositories.session_store import SessionStore
 from agent_app.application.services.channel_bindings import ChannelBindings
 from agent_app.config import get_config
 from agent_app.plugins.icarus_mem.client import IcarusMemClient
+from agent_app.plugins.remote_tools.client import RemoteToolClient
 from agent_app.transport.app import create_app
 from agent_app.transport.events import BackendClient, event_routes
 
@@ -53,7 +54,10 @@ def build_app(*, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     bindings = ChannelBindings(state, memory, os.getenv('ICARUS_AGENT_OWNER', ''), store)
     sessions = AgentRuntime(
         session_store=store, memory_binding_resolver=bindings, channel_validator=bindings.validate,
-        session_factory=partial(SessionRuntime, memory_client=IcarusMemClient(memory_http, owns_http=False)),
+        session_factory=partial(
+            SessionRuntime, memory_client=IcarusMemClient(memory_http, owns_http=False),
+            remote_tool_client=RemoteToolClient(http, services, service_key),
+        ),
     )
     worker = ProactiveOrchestrator(sessions, state, memory, LlmEventClassifier.from_config(config), backend)
 

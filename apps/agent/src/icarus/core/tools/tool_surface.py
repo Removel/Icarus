@@ -22,6 +22,9 @@ RESIDENT_TOOLS = (
     "mcp_tool_list",
     "mcp_tool_search",
     "mcp_tool_execute",
+    "remote_tool_list",
+    "remote_tool_search",
+    "remote_tool_execute",
     "memory_recall",
 )
 _RESIDENT_TOOL_NAMES = frozenset(RESIDENT_TOOLS)

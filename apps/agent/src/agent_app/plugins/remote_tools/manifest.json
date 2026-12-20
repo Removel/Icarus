@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "plugin_id": "remote-tools",
+  "plugin_version": "1.0.0",
+  "entrypoint": "agent_app.plugins.remote_tools.factory:create_plugin",
+  "python_requires": ["httpx>=0.27,<1"],
+  "required_capabilities": [],
+  "provided_capabilities": [],
+  "provided_tools": ["remote_tool_list", "remote_tool_search", "remote_tool_execute"],
+  "published_events": [],
+  "consumed_events": [],
+  "state_scopes": [],
+  "tier": "external",
+  "required_config": []
+}
