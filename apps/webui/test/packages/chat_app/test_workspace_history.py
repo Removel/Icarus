@@ -18,6 +18,10 @@ def workspace_settings(page):
     return modal
 
 
+def history_listbox(page):
+    return page.get_by_role('listbox', name='工作区历史记录', exact=True)
+
+
 def expect_history(page, paths):
     page.wait_for_function(
         '([key, paths]) => localStorage.getItem(key) === JSON.stringify(paths)',
@@ -39,8 +43,8 @@ def test_workspace_history_keeps_five_recent_paths_and_restores_selection(page):
     page.reload()
     modal = workspace_settings(page)
     modal.get_by_role('combobox', name='工作区历史记录', exact=True).click()
-    expect(page.get_by_role('option')).to_have_text(list(reversed(paths[1:])))
-    page.get_by_role('option', name=paths[2], exact=True).click()
+    expect(history_listbox(page).get_by_role('option')).to_have_text(list(reversed(paths[1:])))
+    history_listbox(page).get_by_role('option', name=paths[2], exact=True).click()
     expect(modal.get_by_role('textbox', name='工作区路径', exact=True)).to_have_value(paths[2])
     assert 'recent-5' in page.url
     modal.get_by_role('button', name='连接工作区', exact=True).click()
@@ -69,7 +73,7 @@ def test_failed_workspace_connection_does_not_enter_history(page):
     expect_history(page, ['/tmp/webui-test'])
     modal = workspace_settings(page)
     modal.get_by_role('combobox', name='工作区历史记录', exact=True).click()
-    expect(page.get_by_role('option')).to_have_text(['/tmp/webui-test'])
+    expect(history_listbox(page).get_by_role('option')).to_have_text(['/tmp/webui-test'])
 
 
 @pytest.mark.parametrize('stored, expected', [
@@ -87,7 +91,7 @@ def test_workspace_history_recovers_from_invalid_local_data(page, stored, expect
     history = modal.get_by_role('combobox', name='工作区历史记录', exact=True)
     if expected:
         history.click()
-        expect(page.get_by_role('option')).to_have_text(expected)
+        expect(history_listbox(page).get_by_role('option')).to_have_text(expected)
     else:
         expect(history).to_have_count(0)
 
@@ -105,11 +109,11 @@ def test_workspace_history_works_when_local_storage_is_unavailable(page):
     gateway(page, selected='', sessions=[])
     modal = workspace_settings(page)
     modal.get_by_role('combobox', name='工作区历史记录', exact=True).click()
-    expect(page.get_by_role('option')).to_have_text(['/tmp/webui-test'])
-    page.get_by_role('option', name='/tmp/webui-test', exact=True).click()
+    expect(history_listbox(page).get_by_role('option')).to_have_text(['/tmp/webui-test'])
+    history_listbox(page).get_by_role('option', name='/tmp/webui-test', exact=True).click()
     modal.get_by_role('textbox', name='工作区路径', exact=True).fill('/tmp/local-only')
     modal.get_by_role('button', name='连接工作区', exact=True).click()
     expect(page.get_by_role('status', name='Agent 已连接', exact=True)).to_be_visible()
     modal = workspace_settings(page)
     modal.get_by_role('combobox', name='工作区历史记录', exact=True).click()
-    expect(page.get_by_role('option')).to_have_text(['/tmp/local-only', '/tmp/webui-test'])
+    expect(history_listbox(page).get_by_role('option')).to_have_text(['/tmp/local-only', '/tmp/webui-test'])
