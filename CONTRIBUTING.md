@@ -36,12 +36,13 @@ Validate the smallest affected test first, then its application suite, then comp
 environment; do not fix unrelated failures or hide them with skip rules.
 
 The root `make test` runs CLI and repository tests with the Agent pytest interpreter,
-then the Agent, TUI, WebUI, Backend and icarus-mem suites. `make test-webui` starts and
-cleans up a dedicated dev server. No root test environment is installed. Real-service
+then the Agent, TUI, WebUI, Backend, icarus-mem and Go SDK suites. `make test-sdk` checks
+both the standalone SDK and the service template against the local SDK. `make test-webui`
+starts and cleans up a dedicated dev server. No root test environment is installed. Real-service
 and model smoke tests require isolated data and explicit execution/cost authorization.
 Never publish credentials or use production databases as test fixtures.
 
-CI check layers, change-impact rules and release validation are documented in the
+CI check layers and change-impact rules are documented in the
 [CI implementation plan](docs/spec/2026-10-29-ci-quality-gates/plan.md) and
 [current CI architecture](docs/spec/2026-10-29-ci-quality-gates/arch.md).
 The [validation record](docs/spec/2026-10-29-ci-quality-gates/execution.md) distinguishes
@@ -50,8 +51,9 @@ local verification from pending Actions runs and repository protection settings.
 ## Dependencies and builds
 
 Keep dependencies, lock files and development environments in the owning application.
-Use the application's Dockerfile and build context for images. Do not publish images
-without authorization or create a shared root requirements file or virtual environment.
+Distribute the applications together with `make build`, not as individual container images.
+Reserve Docker Compose for external middleware. Do not create a shared root requirements
+file or virtual environment.
 
 ## Spec-driven development
 

@@ -57,17 +57,6 @@ node --env-file=.env.local server/index.mjs
 
 非本机部署应由 HTTPS 反向代理终止 TLS，保留浏览器的 `Host`、`Authorization`、`Origin` 以及 WebSocket 的 `Upgrade`、`Connection` 请求头。将 `ICARUS_WEBUI_ORIGIN` 配置为外部 HTTPS origin，并将 WebSocket 空闲超时设置为适合长对话的值。入口校验 Host，不信任 `X-Forwarded-*` 来决定允许来源。所有非 GET/HEAD API 请求及 WebSocket 都需匹配配置的 Origin；命令行验证写入时同样需要发送该请求头。
 
-## 容器
-
-构建上下文为 `apps/webui`：
-
-```sh
-docker build -t icarus-webui:local .
-docker run --rm --env-file .env.local -e ICARUS_WEBUI_HOST=0.0.0.0 -p 127.0.0.1:8080:8080 icarus-webui:local
-```
-
-容器以非 root 用户运行。上面的端口映射示例适用于静态入口，需要入口账号密码。统一后端接入使用本机回环模式。容器内的 `127.0.0.1` 指向容器自身。镜像包含构建产物与 Node 入口，凭据通过进程环境注入。
-
 ## 验收
 
 ```sh
@@ -78,7 +67,7 @@ node --env-file=.env.local server/check-services.mjs
 
 ## 升级和回滚
 
-记录当前镜像标签或保留上一版 `apps/shell/dist` 和 `server`，固定锁文件安装并运行检查后构建新版本。完成后端备份后，在测试入口验证配置与关键流程，再切换服务并检查 `/health` 和真实服务检查命令。回滚时恢复上一版镜像或成对恢复静态产物与 Node 入口，保留外部环境配置。WebUI 不执行后端数据迁移；已发生的业务写入需遵循相应后端的恢复流程。
+保留上一版单机分发包，独立开发时保留配套的 `apps/shell/dist` 和 `server`。完成后端备份后，在测试入口验证配置与关键流程，再切换服务并检查 `/health` 和真实服务检查命令。回滚时恢复上一版分发包或成对恢复静态产物与 Node 入口，保留外部环境配置。WebUI 不执行后端数据迁移；已发生的业务写入需遵循相应后端的恢复流程。
 
 ## 排障
 
@@ -87,7 +76,7 @@ node --env-file=.env.local server/check-services.mjs
 | 启动拒绝非回环监听 | 配对设置入口用户与密码 |
 | 页面 401 | 核对入口 Basic 凭据；浏览器可能缓存旧凭据 |
 | 写入或对话 403 | 核对 `ICARUS_WEBUI_ORIGIN` 与地址栏 origin、反向代理是否保留 Host 和 Origin |
-| API 502 | 检查后端进程、容器网络地址和端口；运行真实服务检查 |
+| API 502 | 检查后端进程、服务地址和端口；运行真实服务检查 |
 | 图片接口不可用 | 检查 Agent 注册状态和 `/api/unified/agent/resources` 代理 |
 | 图片上传 413 | 单张限制 20 MiB，同时检查外层反向代理请求体限制 |
 | 记忆 401/403/503 | 核对 WebUI 本地登录、服务注册权限和记忆心跳 |
