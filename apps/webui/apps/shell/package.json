@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "@icarus/chat-app": "workspace:*",
-    "@icarus/knowledge-app": "workspace:*",
     "@icarus/memory-app": "workspace:*",
     "@icarus/ui": "workspace:*",
     "lucide-react": "0.577.0",

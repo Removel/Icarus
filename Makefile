@@ -2,71 +2,48 @@ PYTHON ?= python3
 ARGS ?=
 APP ?=
 REPO_ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+CLI := "$(REPO_ROOT)/icarus"
 
-.PHONY: install install-dev install-commands install-agent install-gateway install-tui start stop status gateway tui mem0-up mem0-down mem0-logs openkb-up openkb-down openkb-logs webui-up webui-down webui-logs test test-agent test-gateway test-tui test-mem0 test-openkb test-mem0-full test-openkb-full typecheck-agent check-package-agent
+.PHONY: build init start stop restart status install install-dev install-commands install-agent install-tui agent agent-logs tui webui-up webui-down webui-logs test test-cli test-agent typecheck-agent check-package-agent test-tui test-backend test-icarus-mem test-sdk test-webui
 
-install:
-	PYTHON="$(PYTHON)" "$(REPO_ROOT)/bin/icarus" install $(APP)
+build:
+	bash "$(REPO_ROOT)/cli/build.sh"
+
+init start stop restart status:
+	$(CLI) $@ $(APP) $(ARGS)
+
+install: init
 
 install-dev:
-	PYTHON="$(PYTHON)" "$(REPO_ROOT)/bin/icarus" install $(APP) --dev
+	bash "$(REPO_ROOT)/apps/agent/scripts/install.sh" --dev
+	bash "$(REPO_ROOT)/apps/tui/scripts/install.sh" --dev
 
 install-commands:
 	"$(REPO_ROOT)/scripts/install-commands.sh"
 
-install-agent:
-	PYTHON="$(PYTHON)" "$(REPO_ROOT)/bin/icarus" install agent
+install-agent install-tui:
+	bash "$(REPO_ROOT)/apps/$(subst install-,,$@)/scripts/install.sh" $(ARGS)
 
-install-gateway:
-	PYTHON="$(PYTHON)" "$(REPO_ROOT)/bin/icarus" install gateway
+agent:
+	$(CLI) start agent
 
-install-tui:
-	PYTHON="$(PYTHON)" "$(REPO_ROOT)/bin/icarus" install tui
-
-start:
-	"$(REPO_ROOT)/bin/icarus" start $(APP) $(ARGS)
-
-stop:
-	"$(REPO_ROOT)/bin/icarus" stop $(APP)
-
-status:
-	"$(REPO_ROOT)/bin/icarus" status $(APP)
-
-gateway:
-	"$(REPO_ROOT)/bin/icarus" start gateway
+agent-logs webui-logs:
+	$(CLI) logs $(subst -logs,,$@) $(ARGS)
 
 tui:
-	"$(REPO_ROOT)/bin/icarus" tui $(ARGS)
-
-mem0-up:
-	"$(REPO_ROOT)/bin/icarus" start mem0
-
-mem0-down:
-	"$(REPO_ROOT)/bin/icarus" stop mem0
-
-mem0-logs:
-	bash "$(REPO_ROOT)/apps/mem0/scripts/icarus-compose.sh" logs -f
-
-openkb-up:
-	"$(REPO_ROOT)/bin/icarus" start openkb
-
-openkb-down:
-	"$(REPO_ROOT)/bin/icarus" stop openkb
-
-openkb-logs:
-	bash "$(REPO_ROOT)/apps/openkb/scripts/icarus-compose.sh" logs -f
+	$(CLI) tui $(ARGS)
 
 webui-up:
-	"$(REPO_ROOT)/bin/icarus" start webui
+	$(CLI) start webui
 
 webui-down:
-	"$(REPO_ROOT)/bin/icarus" stop webui
-
-webui-logs:
-	tail -f "$${ICARUS_DATA_DIR}/logs/webui.log"
+	$(CLI) stop webui
 
 test:
 	"$(REPO_ROOT)/scripts/test.sh"
+
+test-cli:
+	"$(REPO_ROOT)/apps/agent/.venv/bin/python" -m pytest cli/test scripts/tests -q
 
 test-agent:
 	"$(REPO_ROOT)/apps/agent/scripts/test.sh"
@@ -77,28 +54,18 @@ typecheck-agent:
 check-package-agent:
 	bash "$(REPO_ROOT)/apps/agent/scripts/check-package.sh"
 
-test-gateway:
-	"$(REPO_ROOT)/apps/gateway/scripts/test.sh"
-
 test-tui:
 	"$(REPO_ROOT)/apps/tui/scripts/test.sh"
 
-test-mem0:
-	bash "$(REPO_ROOT)/apps/mem0/scripts/test.sh"
+test-backend:
+	go -C "$(REPO_ROOT)/apps/backend" test ./...
 
-test-openkb:
-	bash "$(REPO_ROOT)/apps/openkb/scripts/test.sh"
+test-icarus-mem:
+	go -C "$(REPO_ROOT)/apps/icarus-mem" test ./...
 
-test-mem0-full:
-	bash "$(REPO_ROOT)/apps/mem0/scripts/test.sh" --full
+test-sdk:
+	GOWORK=off go -C "$(REPO_ROOT)/sdk/go" test -mod=readonly ./...
+	go -C "$(REPO_ROOT)/templates/service-go" test -mod=readonly ./...
 
-test-openkb-full:
-	bash "$(REPO_ROOT)/apps/openkb/scripts/test.sh" --full
-
-.PHONY: test-rela-mem test-rela-mem-integration
-
-test-rela-mem:
-	bash "$(REPO_ROOT)/apps/rela-mem/scripts/test.sh"
-
-test-rela-mem-integration:
-	bash "$(REPO_ROOT)/apps/rela-mem/scripts/test.sh" --integration
+test-webui:
+	"$(REPO_ROOT)/apps/agent/.venv/bin/python" "$(REPO_ROOT)/apps/webui/scripts/test.py" $(ARGS)

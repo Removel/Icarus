@@ -26,22 +26,32 @@ class ReadTool(BaseTool):
         return ToolDefinition(
             name="read",
             description=(
-                "按行分页读取本地 UTF-8 文本文件；使用 offset/limit 继续读取。"
+                "Read UTF-8 files by line pages, default 2000 characters per call. "
+                "Finish each page with next_text_offset before advancing next_offset when truncated=false. "
+                "If budget-clipped, reduce max_chars and retry the original offsets; never skip hidden text. Reread after edits."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "需要读取的文件路径",
+                        "description": "File path to read.",
                     },
                     "offset": {
-                        "type": "integer", "minimum": 1, "default": 1
+                        "type": "integer", "minimum": 1, "default": 1,
+                        "description": "Starting line, 1-based; keep unchanged while continuing the same page.",
+                    },
+                    "text_offset": {"type": "integer", "minimum": 0, "default": 0,
+                                    "description": "Character offset within this line page, 0-based; continue with next_text_offset."},
+                    "max_chars": {
+                        "type": "integer", "minimum": 1, "maximum": 20000, "default": 2000,
+                        "description": "Maximum returned characters; reduce and retry original offsets after budget clipping.",
                     },
                     "limit": {
                         "type": "integer", "minimum": 1,
                         "maximum": self.maximum_limit,
                         "default": self.default_limit,
+                        "description": "Maximum lines in this page; keep unchanged while continuing it.",
                     },
                 },
                 "required": ["path"],
@@ -60,7 +70,7 @@ class ReadTool(BaseTool):
     ) -> ToolExecutionResult:
         del task_id, run_id, step, task_messages
         path = Path(self._required_string(arguments, "path"))
-        unknown = set(arguments) - {"path", "offset", "limit"}
+        unknown = set(arguments) - {"path", "offset", "limit", "text_offset", "max_chars"}
         if unknown:
             raise ValueError("unknown arguments: " + ", ".join(sorted(unknown)))
         offset = self._bounded_int(arguments.get("offset"), "offset", 1, 1_000_000_000)
@@ -70,6 +80,10 @@ class ReadTool(BaseTool):
             self.default_limit,
             self.maximum_limit,
         )
+        text_offset = arguments.get("text_offset", 0)
+        if isinstance(text_offset, bool) or not isinstance(text_offset, int) or text_offset < 0:
+            raise ValueError("text_offset must be a non-negative integer")
+        max_chars = self._bounded_int(arguments.get("max_chars"), "max_chars", 2000, 20000)
         try:
             with path.open("r", encoding="utf-8") as file:
                 rows = list(islice(file, offset - 1, offset - 1 + limit + 1))
@@ -77,11 +91,20 @@ class ReadTool(BaseTool):
             return ToolExecutionResult(success=False, error=str(error))
         has_more = len(rows) > limit
         visible = rows[:limit]
+        text = "".join(visible)
+        if text_offset > len(text):
+            raise ValueError("text_offset exceeds the current line page length")
+        end = min(len(text), text_offset + max_chars)
+        truncated = end < len(text)
         return ToolExecutionResult(
             success=True,
             output={
                 "path": str(path),
-                "content": "".join(visible),
+                "content": text[text_offset:end],
+                "text_offset": text_offset,
+                "max_chars": max_chars,
+                "truncated": truncated,
+                "next_text_offset": end if truncated else None,
                 "offset": offset,
                 "limit": limit,
                 "has_more": has_more,

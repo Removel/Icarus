@@ -1,1 +1,0 @@
-"""Icarus Agent Gateway application."""

@@ -10,7 +10,7 @@
 
 **Tech Stack:** Bash、Python 3.12 开发/CI 环境、pytest、uv、Docker Compose、GitHub Actions、EditorConfig、Markdown。
 
-**Spec:** [仓库基建设计](arch.md)；[跨应用约定与索引](../../../spec/2026-10-04-vendored-app-slimming.md)。
+**Spec:** [仓库基建设计](arch.md)（历史记录）。
 
 ## 全局约束
 
@@ -39,8 +39,7 @@
 | 部分 | 计划文件 | 所有权 |
 | --- | --- | --- |
 | 根公共约定、安装调度、测试聚合、CI、最终验收 | 本文 | 跨应用控制面 |
-| Mem0 外围裁剪、开发 skill 迁移、私有环境与应用回归 | `apps/mem0/docs/spec/2026-10-04-vendored-app-slimming/plan.md` | Mem0 |
-| OpenKB 外围裁剪、导航 skill 迁移、私有环境与应用回归 | `apps/openkb/docs/spec/2026-10-04-vendored-app-slimming/plan.md` | OpenKB |
+| Mem0、OpenKB 外围裁剪、技能迁移、私有环境与应用回归 | 原应用计划（随应用移除） | 各应用 |
 | 旧 UI 删除 | 第二批另写，不在本文执行 | PR6 合入且真实服务验收之后 |
 
 根计划中的具体应用工作不复制第二份实现。推荐执行顺序：Task 1 → 两份应用计划 → Task 3 → Task 4 → Task 5；应用部分可独立验收，但都不修改根控制面。

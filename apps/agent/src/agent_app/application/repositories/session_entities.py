@@ -60,6 +60,20 @@ class _SessionRow(_Base):
     delete_reason: Mapped[str | None] = mapped_column(String(64))
 
 
+class _SessionChannelRow(_Base):
+    """Explicit topics and routed sessions. No row means the owner's default."""
+    __tablename__ = 'session_channels'
+    __table_args__ = (
+        ForeignKeyConstraint(('workspace_key', 'session_id'),
+                             ('sessions.workspace_key', 'sessions.session_id'), ondelete='CASCADE'),
+    )
+
+    workspace_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    channel_id: Mapped[str | None] = mapped_column(String(36))
+    channel_locked: Mapped[bool] = mapped_column(default=False)
+
+
 class _SessionTitleRow(_Base):
     __tablename__ = "session_titles"
     __table_args__ = (

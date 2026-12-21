@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from agent_app.contracts.prompt import SESSION_INSTRUCTIONS_TYPE
-from agent_app.application.errors import SessionNotFoundError, SessionAlreadyExistsError, ConversationHistoryCorruptError
+from agent_app.application.errors import (
+    SessionNotFoundError, SessionAlreadyExistsError, ConversationHistoryCorruptError, SessionChannelError,
+)
 
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -23,6 +25,7 @@ from agent_app.application.models.status import SessionSummary
 from agent_app.application.repositories.session_entities import (
     _Base,
     _ConversationUpdateRow,
+    _SessionChannelRow,
     _SessionRow,
     _SessionTitleRow,
     _WorkspaceRow,
@@ -103,7 +106,10 @@ class SessionStore:
         self._started = False
         self._closed = True
 
-    async def create_session(self, identity: SessionIdentity, *, instructions: str | None = None) -> None:
+    async def create_session(
+        self, identity: SessionIdentity, *, instructions: str | None = None,
+        channel_id: str | None = None, channel_locked: bool = False,
+    ) -> None:
         sessions = self._require_started()
         now = datetime.now(UTC)
         try:
@@ -143,6 +149,10 @@ class SessionStore:
                         delete_reason=None,
                     )
                 )
+                if channel_id is not None or channel_locked:
+                    await db.flush()
+                    db.add(_SessionChannelRow(workspace_key=identity.workspace_key, session_id=identity.session_id,
+                                              channel_id=channel_id, channel_locked=channel_locked))
                 if instructions is not None:
                     await db.flush()
                     db.add(_ConversationUpdateRow(
@@ -159,6 +169,33 @@ class SessionStore:
         except SQLAlchemyError:
             # SQL exceptions may contain bound private instruction text.
             raise RuntimeError("Session initialization could not be stored") from None
+
+    async def get_channel(self, identity: SessionIdentity) -> tuple[str | None, bool]:
+        async with self._require_started()() as db:
+            row = await db.get(_SessionChannelRow, (identity.workspace_key, identity.session_id))
+            return (row.channel_id, row.channel_locked) if row else (None, False)
+
+    async def set_channel(
+        self, identity: SessionIdentity, channel_id: str | None, *, channel_locked: bool = False,
+    ) -> None:
+        key = (identity.workspace_key, identity.session_id)
+        async with self._require_started().begin() as db:
+            session = await db.get(_SessionRow, key)
+            if session is None or session.deleted_at is not None:
+                raise SessionNotFoundError(identity.session_id)
+            row = await db.get(_SessionChannelRow, key)
+            if row is not None and row.channel_locked:
+                raise SessionChannelError('主动事件会话由调度器分配主题，不能手动更改。')
+            if row is not None:
+                if channel_locked:
+                    raise SessionChannelError('已有会话主题与事件归属冲突。')
+                if channel_id is None:
+                    await db.delete(row)
+                else:
+                    row.channel_id = channel_id
+            elif channel_id is not None or channel_locked:
+                db.add(_SessionChannelRow(workspace_key=identity.workspace_key, session_id=identity.session_id,
+                                          channel_id=channel_id, channel_locked=channel_locked))
 
     async def get_session_instructions(self, identity: SessionIdentity) -> str | None:
         sessions = self._require_started()
@@ -220,7 +257,8 @@ class SessionStore:
         sessions = self._require_started()
         async with sessions() as db:
             rows = await db.execute(
-                select(_SessionRow, _SessionTitleRow.title)
+                select(_SessionRow, _SessionTitleRow.title, _SessionChannelRow.channel_id, _SessionChannelRow.channel_locked)
+                .outerjoin(_SessionChannelRow)
                 .outerjoin(
                     _SessionTitleRow,
                     (_SessionRow.workspace_key == _SessionTitleRow.workspace_key)
@@ -243,8 +281,10 @@ class SessionStore:
                     title=title,
                     created_at=_as_utc(row.created_at),
                     updated_at=_as_utc(row.updated_at),
+                    channel_id=channel_id,
+                    channel_locked=bool(locked),
                 )
-                for row, title in rows
+                for row, title, channel_id, locked in rows
             )
 
     async def get_title(self, identity: SessionIdentity) -> str | None:
@@ -255,7 +295,7 @@ class SessionStore:
             )
             return row.title if row is not None else None
 
-    async def save_title(self, identity: SessionIdentity, title: str) -> str:
+    async def save_title(self, identity: SessionIdentity, title: str, *, overwrite: bool = False) -> str:
         title = " ".join(title.split()).strip()[:80]
         if not title:
             raise ValueError("Session title cannot be empty")
@@ -266,15 +306,20 @@ class SessionStore:
             )
             if row is None or row.deleted_at is not None:
                 raise SessionNotFoundError(identity.session_id)
-            await db.execute(
+            statement = (
                 sqlite_insert(_SessionTitleRow)
                 .values(
                     workspace_key=identity.workspace_key,
                     session_id=identity.session_id,
                     title=title,
                 )
-                .on_conflict_do_nothing()
             )
+            statement = (
+                statement.on_conflict_do_update(
+                    index_elements=["workspace_key", "session_id"], set_={"title": title}
+                ) if overwrite else statement.on_conflict_do_nothing()
+            )
+            await db.execute(statement)
             saved = await db.get(
                 _SessionTitleRow, (identity.workspace_key, identity.session_id)
             )

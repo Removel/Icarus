@@ -1,0 +1,13 @@
+# 复制为 config.yaml。跨机器部署时，修改监听地址和两个 Backend 地址。
+server:
+  host: 127.0.0.1
+  port: 9000
+
+icarus:
+  services_url: http://127.0.0.1:18090
+  events_url: http://127.0.0.1:18092
+  heartbeat_interval: 30s
+  request_timeout: 5s
+
+log:
+  level: info

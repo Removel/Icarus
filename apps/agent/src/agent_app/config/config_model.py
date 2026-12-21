@@ -80,9 +80,9 @@ class RuntimeSettings(pydantic.BaseModel):
             "blackboard",
             "runtime-update",
             "mcp",
-            "memory",
-            "knowledge",
+            "icarus-mem",
             "process",
+            "persona",
         ]
     )
 

@@ -45,6 +45,17 @@ def test_get_config_reads_models_secrets_and_skill_permissions(monkeypatch, tmp_
     assert config.get_model("thinking").model_name == "thinking-model"
 
 
+def test_managed_model_uses_only_selected_protocol(monkeypatch):
+    monkeypatch.setenv('ICARUS_ENVIRONMENT_READY', '1')
+    monkeypatch.setenv('LLM_PROTOCOL', 'anthropic')
+    monkeypatch.setenv('LLM_API_KEY', 'selected')
+    monkeypatch.setenv('LLM_BASE_URL', 'https://example.test/llm')
+    cfg = get_config()
+    assert cfg.use_protocol == 'anthropic'
+    assert cfg.anthropic_base_url == 'https://example.test/llm'
+    assert cfg.anthropic_api_key == 'selected'
+
+
 def test_get_config_default_resource_is_packaged():
     assert agent_package.__file__ is not None
     resource = config_loader._settings_resource()
@@ -55,12 +66,25 @@ def test_get_config_default_resource_is_packaged():
     assert next(item for item in settings["model_settings"] if item["name"] == "thinking")["model_name"]
     assert settings["agent"]["tool_execution"] == {
         "default_timeout_seconds": 120.0,
-        "default_output_tokens": 3000,
+        "default_output_tokens": 25000,
     }
     config = get_config()
     assert config.agent.tool_execution.max_timeout_seconds == 600
-    assert config.agent.tool_execution.batch_output_tokens == 16000
+    assert config.agent.tool_execution.batch_output_tokens == 100000
     assert config.agent.tool_execution.max_result_file_bytes == 16 * 1024 * 1024
+
+
+def test_get_config_packaged_budget_defaults(monkeypatch):
+    from importlib.resources import files
+
+    resource = files("agent_app.resources").joinpath("default_settings.json")
+    monkeypatch.setattr(config_loader, "_settings_resource", lambda: resource)
+
+    config = get_config()
+
+    assert config.agent.tool_execution.default_output_tokens == 25000
+    assert config.agent.tool_execution.max_output_tokens == 25000
+    assert config.agent.tool_execution.batch_output_tokens == 100000
 
 
 def test_config_model_skill_permissions_default_disabled():
@@ -74,8 +98,7 @@ def test_config_model_skill_permissions_default_disabled():
     assert config.agent.max_steps == 256
     assert config.mcp_servers == {}
     assert "mcp" in config.runtime.required_plugin_ids
-    assert "memory" in config.runtime.required_plugin_ids
-    assert "knowledge" in config.runtime.required_plugin_ids
+    assert "icarus-mem" in config.runtime.required_plugin_ids
     assert "process" in config.runtime.required_plugin_ids
 
 
@@ -122,89 +145,21 @@ def test_config_model拒绝非法agent_step和context_window():
         )
 
 
-def endpoint_settings():
-    return {
-        "openai_base_url": "https://model.example.invalid/v1",
-        "anthropic_base_url": "https://model.example.invalid",
-        "model_settings": [{"name": "m", "model_name": "m", "context_window": 1000,
-                            "max_tokens": 100, "temperature": 0, "default_think_level": "low"}],
-        "model_roles": {"agent": "m", "compaction": "m", "skill_generation": "m", "title": "m"},
-        "agent": {"max_steps": 17},
-        "skill": {"allow_produce": True},
-    }
+@pytest.mark.parametrize("packaged", [False, True])
+def test_defaults_only_use_icarus_mem_and_ignore_retired_endpoints(monkeypatch, packaged):
+    from importlib.resources import files
 
-
-@pytest.fixture
-def endpoint_environment(monkeypatch):
+    monkeypatch.delenv("ICARUS_SETTINGS_PATH", raising=False)
     for name in ("ICARUS_MEM0_ENDPOINT", "ICARUS_OPENKB_ENDPOINT", "ICARUS_RELATIONSHIP_ENDPOINT"):
-        monkeypatch.delenv(name, raising=False)
-    return monkeypatch
-
-
-def test_endpoint_environment_overrides_only_plugin_connections(tmp_path, endpoint_environment):
-    settings = endpoint_settings() | {"runtime": {
-        "required_plugin_ids": ["agent"],
-        "plugin_config": {
-            "memory": {"endpoint": "http://127.0.0.1:8888", "user_id": "u", "agent_id": "a"},
-            "knowledge": {"endpoint": "http://127.0.0.1:7566", "knowledge_base": "notes"},
-            "relationship": {"endpoint": "http://127.0.0.1:8767", "timeout_seconds": 23},
-            "other": {"keep": True},
-        },
-    }}
-    path = tmp_path / "settings.json"
-    path.write_text(json.dumps(settings), encoding="utf-8")
-    endpoint_environment.setenv("ICARUS_MEM0_ENDPOINT", "https://mem0.example.invalid")
-    endpoint_environment.setenv("ICARUS_OPENKB_ENDPOINT", "https://openkb.example.invalid")
-    endpoint_environment.setenv("ICARUS_RELATIONSHIP_ENDPOINT", "https://relationship.example.invalid")
-
-    config = get_config(path)
-
-    assert config.runtime.plugin_config == {
-        "memory": {"endpoint": "https://mem0.example.invalid", "user_id": "u", "agent_id": "a"},
-        "knowledge": {"endpoint": "https://openkb.example.invalid", "knowledge_base": "notes"},
-        "relationship": {"endpoint": "https://relationship.example.invalid", "timeout_seconds": 23},
-        "other": {"keep": True},
-    }
-    assert config.runtime.required_plugin_ids == ["agent"]
-    assert config.model_roles.model_dump() == {
-        "agent": "m", "compaction": "m", "skill_generation": "m", "title": "m",
-    }
-    assert config.model_settings[0].model_name == "m"
-    assert config.agent.max_steps == 17
-    assert config.skill.allow_produce is True
-    assert json.loads(path.read_text(encoding="utf-8")) == settings
-
-
-@pytest.mark.parametrize("runtime", [None, {}, {"plugin_config": {}}])
-def test_endpoint_environment_creates_only_requested_plugin_slot(tmp_path, endpoint_environment, runtime):
-    settings = endpoint_settings()
-    if runtime is not None:
-        settings["runtime"] = runtime
-    path = tmp_path / "settings.json"
-    path.write_text(json.dumps(settings), encoding="utf-8")
-    endpoint_environment.setenv("ICARUS_RELATIONSHIP_ENDPOINT", "https://relationship.example.invalid")
-
-    config = get_config(path)
-
-    assert config.runtime.plugin_config == {
-        "relationship": {"endpoint": "https://relationship.example.invalid"},
-    }
-    assert "relationship" not in config.runtime.required_plugin_ids
-
-
-@pytest.mark.parametrize("runtime, expected", [
-    (None, {}),
-    ({"plugin_config": {"memory": {"endpoint": "http://127.0.0.1:9999", "user_id": "u"}}},
-     {"memory": {"endpoint": "http://127.0.0.1:9999", "user_id": "u"}}),
-])
-def test_endpoint_environment_unset_preserves_file(tmp_path, endpoint_environment, runtime, expected):
-    settings = endpoint_settings()
-    if runtime is not None:
-        settings["runtime"] = runtime
-    path = tmp_path / "settings.json"
-    path.write_text(json.dumps(settings), encoding="utf-8")
-
-    assert get_config(path).runtime.plugin_config == expected
+        monkeypatch.setenv(name, "https://unused.example.invalid")
+    if packaged:
+        resource = files("agent_app.resources").joinpath("default_settings.json")
+        monkeypatch.setattr(config_loader, "_settings_resource", lambda: resource)
+    runtime = get_config().runtime
+    retired = {"memory", "knowledge", "relationship"}
+    assert "icarus-mem" in runtime.required_plugin_ids
+    assert retired.isdisjoint(runtime.required_plugin_ids)
+    assert retired.isdisjoint(runtime.plugin_config)
 
 
 @pytest.mark.parametrize("field", ["allow_produce", "allow_evolve"])

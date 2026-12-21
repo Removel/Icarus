@@ -19,6 +19,7 @@ from icarus.core.tools.execution_policy import (
     ToolExecutionPolicy,
 )
 from icarus.core.tools.result_budget import (
+    FAILED_RESULT_PREVIEW_TOKENS,
     TokenCounter,
     conservative_token_count,
     render_tool_result,
@@ -27,6 +28,8 @@ from icarus.core.tools.result_budget import (
 )
 from icarus.core.tools.result_store import ToolResultStore
 from icarus.core.tools.tool_registry import ToolRegistry
+from icarus.core.tools.tool_execute import ToolExecuteTool
+from icarus.core.tools.tool_search import ToolSearchTool
 from icarus.core.tools.types import ToolExecutionResult
 from icarus.core.models.messages import Message, ToolCall, ToolDefinition
 
@@ -67,6 +70,11 @@ class BaseToolExecutor(ABC):
 
     def snapshot(self, names: list[str] | None = None) -> "BaseToolExecutor":
         return self
+
+    def loadable_tool_names(self) -> set[str]:
+        """Names that may become callable after tool discovery in this run."""
+
+        return {definition.name for definition in self.definitions()}
 
     @abstractmethod
     def can_run_parallel(self, tool_call: ToolCall) -> bool:
@@ -295,7 +303,9 @@ class ToolExecutor(BaseToolExecutor):
             result = results_by_id[call.id]
             budget = allocations[call.id]
             stored = None
-            if sizes[call.id] > budget:
+            if sizes[call.id] > budget or (
+                not result.success and sizes[call.id] > FAILED_RESULT_PREVIEW_TOKENS
+            ):
                 stored_result = ToolExecutionResult(
                     result.success,
                     result.output,
@@ -345,6 +355,14 @@ class ToolExecutor(BaseToolExecutor):
                 raise ToolContextBudgetExceededError(
                     f"Tool Result cannot fit budget: call_id={call.id}"
                 )
+            tool = self.registry.get(call.name)
+            if isinstance(tool, ToolSearchTool):
+                rendered = tool.finalize_loaded_tools(rendered)
+            elif "tools_loaded" in rendered.metadata:
+                rendered = ToolExecutionResult(
+                    rendered.success, rendered.output, rendered.error, rendered.images,
+                    {key: value for key, value in rendered.metadata.items() if key != "tools_loaded"},
+                )
             finalized[call.id] = rendered
         if sum(
             self.token_counter(serialize_tool_result(finalized[call.id]))
@@ -380,6 +398,8 @@ class ToolExecutor(BaseToolExecutor):
         run_id: str | None = None,
         step: int | None = None,
         task_messages: tuple[Message, ...] = (),
+        loaded_tools: list[str] | None = None,
+        tool_executor: BaseToolExecutor | None = None,
     ) -> ToolExecutionResult:
         try:
             prepared = self.policy.prepare(tool_call.arguments)
@@ -405,7 +425,14 @@ class ToolExecutor(BaseToolExecutor):
                 step=step,
                 task_messages=_copy_messages(task_messages),
                 timeout_seconds=prepared.budget.timeout_seconds,
+                tool_call_id=tool_call.id,
             )
+            if isinstance(tool, ToolExecuteTool):
+                execution.update(
+                    loaded_tools=loaded_tools,
+                    tool_executor=tool_executor,
+                    execution_control=tool_call.arguments.get("_execution"),
+                )
             result = tool.invoke(prepared.arguments, **execution)
         except Exception as error:
             logger.exception(
@@ -416,7 +443,12 @@ class ToolExecutor(BaseToolExecutor):
             result = ToolExecutionResult(success=False, error=str(error))
 
         normalized = self._normalize_result(tool_call, result)
-        if self.result_transform is not None and normalized.metadata.get("disposition") not in {"timed_out", "budget_exhausted"}:
+        if (
+            not isinstance(tool, ToolExecuteTool)
+            and self.result_transform is not None
+            and normalized.metadata.get("disposition")
+            not in {"timed_out", "budget_exhausted"}
+        ):
             normalized = self.result_transform(normalized)
         return self._with_budget_metadata(
             normalized,
@@ -432,6 +464,8 @@ class ToolExecutor(BaseToolExecutor):
         run_id: str | None = None,
         step: int | None = None,
         task_messages: tuple[Message, ...] = (),
+        loaded_tools: list[str] | None = None,
+        tool_executor: BaseToolExecutor | None = None,
     ) -> ToolExecutionResult:
         try:
             prepared = self.policy.prepare(tool_call.arguments)
@@ -459,7 +493,14 @@ class ToolExecutor(BaseToolExecutor):
                 step=step,
                 task_messages=_copy_messages(task_messages),
                 timeout_seconds=prepared.budget.timeout_seconds,
+                tool_call_id=tool_call.id,
             )
+            if isinstance(tool, ToolExecuteTool):
+                execution.update(
+                    loaded_tools=loaded_tools,
+                    tool_executor=tool_executor,
+                    execution_control=tool_call.arguments.get("_execution"),
+                )
             if use_sync_implementation:
                 result = await asyncio.to_thread(
                     tool.invoke, prepared.arguments, **execution
@@ -499,7 +540,11 @@ class ToolExecutor(BaseToolExecutor):
             result = ToolExecutionResult(success=False, error=str(error))
 
         normalized = self._normalize_result(tool_call, result)
-        if normalized.metadata.get("disposition") not in {"timed_out", "budget_exhausted"}:
+        if (
+            not isinstance(tool, ToolExecuteTool)
+            and normalized.metadata.get("disposition")
+            not in {"timed_out", "budget_exhausted"}
+        ):
             if self.async_result_transform is not None:
                 normalized = await self.async_result_transform(normalized)
             elif self.result_transform is not None:

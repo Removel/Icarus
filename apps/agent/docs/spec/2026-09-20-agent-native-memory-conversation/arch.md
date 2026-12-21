@@ -2,7 +2,7 @@
 
 ## 文档定位
 
-本文定义 Icarus Agent 如何理解和使用 MemoryPlugin 提供的长期记忆，以及默认回复应呈现的对话风格。它补充 `apps/agent/docs/spec/2026-09-15-memory-knowledge-plugin/arch.md` 中的运行时与数据边界，不改变 MemoryPlugin、Blackboard、TaskChannel 或 ReActAgent 的架构关系。
+本文记录早期 MemoryPlugin 的长期记忆使用规则和默认回复风格。当前会话如何读取和保存记忆，见 [记忆上下文编排](../2026-12-14-memory-context-orchestration/arch.md)。
 
 ## 1. 背景
 
@@ -118,8 +118,7 @@ Agent 可以自行判断并维护长期记忆，不需要在每次 `memory_remem
 
 - 更新 `SessionRuntime` 的默认 System Prompt；
 - 更新 MemoryPlugin 的动态 `memory_context` 说明；
-- 增加针对两处提示语义的聚焦测试；
-- 同步更新 `apps/agent/docs/spec/2026-09-15-memory-knowledge-plugin/arch.md` 中的示例与语义说明。
+- 增加针对两处提示语义的聚焦测试。
 
 不修改 `apps/mem0`、模型接入层、Event 协议或 Memory Tool 接口。
 

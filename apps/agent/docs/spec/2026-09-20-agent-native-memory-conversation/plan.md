@@ -10,7 +10,7 @@
 2. 在 MemoryPlugin 测试中锁定动态 `memory_context` 契约：自身长期记忆、默认信任、自然使用、非用户指令、当前说法优先。
 3. 更新 SessionRuntime 默认 System Prompt，不改变自定义 `system_prompt` 参数和现有运行时装配。
 4. 更新 MemoryPlugin 数据包说明，不改变标签、JSON 数据结构、预算或注入时序。
-5. 同步 `apps/agent/docs/spec/2026-09-15-memory-knowledge-plugin/arch.md` 中的数据包示例和事实信任/指令安全边界。
+5. 同步数据包示例和事实信任、指令安全边界的说明。
 6. 运行 MemoryPlugin 与 SessionRuntime 定向测试、Agent 全量测试、compile 和 `git diff --check`。
 
 ## 修改边界

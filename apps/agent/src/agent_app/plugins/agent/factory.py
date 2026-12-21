@@ -50,6 +50,7 @@ def create_plugin(
         register_builtin_tools=False,
         image_resolver=session.resolve_image,
         tool_result_store=tool_result_store,
+        request_observer=config.get("request_observer"),
     )
     task_channels = config.get("task_channels") or TaskChannelRegistry(
         max_steps=config_model.agent.max_steps
@@ -60,6 +61,7 @@ def create_plugin(
             agent_factory,
             task_channels=task_channels,
             hook_dispatcher=HookDispatcher(hook_registry),
+            turn_observer=config.get("turn_observer"),
         )
     except BaseException:
         agent_factory.close()

@@ -1,6 +1,8 @@
 import asyncio
 import json
 
+import pytest
+
 from icarus.core.agents import (
     AgentCompletedEvent,
     AgentMessageCompletedEvent,
@@ -9,10 +11,6 @@ from icarus.core.agents import (
 )
 from agent_app.plugins.persistence import (
     SessionIdentity,
-)
-from agent_app.plugins.memory.models import (
-    MemoryItem,
-    MemoryRecallResult,
 )
 from agent_app.application.session_runtime import (
     DEFAULT_SYSTEM_PROMPT,
@@ -39,12 +37,6 @@ def make_config(data_dir) -> ConfigModel:
         openai_base_url="https://openai.example.com/v1",
         anthropic_base_url="https://anthropic.example.com",
         icarus_data_dir=data_dir,
-        runtime={
-            "plugin_config": {
-                "memory": {"user_id": "test-user", "agent_id": "test-agent"},
-                "knowledge": {"knowledge_base": "test-kb"},
-            }
-        },
         model_settings=ModelSettings(thinking=model, perception=model),
     )
 
@@ -71,17 +63,41 @@ def test_prompt_plugin_is_initialized_with_private_instructions_and_frozen_works
 
 
 def test_default_system_prompt保留通用约束而不绑定业务插件():
-    assert "授权" in DEFAULT_SYSTEM_PROMPT
-    assert "验证" in DEFAULT_SYSTEM_PROMPT
-    assert "不伪造" in DEFAULT_SYSTEM_PROMPT
+    assert "authorization" in DEFAULT_SYSTEM_PROMPT
+    assert "Verify completion" in DEFAULT_SYSTEM_PROMPT
+    assert "Never invent" in DEFAULT_SYSTEM_PROMPT
     assert "长期记忆" not in DEFAULT_SYSTEM_PROMPT
     assert "memory_recall" not in DEFAULT_SYSTEM_PROMPT
+    assert "tool_search" in DEFAULT_SYSTEM_PROMPT
+    assert "tool_execute" in DEFAULT_SYSTEM_PROMPT
+    assert "each Run" in DEFAULT_SYSTEM_PROMPT
+
+
+def test_session_reports_missing_resident_tools_before_ready(tmp_path, caplog):
+    async def run():
+        runtime = SessionRuntime(SessionIdentity.create(tmp_path, "resident-diagnostics"),
+            config=make_config(tmp_path / "data"), publish_update=lambda update: asyncio.sleep(0))
+        finalize = runtime.runtime_host.before_ready
+
+        async def without_insert(host):
+            runtime.tool_registry.unregister("insert")
+            await finalize(host)
+
+        runtime.runtime_host.before_ready = without_insert
+        await runtime.start()
+        try:
+            assert "Session resident tools missing: names=insert;" in caplog.text
+            assert runtime.tool_registry.get("insert") is None
+            assert runtime.is_running
+        finally:
+            await runtime.stop("test")
+    asyncio.run(run())
 
 
 def test_default_system_prompt要求普通聊天简短自然():
-    assert "普通聊天默认简短、自然、直接" in DEFAULT_SYSTEM_PROMPT
-    assert "复杂任务" in DEFAULT_SYSTEM_PROMPT
-    assert "按需要完整展开" in DEFAULT_SYSTEM_PROMPT
+    assert "Be natural, concise and direct" in DEFAULT_SYSTEM_PROMPT
+    assert "give full steps, risks and evidence when needed" in DEFAULT_SYSTEM_PROMPT
+    assert "Reply in the user's language" in DEFAULT_SYSTEM_PROMPT
 
 
 class AgentStub:
@@ -104,61 +120,7 @@ class AgentStub:
         )
 
 
-class MemoryBackendStub:
-    def __init__(self, items=()):
-        self.items = tuple(items)
-        self.calls = []
-        self.closed = False
-
-    def recall(self, query, **kwargs):
-        self.calls.append((query, kwargs))
-        return MemoryRecallResult(self.items, query)
-
-    async def arecall(self, query, **kwargs):
-        return self.recall(query, **kwargs)
-
-    def close(self):
-        self.closed = True
-
-    async def aclose(self):
-        pass
-
-
-class MemoryAwareAgent:
-    def __init__(self):
-        self.context = None
-        self.input_prompt = None
-
-    async def astream(self, **kwargs):
-        self.input_prompt = kwargs["input_prompt"]
-        self.context = kwargs["run_control"].drain_context(
-            applied_before_step=1
-        )
-        input_text = kwargs["input_prompt"]
-        if self.context is not None:
-            input_text = (
-                f"{self.context.message.content[0].text}\n\n{input_text}"
-            )
-        message = Message("assistant", [TextPart("used memory")])
-        yield AgentCompletedEvent(
-            step=1,
-            response=AgentResponse(
-                message=message, usage=Usage(10, 2), last_usage=Usage(10, 2),
-                finish_reason="stop", steps=1,
-                messages=[Message("user", [TextPart(input_text)]), message],
-                task_message_start=0,
-            ),
-        )
-
-
-def test_session_static_guidance_is_in_system_not_each_user_prompt(tmp_path, monkeypatch):
-    from agent_app.plugins.memory.mem0_http_adapter import Mem0HttpAdapter
-
-    async def empty_recall(self, query, **kwargs):
-        return MemoryRecallResult((), query)
-
-    monkeypatch.setattr(Mem0HttpAdapter, "arecall", empty_recall)
-
+def test_session_static_guidance_is_in_system_not_each_user_prompt(tmp_path):
     async def run():
         captured = []
 
@@ -211,12 +173,73 @@ def test_session_static_guidance_is_in_system_not_each_user_prompt(tmp_path, mon
     assert captured[0][0] == captured[1][0]
     for system, user in captured:
         assert "## session/" in system
-        for section in (
-            "builtin-tool-use", "knowledge-use", "memory-use",
-            "process-use", "skill-discovery",
-        ):
+        for section in ("builtin-tool-use", "process-use", "skill-discovery"):
             assert section in system
             assert section not in user
+
+
+def test_scope_rules_are_delivered_only_with_tool_search(tmp_path):
+    async def run():
+        runtime = SessionRuntime(SessionIdentity.create(tmp_path, "scope-guidance"),
+            config=make_config(tmp_path / "data"), publish_update=lambda update: asyncio.sleep(0))
+        await runtime.start()
+        try:
+            system = runtime.runtime_host.get_plugin("prompt")._system_prompt
+            guidance = "start means spawned, not application readiness"
+            assert guidance not in system
+            result = runtime.tool_search.invoke({"query": "process", "name": "background_process"})
+            assert result.success
+            assert guidance in result.output["scope_guidance"]
+            assert runtime.tool_search.finalize_loaded_tools(result).metadata["tools_loaded"] == ["background_process"]
+            for name in runtime.tool_registry.names():
+                definition = runtime.tool_registry.get(name).definition
+                owned_text = definition.description + json.dumps(definition.input_schema, ensure_ascii=False)
+                assert not any('\u4e00' <= char <= '\u9fff' for char in owned_text), name
+            for scope in ("skill", "process"):
+                scope_guidance = runtime.tool_search.invoke({"query": scope}).output["scope_guidance"]
+                assert not any('\u4e00' <= char <= '\u9fff' for char in scope_guidance), scope
+        finally:
+            await runtime.stop("test", timeout=1)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("value", [None, "x" * 8193])
+def test_invalid_scope_rules_fail_assembly_without_logging_content(tmp_path, monkeypatch, caplog, value):
+    from agent_app.contracts.prompt import PromptError
+    from agent_app.plugins.process.plugin import ProcessPlugin
+    monkeypatch.setattr(ProcessPlugin, "tool_scope_guidance", lambda self: value)
+    async def run():
+        runtime = SessionRuntime(SessionIdentity.create(tmp_path, "invalid-rules"),
+            config=make_config(tmp_path / "data"), publish_update=lambda update: asyncio.sleep(0))
+        try:
+            with pytest.raises(PromptError, match="Tool scope guidance"):
+                await runtime.start()
+        finally:
+            await runtime.stop("test")
+    asyncio.run(run())
+    assert "x" * 100 not in caplog.text
+
+
+def test_scope_guidance_is_not_sampled_without_registered_deferred_tools(tmp_path, monkeypatch):
+    from agent_app.plugins.process.plugin import ProcessPlugin
+    def unexpected(self):
+        raise AssertionError("Unavailable tool scope must not be sampled")
+    monkeypatch.setattr(ProcessPlugin, "tool_scope_guidance", unexpected)
+    async def run():
+        runtime = SessionRuntime(SessionIdentity.create(tmp_path, "missing-scope"),
+            config=make_config(tmp_path / "data"), publish_update=lambda update: asyncio.sleep(0))
+        finalize = runtime.runtime_host.before_ready
+        async def without_process_tool(host):
+            runtime.tool_registry.unregister("background_process")
+            await finalize(host)
+        runtime.runtime_host.before_ready = without_process_tool
+        await runtime.start()
+        try:
+            assert runtime.tool_search._catalog.search("background_process") == ()
+            assert runtime.tool_search._catalog.guidance("process") == ""
+        finally:
+            await runtime.stop("test")
+    asyncio.run(run())
 
 
 def test_session_runtime使用runtime_update并保留单session行为(tmp_path):
@@ -265,8 +288,7 @@ def test_session_runtime使用runtime_update并保留单session行为(tmp_path):
     assert graph is not None
     assert "runtime-update" in {item.plugin_id for item in graph.plugins}
     assert "mcp" in {item.plugin_id for item in graph.plugins}
-    assert "memory" in {item.plugin_id for item in graph.plugins}
-    assert "knowledge" in {item.plugin_id for item in graph.plugins}
+    assert "icarus-mem" in {item.plugin_id for item in graph.plugins}
     assert "process" in {item.plugin_id for item in graph.plugins}
     assert "background_process" in runtime.tool_registry.names()
     assert runtime.is_running is False
@@ -306,12 +328,40 @@ def test_session_runtime无mcp_server时仍注册稳定入口(tmp_path):
     assert "mcp_tool_list" in names
     assert "mcp_tool_search" in names
     assert "mcp_tool_execute" in names
+    assert "tool_search" in names
+    assert "tool_execute" in names
     assert "blackboard_list" in names
     assert "blackboard_read" in names
-    assert {
-        "knowledge_query", "knowledge_list", "knowledge_read",
-        "knowledge_upload", "knowledge_recompile",
-    }.issubset(names)
+
+
+def test_session_runtime_ready前绑定工具面catalog和全量registry(tmp_path):
+    async def run():
+        runtime = SessionRuntime(
+            SessionIdentity.create(tmp_path, "session-tool-surface"),
+            config=make_config(tmp_path / "data"),
+            publish_update=lambda update: asyncio.sleep(0),
+        )
+        await runtime.start()
+        search = runtime.tool_registry.get("tool_search")
+        execute = runtime.tool_registry.get("tool_execute")
+        description = search.definition.description
+        blackboard = search.invoke({"query": "blackboard"})
+        resident = search.invoke({"query": "builtin-tools"})
+        snapshot = runtime.runtime_host.graph_snapshot
+        await runtime.stop("test", timeout=1)
+        return description, blackboard, resident, execute, runtime, snapshot
+
+    description, blackboard, resident, execute, runtime, snapshot = asyncio.run(run())
+    assert "blackboard(2): blackboard_list, blackboard_read" in description
+    assert blackboard.success is True
+    assert blackboard.metadata["tools_loaded"] == [
+        "blackboard_list",
+        "blackboard_read",
+    ]
+    assert "tools_loaded" not in resident.metadata
+    assert execute._registry is runtime.tool_registry
+    assert snapshot is not None
+    assert ("blackboard_list", "blackboard") in snapshot.tools
 
 
 def test_session_runtime配置mcp后注册三个固定工具(tmp_path):
@@ -490,135 +540,3 @@ def test_session_runtime_e2e持久化完整agent_run历史(tmp_path):
     assert "tool result" in serialized
     assert "secret context" in serialized
     assert {"blackboard_list", "blackboard_read"}.issubset(tools)
-
-
-def test_session_runtime_e2e自动记忆先注入再进入完整历史(tmp_path, monkeypatch):
-    async def run():
-        backend = MemoryBackendStub(
-            [MemoryItem("memory:1", "user prefers concise docs", 0.95, "global")]
-        )
-        config = make_config(tmp_path / "data")
-        monkeypatch.setattr(
-            "agent_app.plugins.memory.factory.Mem0HttpAdapter",
-            lambda *args, **kwargs: backend,
-        )
-        identity = SessionIdentity.create(tmp_path, "session-memory")
-        runtime = SessionRuntime(
-            identity, config=config,
-            publish_update=lambda update: asyncio.sleep(0),
-        )
-        await runtime.start()
-        agent = MemoryAwareAgent()
-        runtime.runtime_host.get_plugin("agent").agent_factory.get_agent = lambda role: agent
-        await runtime.submit("write a design")
-        for _ in range(200):
-            if not runtime.snapshot().has_work:
-                break
-            await asyncio.sleep(0.01)
-        blackboard = runtime.runtime_host.get_plugin("blackboard")
-        region = blackboard.region_store.get("memory")
-        messages = blackboard.get_messages()
-        tools = set(runtime.tool_registry.names())
-        await runtime.stop("test", timeout=1)
-        return backend, agent, region, messages, tools
-
-    backend, agent, region, messages, tools = asyncio.run(run())
-    assert len(backend.calls) == 1
-    assert agent.context is not None
-    assert "user prefers concise docs" in agent.context.message.content[0].text
-    assert '"memory":' in agent.input_prompt
-    assert region.complete_for_input is True
-    assert region.state.status == "idle"
-    assert [message.role for message in messages] == ["user", "assistant"]
-    assert "user prefers concise docs" in messages[0].content[0].text
-    assert "write a design" in messages[0].content[0].text
-    assert messages[1] == Message("assistant", [TextPart("used memory")])
-    assert {
-        "memory_recall", "memory_get", "memory_history",
-        "memory_remember", "memory_correct", "memory_stop_reference",
-        "memory_restore_reference", "memory_delete",
-    }.issubset(tools)
-
-
-def test_session_runtime_e2e知识工具按需执行且不注册region(tmp_path, monkeypatch):
-    from agent_app.plugins.knowledge.models import (
-        KnowledgeCatalog,
-        KnowledgeDocument,
-        KnowledgePage,
-        KnowledgeQueryResult,
-        KnowledgeRecompileDocument,
-        KnowledgeRecompileResult,
-        KnowledgeUploadItem,
-        KnowledgeUploadResult,
-    )
-
-    class KnowledgeBackendStub:
-        def __init__(self):
-            self.calls = []
-
-        def query(self, question):
-            self.calls.append(("query", question))
-            return KnowledgeQueryResult("Icarus uses plugin-owned capabilities.")
-
-        def list(self):
-            self.calls.append(("list",))
-            return KnowledgeCatalog(
-                (KnowledgeDocument("knowledge-document:h1", "guide.md", "md", "Markdown"),),
-                ("summaries/guide",), (), (), (),
-            )
-
-        def read(self, path):
-            self.calls.append(("read", path))
-            return KnowledgePage(path, "Icarus architecture guide")
-
-        def upload(self, sources):
-            self.calls.append(("upload", tuple(source.name for source in sources)))
-            return KnowledgeUploadResult(
-                (KnowledgeUploadItem("guide.md", "added", "compiled"),), 1, 0, 0
-            )
-
-        def recompile(self, *, document, all_documents, refresh_schema):
-            self.calls.append(("recompile", document, all_documents, refresh_schema))
-            return KnowledgeRecompileResult(
-                "done", 1, 1, 0,
-                (KnowledgeRecompileDocument("guide.md", "guide", "md", "recompiled"),),
-            )
-
-        def close(self):
-            pass
-
-    async def run():
-        backend = KnowledgeBackendStub()
-        monkeypatch.setattr(
-            "agent_app.plugins.knowledge.factory.OpenKBHttpAdapter",
-            lambda *args, **kwargs: backend,
-        )
-        runtime = SessionRuntime(
-            SessionIdentity.create(tmp_path / "workspace", "session-knowledge"),
-            config=make_config(tmp_path / "data"),
-            publish_update=lambda update: asyncio.sleep(0),
-        )
-        runtime.workspace_path.mkdir(parents=True)
-        (runtime.workspace_path / "guide.md").write_text("guide", encoding="utf-8")
-        await runtime.start()
-        tools = {name: runtime.tool_registry.get(name) for name in runtime.tool_registry.names()}
-        outputs = [
-            tools["knowledge_upload"].invoke({"paths": ["guide.md"]}),
-            tools["knowledge_list"].invoke({}),
-            tools["knowledge_read"].invoke({"path": "summaries/guide"}),
-            tools["knowledge_query"].invoke({"question": "What is Icarus?"}),
-            tools["knowledge_recompile"].invoke({"document": "guide"}),
-        ]
-        region_names = {
-            item.region
-            for item in runtime.runtime_host.get_plugin("blackboard").region_store.snapshots()
-        }
-        await runtime.stop("test", timeout=1)
-        return backend.calls, outputs, region_names
-
-    calls, outputs, region_names = asyncio.run(run())
-    assert all(output.success for output in outputs)
-    assert [call[0] for call in calls] == [
-        "upload", "list", "read", "query", "recompile"
-    ]
-    assert "knowledge" not in region_names

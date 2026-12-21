@@ -7,21 +7,23 @@ from apps.agent.test.agent_app.application.test_session_runtime import make_conf
 from icarus.core.identity import SessionIdentity
 
 
-def test_disabled_memory_does_not_leave_required_region(tmp_path, monkeypatch):
+def test_optional_process_failure_leaves_no_tools_or_memory_disruption(tmp_path, monkeypatch):
     async def fail_start(self):
-        raise RuntimeError("memory self-check failed")
-    monkeypatch.setattr("agent_app.plugins.memory.plugin.MemoryPlugin.on_session_start", fail_start)
+        raise RuntimeError("process self-check failed")
+
+    monkeypatch.setattr("agent_app.plugins.process.plugin.ProcessPlugin.start", fail_start)
 
     async def run():
         config = make_config(tmp_path / "data")
-        config.runtime.required_plugin_ids.remove("memory")
+        config.runtime.required_plugin_ids.remove("process")
         runtime = SessionRuntime(SessionIdentity.create(tmp_path, "optional"), config=config,
                                  publish_update=lambda update: asyncio.sleep(0))
         await runtime.start()
         try:
-            assert "memory" not in runtime.runtime_host.graph.registrations
+            assert "process" not in runtime.runtime_host.graph.registrations
+            assert "background_process" not in runtime.tool_registry.names()
             board = runtime.runtime_host.get_plugin("blackboard")
-            assert "memory" not in {definition.region for definition in board.region_registry.definitions()}
+            assert board.region_registry.get("memory").owner_plugin_id == "icarus-mem"
             assert runtime.is_running
         finally:
             await runtime.stop("test")

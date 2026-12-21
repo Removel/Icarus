@@ -13,9 +13,10 @@ def test_plugin_config_schemas_are_declared_for_all_builtins():
         assert hasattr(module, "PluginConfig"), path.parent.name
 
 
-def test_memory_config_rejects_unknown_and_invalid_values():
-    module = importlib.import_module("agent_app.plugins.memory.config")
+def test_icarus_mem_config_rejects_unknown_fields_and_oversized_items():
+    from agent_app.plugins.icarus_mem.config import PluginConfig
+
     with pytest.raises(ValidationError):
-        module.PluginConfig.model_validate({"user_id": "u", "agent_id": "a", "unknown": True})
+        PluginConfig.model_validate({"unknown": True})
     with pytest.raises(ValidationError):
-        module.PluginConfig.model_validate({"user_id": "u", "agent_id": "a", "preserve_input_language": "yes"})
+        PluginConfig.model_validate({"recall_context_tokens": 100, "recall_item_tokens": 101})

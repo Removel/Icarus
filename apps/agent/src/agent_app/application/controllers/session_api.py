@@ -4,22 +4,27 @@ from __future__ import annotations
 
 from icarus.runtime.fanout import DEFAULT_QUEUE_CAPACITY
 
+from agent_app.contracts.memory import MemoryBindingResolver
 from agent_app.contracts.prompt import PromptError
+from agent_app.contracts.request_options import validate_search_request_options
 from agent_app.plugins.prompt.composer import validate_instructions
 from agent_app.plugins.prompt.config import PluginConfig as PromptConfig
 from agent_app.application.errors import SubmissionConflictError, AgentRuntimeStoppingError
 
 import asyncio
-from typing import Any, cast
-from collections.abc import Callable
+from dataclasses import replace
+from typing import Any
+from collections.abc import Awaitable, Callable
+from agent_app.application.errors import SessionChannelError
 from datetime import UTC, datetime, timedelta
+from functools import partial
 import logging
 from pathlib import Path
 from uuid import uuid4
 
 from icarus.runtime.paths import DataPathResolver
 from icarus.core.identity import SessionIdentity
-from icarus.core.contracts.input import InputAccepted
+from icarus.core.contracts.input import InputAccepted, UserInputEvent
 from icarus.core.run_control import TaskOperationResult
 from icarus.core.resource_ref import ResourceRef
 from agent_app.application.models.status import (
@@ -63,6 +68,9 @@ from agent_app.application.services.resource_importer import ResourceImporter
 from agent_app.application.services.update_pipeline import UpdatePipeline
 from agent_app.application.services.history_projector import HistoryProjector
 from agent_app.application.services.session_reaper import SessionReaper
+from agent_app.application.services.update_pipeline import UpdateBarrier
+from agent_app.application.services.persona_consolidation import PersonaConsolidationService
+from agent_app.contracts.persona import PersonaConsolidationRequest
 
 class SessionApi:
     def __init__(
@@ -77,6 +85,8 @@ class SessionApi:
         data_dir: str | Path | None = None,
         clock: Callable[[], datetime] | None = None,
         session_factory=SessionRuntime,
+        memory_binding_resolver: MemoryBindingResolver | None = None,
+        channel_validator: Callable[[str], Awaitable[None]] | None = None,
         session_store: SessionStore | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
@@ -92,8 +102,12 @@ class SessionApi:
         self.submission_history_limit = submission_history_limit
         self.task_history_limit = task_history_limit
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._session_factory = session_factory
+        self._session_factory = (
+            partial(session_factory, memory_binding_resolver=memory_binding_resolver)
+            if memory_binding_resolver is not None else session_factory
+        )
         self._session_store = session_store
+        self._channel_validator = channel_validator
         self._data_dir = (
             Path(data_dir).expanduser().resolve()
             if data_dir is not None
@@ -105,7 +119,7 @@ class SessionApi:
         self._path_resolver: DataPathResolver | None = None
         self._capacity_override = update_queue_capacity
         self._updates = RuntimeUpdateStream(update_queue_capacity or DEFAULT_QUEUE_CAPACITY)
-        self._update_queue: asyncio.Queue[RuntimeUpdate] = asyncio.Queue()
+        self._update_queue: asyncio.Queue[RuntimeUpdate | UpdateBarrier] = asyncio.Queue()
         self._update_task: asyncio.Task[None] | None = None
         self._cleanup_task: asyncio.Task[None] | None = None
         self._started = False
@@ -117,6 +131,9 @@ class SessionApi:
         self.updates = UpdatePipeline(begin_unload_locked=self._begin_unload_locked, clock=self._clock, entries=self._entries, has_nonterminal_tasks=self._has_nonterminal_tasks, lifecycle_update=self._lifecycle_update, remember_task=self._remember_task, store=self._store, update_queue=self._update_queue, updates=self._updates, logger=self.logger)
         self.history = HistoryProjector(clock=self._clock, entry=self._entry, require_accepting=self._require_accepting, require_not_discarding=self._require_not_discarding, store=self._store, updates=self._updates)
         self.reaper = SessionReaper(begin_unload_locked=self._begin_unload_locked, clock=self._clock, entries=self._entries, entries_lock=self._entries_lock, entry=self._entry, has_active_agent_work=self._has_active_agent_work, require_accepting=self._require_accepting, require_not_discarding=self._require_not_discarding, status=self._status, store=self._store, cleanup_interval=self.cleanup_interval, idle_timeout=self.idle_timeout, logger=self.logger)
+        self.persona_consolidation = PersonaConsolidationService(config_loader=self._config_loader,
+            store=self._store, entry=self._entry, flush_updates=self.updates.flush,
+            data_dir=lambda: self._data_dir, logger=self.logger)
 
     @property
     def update_queue_capacity(self) -> int:
@@ -154,24 +171,6 @@ class SessionApi:
     def subscribe_updates(self) -> RuntimeUpdateSubscription:
         return self._updates.subscribe()
 
-    def get_memory_context(self, workspace_path: str | Path | None = None) -> dict:
-        """Return the configured memory identity without loading a session or exposing secrets."""
-        config = self._config_loader()
-        memory = config.runtime.plugin_config.get("memory", {})
-        user_id = memory.get("user_id")
-        agent_id = memory.get("agent_id")
-        if not all(isinstance(value, str) and value.strip() for value in (user_id, agent_id)):
-            raise ValueError("Memory user_id and agent_id must be configured")
-        result = {"user_id": cast(str, user_id).strip(), "agent_id": cast(str, agent_id).strip(), "run_id": "global"}
-        if workspace_path is not None:
-            path = Path(workspace_path).expanduser()
-            if not path.is_absolute():
-                raise ValueError("Workspace path must be absolute")
-            identity = SessionIdentity.create(path)
-            result.update(workspace_path=str(identity.workspace_path),
-                          run_id=f"workspace:{identity.workspace_key}")
-        return result
-
     def validate_session_instructions(self, instructions: str | None) -> None:
         config = PromptConfig.model_validate(self._config_loader().runtime.plugin_config.get("prompt", {}))
         validate_instructions(instructions, max_tokens=config.max_section_tokens)
@@ -183,9 +182,13 @@ class SessionApi:
         *,
         load_runtime: bool = True,
         instructions: str | None = None,
+        channel_id: str | None = None,
+        channel_locked: bool = False,
     ) -> str:
         self._require_accepting()
         self.validate_session_instructions(instructions)
+        if channel_id is not None and not channel_locked:
+            await self._validate_channel(channel_id)
         identity = SessionIdentity.create(workspace_path, session_id or uuid4().hex)
         if self._entries.get(_key(identity)) is None and await self._store().session_exists(
             identity, include_deleted=True
@@ -202,7 +205,8 @@ class SessionApi:
                 "loading", "ready", "running", "unloading"
             }:
                 raise SessionAlreadyExistsError(identity.session_id)
-            await self._store().create_session(identity, instructions=instructions)
+            await self._store().create_session(identity, instructions=instructions,
+                                               channel_id=channel_id, channel_locked=channel_locked)
             if not load_runtime:
                 return identity.session_id
             task = self._begin_load_locked(entry)
@@ -218,14 +222,17 @@ class SessionApi:
         submission_id: str,
         resources: tuple[ResourceRef, ...] = (),
         display_text: str | None = None,
+        request_options: dict[str, object] | None = None,
     ) -> InputAccepted:
         self._require_accepting()
         if not submission_id.strip():
             raise ValueError("submission_id cannot be empty")
+        request_options = dict(UserInputEvent(prompt=prompt, request_options=request_options or {}).request_options)
+        validate_search_request_options(request_options)
         identity = SessionIdentity.create(workspace_path, session_id)
         entry = await self._entry(identity)
         fingerprint = _submission_fingerprint(
-            prompt, resources, display_text
+            prompt, resources, display_text, request_options
         )
         while True:
             wait_for: asyncio.Task | None = None
@@ -255,6 +262,7 @@ class SessionApi:
                         prompt,
                         images,
                         task_id=task_id,
+                        **({"request_options": request_options} if request_options else {}),
                     )
                     now = self._clock()
                     entry.last_task_activity_at = now
@@ -278,6 +286,7 @@ class SessionApi:
                                 task_id=accepted.task_id,
                                 type="user.message",
                                 payload={
+                                    "submission_id": submission_id,
                                     "text": (
                                         prompt
                                         if display_text is None
@@ -395,10 +404,37 @@ class SessionApi:
                     )
             return result
 
+    async def request_persona_consolidation(self, workspace_path: str | Path,
+                                           session_id: str) -> PersonaConsolidationRequest:
+        self._require_accepting()
+        return await self.persona_consolidation.request(SessionIdentity.create(workspace_path, session_id))
+
     async def unload_session(
         self, workspace_path: str | Path, session_id: str
     ) -> UnloadResult:
         return await self.reaper.unload_session(workspace_path, session_id)
+
+    async def _validate_channel(self, channel_id: str) -> None:
+        if self._channel_validator is None:
+            raise SessionChannelError('Agent 尚未连接记忆服务。')
+        await self._channel_validator(channel_id)
+
+    async def set_session_channel(
+        self, workspace_path: str | Path, session_id: str, channel_id: str | None, *, channel_locked: bool = False,
+    ) -> None:
+        self._require_accepting()
+        identity = SessionIdentity.create(workspace_path, session_id)
+        if channel_id is not None and not channel_locked:
+            await self._validate_channel(channel_id)
+        entry = await self._entry(identity)
+        async with entry.mutation_lock:
+            self._require_accepting()
+            self._require_not_discarding(entry)
+            self._require_persistence_available(entry)
+            if (entry.load_task or entry.unload_task or self._has_nonterminal_tasks(entry)
+                    or self._has_active_agent_work(entry)):
+                raise SessionChannelError('会话正在执行，请完成后再更换主题。')
+            await self._store().set_channel(identity, channel_id, channel_locked=channel_locked)
 
     async def get_session_status(
         self, workspace_path: str | Path, session_id: str
@@ -408,9 +444,12 @@ class SessionApi:
         if entry is None:
             if not await self._store().session_exists(identity):
                 raise SessionNotFoundError(session_id)
-            return SessionStatus(identity.workspace_key, session_id, "unloaded")
-        self._require_not_discarding(entry)
-        return self._status(entry)
+            status = SessionStatus(identity.workspace_key, session_id, 'unloaded')
+        else:
+            self._require_not_discarding(entry)
+            status = self._status(entry)
+        channel_id, locked = await self._store().get_channel(identity)
+        return replace(status, channel_id=channel_id, channel_locked=locked)
 
     async def list_session_statuses(
         self, workspace_path: str | Path
@@ -466,6 +505,18 @@ class SessionApi:
             self._require_accepting()
             return await store.save_title(identity, title)
 
+    async def rename_session(
+        self, workspace_path: str | Path, session_id: str, title: str
+    ) -> str:
+        self._require_accepting()
+        title = " ".join(title.split())
+        if not title or len(title) > 80:
+            raise ValueError("Session title must contain 1 to 80 characters")
+        identity = SessionIdentity.create(workspace_path, session_id)
+        entry = await self._entry(identity)
+        async with entry.title_lock:
+            return await self._store().save_title(identity, title, overwrite=True)
+
     async def discard_empty_session(
         self, workspace_path: str | Path, session_id: str
     ) -> DiscardSessionResult:
@@ -507,6 +558,7 @@ class SessionApi:
         if not self._started:
             return
         self._stopping = True
+        await self.persona_consolidation.aclose()
         cleanup = self._cleanup_task
         self._cleanup_task = None
         if cleanup is not None:

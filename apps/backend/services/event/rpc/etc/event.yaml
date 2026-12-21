@@ -1,0 +1,24 @@
+Name: icarus.backend.event
+ListenOn: 127.0.0.1:18091
+Health: true
+Timeout: 5000
+Middlewares:
+  StatConf:
+    IgnoreContentMethods: [/event.Event/ReportEvent, /event.Event/ReportResult]
+ServiceManageRPC:
+  Endpoints: [127.0.0.1:18089]
+  NonBlock: true
+  Middlewares:
+    Duration: false
+Queue:
+  URL: nats://127.0.0.1:24222
+  Stream: ICARUS_EVENT
+  Subject: icarus.event.incoming
+  Consumer: event_dispatcher
+  UrgentSubject: icarus.event.urgent
+  UrgentConsumer: event_dispatcher_urgent
+  MaxAttempts: 5
+  RetryDelay: 10s
+DevServer:
+  Enabled: false
+PostgresDSN: host=127.0.0.1 port=25432 dbname=icarus_backend user=icarus_admin sslmode=disable

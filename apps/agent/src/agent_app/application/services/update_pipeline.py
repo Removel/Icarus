@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 from typing import Any, cast
+from dataclasses import dataclass
+import asyncio
 
 
 from agent_app.application.models.status import SessionLifecycle, TaskStatus
@@ -21,6 +23,11 @@ from agent_app.application.models.session_entry import _SessionEntry
 from agent_app.application.services.common import _safe_error
 
 
+@dataclass(frozen=True)
+class UpdateBarrier:
+    completed: asyncio.Future[None]
+
+
 class UpdatePipeline:
     def __init__(self, *, begin_unload_locked, clock, entries, has_nonterminal_tasks, lifecycle_update, remember_task, store, update_queue, updates, logger):
         self._begin_unload_locked = begin_unload_locked
@@ -37,9 +44,19 @@ class UpdatePipeline:
     async def _handle_update(self, update: RuntimeUpdate) -> None:
         await self._update_queue.put(update)
 
+    async def flush(self) -> None:
+        completed = asyncio.get_running_loop().create_future()
+        await self._update_queue.put(UpdateBarrier(completed))
+        await completed
+
     async def _update_loop(self) -> None:
         while True:
             update = await self._update_queue.get()
+            if isinstance(update, UpdateBarrier):
+                if not update.completed.done():
+                    update.completed.set_result(None)
+                self._update_queue.task_done()
+                continue
             try:
                 entry = self._entries.get(
                     (update.workspace_key, update.session_id)
@@ -145,6 +162,8 @@ class UpdatePipeline:
                             recorded_update = await self._store().append_update(
                                 entry.identity, update
                             )
+                            if update.type == "task.finished":
+                                self._finish_memory_task(entry, update)
                 elif update.type not in TRANSIENT_UPDATE_TYPES:
                     raise RuntimeError(
                         "RuntimeUpdate belongs to an unknown Session"
@@ -168,7 +187,15 @@ class UpdatePipeline:
                             if status.lifecycle in {"accepted", "running"}
                         )
                     if runtime is not None:
+                        abandon = getattr(runtime, "abandon_memory_task", None)
                         for task_id in task_ids:
+                            if callable(abandon):
+                                try:
+                                    abandon(task_id)
+                                except Exception:
+                                    self.logger.exception(
+                                        "Memory turn cleanup failed"
+                                    )
                             try:
                                 await runtime.cancel_task(
                                     task_id, "persistence_failed"
@@ -187,6 +214,32 @@ class UpdatePipeline:
                             )
             finally:
                 self._update_queue.task_done()
+
+    def _finish_memory_task(
+        self, entry: _SessionEntry, update: RuntimeUpdate
+    ) -> None:
+        """Hand the confirmed final state to this Session only; scheduling never raises."""
+
+        runtime = entry.runtime
+        task_id = update.task_id
+        finish = getattr(runtime, "finish_memory_task", None)
+        if runtime is None or task_id is None or not callable(finish):
+            return
+        status = update.payload.get("status")
+        if not isinstance(status, str):
+            return
+        run_id = update.payload.get("run_id")
+        try:
+            finish(
+                task_id,
+                run_id if isinstance(run_id, str) else None,
+                status,
+            )
+        except Exception:
+            self.logger.exception(
+                "Memory turn handoff failed: session_id=%s",
+                entry.identity.session_id,
+            )
 
     def _apply_task_update(
         self, entry: _SessionEntry, update: RuntimeUpdate

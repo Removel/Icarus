@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Icarus · 折鹤">
+  <title>Icarus · 折鹤</title>
+  <desc>把鸟喙、颈线和远翼折进一张纸。</desc>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .rear { fill: #97979e; }
+      .fold { fill: #626269; }
+      .shade { fill: #a45b70; }
+      .body { fill: #f9edf1; }
+      .front { fill: #e0a8b6; }
+    }
+  </style>
+  <path class="rear" fill="#81858c" d="M40 69V10L83 64L62 82Z"/>
+  <path class="fold" fill="#4b4b51" d="M40 10L64 74H40Z"/>
+  <path class="shade" fill="#724b5a" d="M4 49L22 27L34 43Z"/>
+  <path class="body" fill="#a45b70" d="M22 27L72 71L54 109Z"/>
+  <path class="shade" fill="#724b5a" d="M54 109L64 71L122 57L76 102Z"/>
+  <path class="front" fill="#ecc0cb" d="M41.5 77L122 18L79 88L54 109Z"/>
+  <path class="body" fill="#a45b70" d="M54 109L79 88L122 57L76 102Z"/>
+</svg>

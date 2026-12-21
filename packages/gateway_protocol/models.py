@@ -59,6 +59,8 @@ class SessionSummaryModel(StrictWireModel):
     title: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    channel_id: str | None = None
+    channel_locked: bool = False
 
     @classmethod
     def from_domain(cls, summary: "SessionSummary") -> "SessionSummaryModel":
@@ -68,6 +70,8 @@ class SessionSummaryModel(StrictWireModel):
             title=summary.title,
             created_at=summary.created_at,
             updated_at=summary.updated_at,
+            channel_id=summary.channel_id,
+            channel_locked=summary.channel_locked,
         )
 
 

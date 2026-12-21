@@ -14,15 +14,24 @@ export function navigate(hash: string, replace = false) {
     const index = window.history.state?.[indexKey] ?? 0;
     const state = { ...window.history.state, [indexKey]: replace ? index : index + 1 };
     if (replace) window.history.replaceState(state, '', hash);
-    else window.history.pushState(state, '', hash);
+    else window.history.pushState({ ...state, icarusPreviousHash: window.location.hash }, '', hash);
     window.dispatchEvent(new HashChangeEvent('hashchange'));
   });
+}
+
+// Close a routed drawer without adding a duplicate list entry. Direct links
+// have no in-app parent to return to, so stay in the current document.
+export function returnToList(hash: string) {
+  if (window.history.state?.icarusPreviousHash === hash) window.history.back();
+  else navigate(hash, true);
 }
 
 export function useHashLocation() {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {
     let currentHash = window.location.hash;
+    // A lazy initial render may finish after the browser has changed its hash.
+    setHash(currentHash);
     let currentIndex = window.history.state?.[indexKey] ?? 0;
     window.history.replaceState({ ...window.history.state, [indexKey]: currentIndex }, '');
     const sync = () => {

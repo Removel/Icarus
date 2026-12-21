@@ -1,7 +1,0 @@
-**/node_modules
-**/dist
-**/.venv
-test-results
-.env*
-docs
-test

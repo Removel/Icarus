@@ -1,0 +1,14 @@
+Name: icarus.backend.servicemanage
+ListenOn: 127.0.0.1:18089
+Health: true
+MethodTimeouts:
+  - FullMethod: /servicemanage.ServiceManage/CallTool
+    Timeout: 30s
+Middlewares:
+  StatConf:
+    IgnoreContentMethods: [/servicemanage.ServiceManage/CallTool]
+DevServer:
+  Enabled: false
+PostgresDSN: host=127.0.0.1 port=25432 dbname=icarus_backend user=icarus_admin sslmode=disable
+RedisAddr: 127.0.0.1:6379
+StatusTTL: 90s

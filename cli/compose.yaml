@@ -1,0 +1,51 @@
+x-health: &health
+  interval: 2s
+  timeout: 3s
+  retries: 30
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: icarus_admin
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    ports: ["127.0.0.1:${POSTGRES_PORT}:5432"]
+    volumes: ["${DATA_DIR}/postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      <<: *health
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, icarus_admin, -d, postgres]
+
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
+    command: [sh, -ec, 'exec redis-server --requirepass "$$REDISCLI_AUTH" --save "" --appendonly no']
+    ports: ["127.0.0.1:${REDIS_PORT}:6379"]
+    volumes: ["${DATA_DIR}/redis:/data"]
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, 'redis-cli ping | grep -q PONG']
+
+  nats:
+    image: nats:2.12-alpine
+    command: [-js, -sd, /data, -m, '8222']
+    ports: ["127.0.0.1:${NATS_PORT}:4222", "127.0.0.1:${NATS_MONITOR_PORT}:8222"]
+    volumes: ["${DATA_DIR}/nats:/data"]
+    healthcheck:
+      <<: *health
+      test: [CMD, wget, -qO-, 'http://127.0.0.1:8222/healthz?js-enabled-only=true']
+
+  falkordb:
+    image: falkordb/falkordb:v4.22.1
+    environment:
+      BROWSER: '0'
+      REDISCLI_AUTH: ${FALKORDB_PASSWORD:?}
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - exec redis-server --requirepass "$$REDISCLI_AUTH" --dir /var/lib/falkordb/data --appendonly yes --loadmodule /var/lib/falkordb/bin/falkordb.so
+    ports: ["127.0.0.1:${FALKORDB_PORT}:6379"]
+    volumes: ["${DATA_DIR}/falkordb:/var/lib/falkordb/data"]
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, 'redis-cli ping | grep -q PONG']

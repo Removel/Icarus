@@ -4,6 +4,40 @@ All notable changes to Icarus are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses semantic versioning. The first public source release is `v0.1.0`.
 
+## [0.2.0] - 2026-12-21
+
+Icarus now ships as a single-host Linux package. Conversations can share a topic's memory, and external services can report events or offer tools to the Agent.
+
+### Breaking changes
+
+**Deploy v0.2.0 in a new directory.** The v0.1.0 configuration and storage layout are not compatible with this release.
+
+1. In the v0.1.0 checkout, run `./bin/icarus stop`. Back up your configuration, data directories and database volumes.
+2. Extract the new package into an empty directory. Fill in the supplied `.env` and use the new `icarus.toml` to select a separate data directory. Do not copy either configuration file from v0.1.0.
+3. Run `./icarus init`, `./icarus start` and `./icarus status`. Initialization does not import data from the old Mem0, OpenKB or rela-mem stores. Keep the backups for migration or rollback.
+
+### Added
+
+- Browse a topic's memory graph in the WebUI, follow relationships, read source documents and edit knowledge with a Markdown preview.
+- Register services and devices in the WebUI, monitor their heartbeats and follow reported events from delivery to the Agent's response.
+- Discover, search and invoke tools from authorized services within an Agent session. The [Go SDK](sdk/go/service/) and [service template](templates/service-go/usage.md) are available in the source distribution.
+- Install without Go or pnpm using the Linux x86-64 package for CPython 3.12. The host needs Python with `venv`, Node.js 22.12+, Git and Docker Compose v2. Provide your own chat model and embedding endpoints.
+
+### Changed
+
+- `icarus-mem` unifies memories, entities, relationships, rules and knowledge. Sessions linked to the same topic can recall shared context.
+- Backend handles service registration, access control and event delivery. The WebUI shows execution progress separately from the final answer.
+- The CLI runs Backend, `icarus-mem`, Agent and WebUI on the host. Docker Compose runs only PostgreSQL with pgvector, Redis, NATS JetStream and FalkorDB. The TUI remains available from source.
+
+### Removed
+
+- The standalone Gateway, Mem0, OpenKB and rela-mem applications and the old component registry in `icarus.toml`.
+
+### Fixed
+
+- If the first `init` stops after starting PostgreSQL, `./icarus status` reports the incomplete setup and `./icarus stop` can stop the instance's middleware without deleting data or credentials.
+- The WebUI now keeps chat scrolling and copy feedback in sync. The TUI stays responsive during streaming and no longer crashes when a selected disclosure header is detached.
+
 ## [0.1.0] - 2026-10-19
 
 First public source release. Icarus is a single-user developer preview for local or private-network deployment.

@@ -59,7 +59,7 @@ class PluginAssembly:
         *,
         plugin_dirs: tuple[str | Path, ...],
         builtin_package: str | None,
-        required_plugin_ids: frozenset[str],
+        required_plugin_ids: frozenset[str], # 这里控制的是"这些插件缺失或启动失败时，整个会话是否要报错", 实际上所有通过依赖检查的插件都会加载
         plugin_configs: Mapping[str, Mapping[str, object]],
         plugin_manager: PluginManager,
         tool_registry: ToolRegistry,

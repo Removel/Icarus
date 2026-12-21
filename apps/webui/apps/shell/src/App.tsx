@@ -1,106 +1,256 @@
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Brain,
-  BookOpen,
-  NotebookText,
-  MessageSquare,
-  FileText,
-  Network,
-  ShieldCheck,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Sun,
-  Moon,
-  Monitor,
-  Check,
-  ChevronRight,
+  FolderOpen,
+  MessagesSquare,
+  PanelLeft,
+  Puzzle,
+  Radio,
+  Search,
+  Settings,
+  SquarePen,
 } from 'lucide-react';
 import {
   BrandMark,
-  Button,
-  Dropdown,
-  Layout,
   LoadingIndicator,
   navigate,
   transitionLayout,
   useHashLocation,
+  useNarrowLayout,
+  WorkspaceLink,
 } from '@icarus/ui';
-import { useTheme, type Theme } from './theme';
-import MemoryApp from '@icarus/memory-app';
-import KnowledgeApp from '@icarus/knowledge-app';
-const ChatApp = lazy(() => import('@icarus/chat-app'));
+import { accountChanged } from '@icarus/ui/gateway';
+import { memoryLinks, memoryPaths, memoryRoot, memorySection } from '@icarus/memory-app/navigation';
+import {
+  readMemories,
+  readMemoryDetail,
+  request,
+  unifiedRequest,
+  writeMemory,
+} from './unifiedClient';
+import { useTheme } from './theme';
+import GlobalPanel from './GlobalPanel';
+import AccountMenu from './AccountMenu';
+import Activity, { activityLinks } from './activity/Activity';
 
-const routes = [
-  { id: 'memory', label: '记忆', english: 'Memory', icon: Brain },
-  { id: 'knowledge', label: '知识库', english: 'Knowledge', icon: BookOpen },
-  { id: 'chat', label: '对话', english: 'Chat', icon: MessageSquare },
-];
+const ChatApp = lazy(() => import('@icarus/chat-app'));
+const ServiceMemories = lazy(() => import('@icarus/memory-app/unified'));
+const primary = [
+  ['chat', '会话', MessagesSquare],
+  ['memories', '记忆', Brain],
+  ['activity', '观测与交互', Radio],
+] as const;
+const serviceMemories = memoryRoot;
+const legacyMemoryPaths: Record<string, string> = {
+  memory: serviceMemories,
+  knowledge: `${serviceMemories}?kind=knowledge`,
+  people: `${serviceMemories}?view=person`,
+};
+const memoryAcceptance = import.meta.env.VITE_ICARUS_MEMORY_ACCEPTANCE === '1';
+const defaultRoute = memoryAcceptance ? 'memories' : 'chat';
+const initial = {
+  chat: '#/chat',
+  memories: serviceMemories,
+  activity: activityLinks[0].href,
+};
+const tools = [
+  ['技能与扩展', Puzzle],
+  ['设置', Settings],
+] as const;
+const previousMemoryPaths: Record<string, string> = {
+  '#/memories/graph': `${serviceMemories}/graph`,
+  '#/memories/topics': `${serviceMemories}/topics`,
+  '#/memories/person': `${serviceMemories}?view=person`,
+  '#/memories/object': `${serviceMemories}?view=thing`,
+  '#/memories/timeline': `${serviceMemories}?view=timeline`,
+  '#/memories/archive': `${serviceMemories}?status=archived`,
+  '#/memories/event': `${serviceMemories}?kind=event`,
+  '#/memories/rule': `${serviceMemories}?kind=rule`,
+  '#/memories/knowledge': `${serviceMemories}?kind=knowledge`,
+};
 
 export default function App() {
   const [theme, setTheme] = useTheme();
-  const themeOptions = [
-    { value: 'light', label: '浅色', icon: Sun },
-    { value: 'dark', label: '深色', icon: Moon },
-    { value: 'system', label: '跟随系统', icon: Monitor },
-  ] as const;
-  const currentTheme = themeOptions.find((item) => item.value === theme)!;
   const hash = useHashLocation();
-  const route = hash.split('?')[0].split('/')[1] || 'memory';
-  const lastPaths = useRef<Record<string, string>>({
-    memory: '#/memory/all',
-    knowledge: '#/knowledge/sources',
-    chat: '#/chat',
-  });
-  const [chatOpened, setChatOpened] = useState(false);
+  const path = hash.split('?')[0];
+  const requested = path.split('/')[1];
+  const redirected = Object.hasOwn(legacyMemoryPaths, requested)
+    ? legacyMemoryPaths[requested]
+    : undefined;
+  const route = redirected
+    ? 'memories'
+    : Object.hasOwn(initial, requested)
+      ? (requested as keyof typeof initial)
+      : defaultRoute;
+  const chatSide = route === 'chat';
+  const paths = useRef<Record<keyof typeof initial, string>>({ ...initial }).current;
+  const visited = useRef(new Set<string>()).current;
+  visited.add(route);
+  let nextHash = hash;
+  if (route !== requested) nextHash = redirected ?? initial[route];
+  else if (route === 'memories' && !memoryPaths.includes(path))
+    nextHash = previousMemoryPaths[path] ?? serviceMemories;
+  else if (route === 'activity') {
+    const activityPage = activityLinks.find(({ href }) => href === path);
+    if (!activityPage) nextHash = initial.activity;
+    else {
+      const params = new URLSearchParams(hash.split('?')[1]);
+      const keys = path === initial.activity ? ['id', 'source'] : ['id'];
+      for (const key of [...params.keys()]) if (!keys.includes(key)) params.delete(key);
+      nextHash = params.size ? `${path}?${params}` : path;
+    }
+  }
+  paths[route] = nextHash;
+  const narrow = useNarrowLayout();
+  const [expanded, setExpanded] = useState(true);
+  const [drawer, setDrawer] = useState(false);
+  const open = narrow ? drawer : expanded;
+  const toggle = useRef<HTMLButtonElement>(null);
+  const chatActions = useRef<{
+    newChat: () => void;
+    search: () => void;
+    topics: () => void;
+  } | null>(null);
+  const [panel, setPanel] = useState<(typeof tools)[number][0] | null>(null);
+  const [accountRevision, setAccountRevision] = useState(0);
   useEffect(() => {
-    if (route === 'chat') setChatOpened(true);
-  }, [route]);
-  const knowledgeParams = new URLSearchParams(
-    (route === 'knowledge' ? hash : lastPaths.current.knowledge).split('?')[1],
+    const refresh = () => setAccountRevision((n) => n + 1);
+    window.addEventListener(accountChanged, refresh);
+    return () => window.removeEventListener(accountChanged, refresh);
+  }, []);
+  const close = () => setDrawer(false);
+  const goHome = () => {
+    close();
+    if (route === 'chat') {
+      chatActions.current?.newChat();
+    } else {
+      navigate('#/chat');
+    }
+  };
+  const show = (next: typeof panel) => {
+    close();
+    setPanel(next);
+  };
+  const changeSidebar = (value: boolean) => {
+    if (narrow) {
+      setDrawer(value);
+      if (!value) requestAnimationFrame(() => toggle.current?.focus());
+    } else transitionLayout(() => setExpanded(value), false);
+  };
+  useEffect(() => {
+    if (nextHash !== hash) navigate(nextHash, true);
+    document.title = `Icarus · ${primary.find(([key]) => key === route)?.[1]}`;
+  }, [hash, nextHash, route]);
+  useEffect(() => {
+    if (route !== 'chat' || nextHash !== hash) return;
+    const workspace = new URLSearchParams(hash.split('?')[1]).get('workspace');
+    const mounted = workspace?.match(/^\/mnt\/([a-z])\/(.+)$/i);
+    if (workspace && !mounted) return;
+    const controller = new AbortController();
+    const read = async () => {
+      try {
+        const session = await unifiedRequest('session', controller.signal);
+        if (controller.signal.aborted || !session || !('workspace' in session)) return;
+        const configured = session.workspace;
+        if (
+          !configured ||
+          (mounted &&
+            `${mounted[1]}:/${mounted[2]}`.toLowerCase() !==
+              configured.replaceAll('\\', '/').replace(/\/$/, '').toLowerCase())
+        )
+          return;
+        navigate('#/chat?' + new URLSearchParams({ workspace: configured }), true);
+      } catch {
+        // The workspace picker is still available when the backend is unreachable.
+      }
+    };
+    void read();
+    window.addEventListener(accountChanged, read);
+    return () => {
+      controller.abort();
+      window.removeEventListener(accountChanged, read);
+    };
+  }, [hash, nextHash, route]);
+  useEffect(() => {
+    setDrawer(false);
+  }, [route, narrow]);
+  useEffect(() => {
+    setPanel(null);
+  }, [hash]);
+  const footer = (
+    <footer className="a-tools">
+      {tools.map(([title, Icon]) => (
+        <button key={title} title={title} aria-label={title} onClick={() => show(title)}>
+          <Icon size={18} />
+          <span>{title}</span>
+        </button>
+      ))}
+    </footer>
   );
-  const knowledgeSection =
-    (knowledgeParams.get('origin') ?? hash).split('?')[0].split('/')[2] || 'sources';
-  const knowledgeLinks = [
-    { id: 'sources', label: '原始资料', icon: FileText },
-    { id: 'pages', label: '知识页面', icon: NotebookText },
-    { id: 'graph', label: '文档关联', icon: Network },
-    { id: 'quality', label: '质量检查', icon: ShieldCheck },
-  ];
-  function knowledgePath(section: string) {
-    const params = new URLSearchParams();
-    for (const key of ['base']) {
-      const value = knowledgeParams.get(key);
-      if (value) params.set(key, value);
-    }
-    return '#/knowledge/' + section + (params.size ? '?' + params : '');
-  }
-  const [collapsed, setCollapsed] = useState(false);
-  const [knowledgeExpanded, setKnowledgeExpanded] = useState(true);
-
-  useEffect(() => {
-    if (!routes.some((item) => item.id === route)) {
-      navigate('#/memory/all', true);
-      return;
-    }
-    if (hash) lastPaths.current[route] = hash;
-    document.title = `Icarus · ${routes.find((item) => item.id === route)?.label}`;
-  }, [hash, route]);
-
-  function followLink(event: MouseEvent<HTMLAnchorElement>) {
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.altKey
-    )
-      return;
-    event.preventDefault();
-    navigate(event.currentTarget.hash);
-  }
+  const sidebarLabel = chatSide
+    ? open
+      ? '收起会话列表'
+      : narrow
+        ? '打开会话列表'
+        : '展开会话列表'
+    : open
+      ? '收起侧栏'
+      : '展开侧栏';
+  const selectedMemorySection = memorySection(paths.memories).key;
+  const railNav = chatSide ? (
+    <div className="a-rail-nav" role="group" aria-label="会话快捷操作">
+      <button
+        type="button"
+        className="a-rail-primary"
+        title="新建会话"
+        aria-label="新建会话"
+        onClick={() => chatActions.current?.newChat()}
+      >
+        <SquarePen size={18} />
+      </button>
+      <button
+        type="button"
+        title="搜索会话"
+        aria-label="搜索会话"
+        onClick={() => chatActions.current?.search()}
+      >
+        <Search size={18} />
+      </button>
+      <button
+        type="button"
+        title="按主题浏览"
+        aria-label="按主题浏览"
+        onClick={() => chatActions.current?.topics()}
+      >
+        <FolderOpen size={18} />
+      </button>
+    </div>
+  ) : route === 'memories' ? (
+    <div className="a-rail-nav" role="group" aria-label="记忆快捷导航">
+      {memoryLinks.map(({ href, key, name, icon: Icon }) => (
+        <WorkspaceLink key={href} href={href} current={selectedMemorySection === key} title={name}>
+          <Icon size={18} />
+        </WorkspaceLink>
+      ))}
+    </div>
+  ) : (
+    <div className="a-rail-nav" role="group" aria-label="观测与交互快捷导航">
+      {activityLinks.map(({ href, name, icon: Icon }) => (
+        <WorkspaceLink
+          key={href}
+          href={href}
+          current={paths.activity.split('?')[0] === href}
+          title={name}
+        >
+          <Icon size={18} />
+        </WorkspaceLink>
+      ))}
+    </div>
+  );
+  const workspace = { footer, close, open };
+  const loading = <LoadingIndicator label="正在加载工作台" />;
   return (
-    <Layout className={`app-layout${collapsed ? ' is-collapsed' : ''}`}>
+    <div className="app-layout a-shell" data-compact={(!narrow && !open) || undefined}>
       <a
         className="skip-link"
         href="#main-content"
@@ -111,156 +261,92 @@ export default function App() {
       >
         跳转到主内容
       </a>
-      <Layout.Header className="app-header" {...{ role: 'banner' }}>
-        <a
-          className="brand"
-          href={lastPaths.current.memory}
-          onClick={followLink}
-          aria-label="Icarus 首页"
-        >
-          <BrandMark size={28} />
-          <span>Icarus</span>
-        </a>
-        <div className="workspace-location">
-          <span>工作台</span>
-          <span aria-hidden="true">/</span>
-          <strong>{routes.find((item) => item.id === route)?.label}</strong>
+      <header
+        className="a-header"
+        inert={narrow && open && chatSide}
+        aria-hidden={narrow && open && chatSide}
+      >
+        <div className="a-brand">
+          <button
+            type="button"
+            className="brand a-brand-home"
+            title="回到新会话"
+            aria-label="Icarus，回到新会话"
+            onClick={goHome}
+          >
+            <BrandMark size={34} />
+            <img className="icarus-wordmark" src="/icarus-wordmark.svg" alt="Icarus" />
+          </button>
+          <span className="a-brand-sep" aria-hidden />
+          <button
+            ref={toggle}
+            aria-label={sidebarLabel}
+            aria-expanded={open}
+            title={sidebarLabel}
+            onClick={() => changeSidebar(!open)}
+          >
+            <PanelLeft size={18} />
+          </button>
         </div>
-        <Dropdown
-          trigger="click"
-          position="bottomRight"
-          render={
-            <Dropdown.Menu>
-              {themeOptions.map((item) => (
-                <Dropdown.Item key={item.value} onClick={() => setTheme(item.value as Theme)}>
-                  <item.icon size={16} />
-                  <span>{item.label}</span>
-                  {theme === item.value && <Check size={14} aria-label="当前主题" />}
-                </Dropdown.Item>
-              ))}
-            </Dropdown.Menu>
-          }
-        >
-          <Button
-            className="theme-switch"
-            theme="borderless"
-            type="tertiary"
-            icon={<currentTheme.icon size={17} />}
-            aria-label={`切换主题，当前${currentTheme.label}`}
-            title={`主题：${currentTheme.label}`}
-          >
-            <span>{currentTheme.label}</span>
-          </Button>
-        </Dropdown>
-      </Layout.Header>
-      <Layout className="workspace-layout" hasSider>
-        <Layout.Sider className="app-sidebar" role="complementary" aria-label="Icarus 导航">
-          <nav id="app-navigation" aria-label="应用导航">
-            {routes.map((item) => (
-              <div key={item.id} className={`nav-group nav-group-${item.id}`}>
-                <div className="nav-group-heading">
-                  <a
-                    className={`nav-link ${route === item.id ? (item.id === 'knowledge' ? 'is-parent-active' : 'active') : ''}`}
-                    href={lastPaths.current[item.id]}
-                    onClick={followLink}
-                    aria-current={route === item.id && item.id !== 'knowledge' ? 'page' : undefined}
-                    aria-label={item.label}
-                    title={item.label}
-                  >
-                    <item.icon size={18} strokeWidth={1.5} />
-                    <span>{item.label}</span>
-                  </a>
-                  {item.id === 'knowledge' && (
-                    <button
-                      type="button"
-                      className="nav-toggle"
-                      onClick={() => setKnowledgeExpanded((value) => !value)}
-                      aria-label={knowledgeExpanded ? '收起知识库分类' : '展开知识库分类'}
-                      aria-expanded={knowledgeExpanded}
-                      aria-controls="knowledge-navigation"
-                      title={knowledgeExpanded ? '收起知识库分类' : '展开知识库分类'}
-                    >
-                      <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-                {item.id === 'knowledge' && (
-                  <nav
-                    id="knowledge-navigation"
-                    className={`knowledge-subnav${knowledgeExpanded ? '' : ' is-closed'}`}
-                    aria-label="知识库分类"
-                  >
-                    {knowledgeLinks.map((child) => (
-                      <a
-                        key={child.id}
-                        className={`nav-link nav-child ${route === 'knowledge' && knowledgeSection === child.id ? 'active' : ''}`}
-                        href={knowledgePath(child.id)}
-                        onClick={followLink}
-                        title={`知识库 › ${child.label}`}
-                        aria-label={child.label}
-                        aria-current={
-                          route === 'knowledge' && knowledgeSection === child.id
-                            ? 'page'
-                            : undefined
-                        }
-                      >
-                        <child.icon size={18} strokeWidth={1.5} />
-                        <span>{child.label}</span>
-                      </a>
-                    ))}
-                  </nav>
-                )}
-              </div>
-            ))}
-          </nav>
-          <div className="sidebar-footer">
-            <Button
-              theme="borderless"
-              type="tertiary"
-              icon={collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
-              onClick={() => transitionLayout(() => setCollapsed((value) => !value), false)}
-              aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
-              aria-expanded={!collapsed}
-              aria-controls="app-navigation"
-            >
-              <span>{collapsed ? '展开侧边栏' : '收起侧边栏'}</span>
-            </Button>
+        <nav aria-label="主导航">
+          {primary.map(([key, label, Icon]) => (
+            <WorkspaceLink key={key} href={paths[key]} current={route === key} onFollow={close}>
+              <Icon size={18} />
+              {label}
+            </WorkspaceLink>
+          ))}
+        </nav>
+        <AccountMenu key={hash} />
+      </header>
+      <main className="shell-main" id="main-content" tabIndex={-1}>
+        {!narrow && (
+          <div className="a-rail" data-visible={!open || undefined} inert={open} aria-hidden={open}>
+            {railNav}
+            {footer}
           </div>
-        </Layout.Sider>
-        <Layout.Content className="workspace-content" {...{ role: 'presentation' }}>
-          <main
-            className={`shell-main${route === 'chat' ? ' is-chat' : ''}`}
-            id="main-content"
-            tabIndex={-1}
-          >
-            <div hidden={route !== 'memory'}>
-              <MemoryApp
-                workspace={
-                  new URLSearchParams(lastPaths.current.chat.split('?')[1]).get('workspace') ?? ''
-                }
-                active={route === 'memory'}
-                hash={route === 'memory' ? hash : lastPaths.current.memory}
+        )}
+        <div hidden={!chatSide} className="chat-workspace">
+          {(chatSide || visited.has('chat') || panel === '设置') && (
+            <Suspense fallback={loading}>
+              <ChatApp
+                requestEvent={request}
+                hash={paths.chat}
+                active={route === 'chat'}
+                theme={theme}
+                onThemeChange={setTheme}
+                sidebarOpen={chatSide && open}
+                setSidebarOpen={changeSidebar}
+                footer={footer}
+                settingsOpen={panel === '设置'}
+                setSettingsOpen={(value) => show(value ? '设置' : null)}
+                readTopics={readMemoryDetail}
+                manageTopics={() => navigate(`${serviceMemories}/topics`)}
+                actionsRef={chatActions}
               />
-            </div>
-            <div hidden={route !== 'knowledge'}>
-              <KnowledgeApp
-                active={route === 'knowledge'}
-                hash={route === 'knowledge' ? hash : lastPaths.current.knowledge}
+            </Suspense>
+          )}
+        </div>
+        {route === 'memories' && (
+          <div className="a-workspace">
+            <Suspense fallback={loading}>
+              <ServiceMemories
+                {...workspace}
+                hash={paths.memories}
+                read={readMemories}
+                readDetail={readMemoryDetail}
+                write={writeMemory}
+                key={accountRevision}
               />
-            </div>
-            {chatOpened && (
-              <div hidden={route !== 'chat'}>
-                <Suspense fallback={<LoadingIndicator label="正在加载对话" />}>
-                  <ChatApp
-                    active={route === 'chat'}
-                    hash={route === 'chat' ? hash : lastPaths.current.chat}
-                  />
-                </Suspense>
-              </div>
-            )}
-          </main>
-        </Layout.Content>
-      </Layout>
-    </Layout>
+            </Suspense>
+          </div>
+        )}
+        {route === 'activity' && (
+          <div className="a-workspace">
+            <Activity {...workspace} hash={paths.activity} />
+          </div>
+        )}
+      </main>
+      {panel === '技能与扩展' && <GlobalPanel close={() => show(null)} />}
+    </div>
   );
 }

@@ -1,0 +1,5 @@
+.env
+config.yaml
+/go.work
+/go.work.sum
+/my-service

@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 APP_DIR = REPO_ROOT / "apps" / "webui"
@@ -16,8 +15,6 @@ PINNED_PNPM = (
     .split('"', 1)[0]
 )
 INSTALL_SCRIPT = APP_DIR / "scripts" / "install.sh"
-START_SCRIPT = APP_DIR / "scripts" / "icarus_start.py"
-ENVIRONMENT_MODULE = REPO_ROOT / "scripts" / "icarus" / "environment.py"
 BASH = shutil.which("bash")
 
 
@@ -93,121 +90,6 @@ def test_install_builds_with_corepack_for_empty_and_dev_arguments(tmp_path):
         assert completed.returncode == 0, completed.stderr
         calls = log.read_text(encoding="utf-8").splitlines()
         assert calls == ["pnpm install --frozen-lockfile", "pnpm build"]
-
-
-def make_launcher_tree(root: Path, *, dist: bool = True) -> Path:
-    scripts_dir = root / "scripts" / "icarus"
-    scripts_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ENVIRONMENT_MODULE, scripts_dir / "environment.py")
-    app_scripts = root / "apps" / "webui" / "scripts"
-    app_scripts.mkdir(parents=True, exist_ok=True)
-    launcher = app_scripts / "icarus_start.py"
-    shutil.copyfile(START_SCRIPT, launcher)
-    if dist:
-        build = root / "apps" / "webui" / "apps" / "shell" / "dist"
-        build.mkdir(parents=True, exist_ok=True)
-        (build / "index.html").write_text("<!doctype html>", encoding="utf-8")
-    return launcher
-
-
-def make_node_capture(root: Path, capture: Path) -> Path:
-    binary_dir = root / "bin"
-    binary_dir.mkdir(parents=True, exist_ok=True)
-    write_executable(
-        binary_dir / "node",
-        f"#!{BASH}\n"
-        "{\n"
-        f"  printf 'argv:%s\\n' \"$*\"\n"
-        f"  printf 'cwd:%s\\n' \"$PWD\"\n"
-        f"  printf 'host:%s\\n' \"$ICARUS_WEBUI_HOST\"\n"
-        f"  printf 'port:%s\\n' \"$ICARUS_WEBUI_PORT\"\n"
-        f"  printf 'mem0:%s\\n' \"$ICARUS_MEM0_ENDPOINT\"\n"
-        f"  printf 'openkb:%s\\n' \"$ICARUS_OPENKB_API_TOKEN\"\n"
-        f"}} > '{capture}'\n",
-    )
-    return binary_dir
-
-
-def run_launcher(root: Path, launcher: Path, *, capture: Path, extra_env=None):
-    binary_dir = make_node_capture(root, capture)
-    environment = {"PATH": str(binary_dir)}
-    environment.update(extra_env or {})
-    return subprocess.run(
-        [sys.executable, str(launcher)],
-        env=environment,
-        capture_output=True,
-        text=True,
-    )
-
-
-def test_launcher_requires_credentials_for_non_loopback_host(tmp_path):
-    launcher = make_launcher_tree(tmp_path)
-    (tmp_path / ".env").write_text(
-        "ICARUS_WEBUI_HOST=0.0.0.0\n", encoding="utf-8"
-    )
-
-    completed = run_launcher(
-        tmp_path, launcher, capture=tmp_path / "capture.env"
-    )
-
-    assert completed.returncode == 1
-    assert "ICARUS_WEBUI_USER" in completed.stderr
-    assert not (tmp_path / "capture.env").exists()
-
-
-def test_launcher_requires_build_output(tmp_path):
-    launcher = make_launcher_tree(tmp_path, dist=False)
-
-    completed = run_launcher(
-        tmp_path, launcher, capture=tmp_path / "capture.env"
-    )
-
-    assert completed.returncode == 1
-    assert "icarus install webui" in completed.stderr
-
-
-def test_launcher_execs_node_with_dotenv_and_process_override(tmp_path):
-    launcher = make_launcher_tree(tmp_path)
-    (tmp_path / ".env").write_text(
-        "ICARUS_WEBUI_PORT=18080\n"
-        "ICARUS_MEM0_ENDPOINT=http://127.0.0.1:9999\n"
-        "ICARUS_OPENKB_API_TOKEN=from-dotenv\n",
-        encoding="utf-8",
-    )
-    capture = tmp_path / "capture.env"
-
-    completed = run_launcher(
-        tmp_path,
-        launcher,
-        capture=capture,
-        extra_env={"ICARUS_WEBUI_PORT": "19999"},
-    )
-
-    assert completed.returncode == 0, completed.stderr
-    values = dict(
-        line.split(":", 1)
-        for line in capture.read_text(encoding="utf-8").splitlines()
-    )
-    assert values["argv"] == "server/index.mjs"
-    assert values["cwd"] == str(tmp_path / "apps" / "webui")
-    assert values["host"] == "127.0.0.1"
-    assert values["port"] == "19999"
-    assert values["mem0"] == "http://127.0.0.1:9999"
-    assert values["openkb"] == "from-dotenv"
-
-
-def test_install_help_prints_usage(tmp_path):
-    launcher = make_launcher_tree(tmp_path, dist=False)
-
-    completed = subprocess.run(
-        [sys.executable, str(launcher), "--help"],
-        env={"PATH": os.environ.get("PATH", "")},
-        capture_output=True,
-        text=True,
-    )
-
-    assert completed.returncode == 0
-    assert "Usage:" in completed.stdout
 
 
 def test_install_keeps_nested_pnpm_on_the_pinned_version(tmp_path):

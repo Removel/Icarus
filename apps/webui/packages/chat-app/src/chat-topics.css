@@ -1,0 +1,90 @@
+.dswui .topic-readonly {
+  padding: 10px 16px 0;
+  font-size: 13px;
+  color: var(--label-secondary);
+}
+.dswui .chat-topic span {
+  max-width: min(11em, 24vw);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.dswui .chat-topics .search-overlay {
+  padding-top: min(13dvh, 100px);
+}
+.dswui .chat-topics .search-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(500px, calc(100vw - 32px));
+  max-height: min(590px, 79dvh);
+  color: var(--label-primary);
+}
+.dswui .chat-topics :is(header, footer) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  flex: none;
+}
+.dswui .chat-topics h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dswui .chat-topics .topic-tip,
+.dswui .chat-topics .topic-error {
+  margin: 0;
+  padding: 0 20px 12px;
+  font-size: 13px;
+  color: var(--label-secondary);
+  line-height: 1.6;
+}
+.dswui .chat-topics .topic-error {
+  color: var(--danger);
+}
+.dswui .chat-topics .search-results {
+  min-height: 0;
+  overscroll-behavior: contain;
+  padding: 4px 8px 12px;
+}
+.dswui .chat-topics .search-result {
+  min-height: 48px;
+  gap: 12px;
+}
+.dswui .chat-topics .search-result svg,
+.dswui .chat-topics .topic-count {
+  color: var(--label-secondary);
+  flex: none;
+}
+.dswui .chat-topics .topic-count {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.dswui .chat-topics .search-result:is([aria-pressed='true'], [aria-current='page']) {
+  background: var(--brand-weak);
+}
+.dswui .chat-topics .search-result:is([aria-pressed='true'], [aria-current='page']) svg,
+.dswui .chat-topics footer > button:first-child {
+  color: var(--brand);
+}
+.dswui .chat-topics footer {
+  justify-content: space-between;
+  border-top: 1px solid var(--border-l1);
+  font-size: 13px;
+  flex-wrap: wrap;
+  padding-block: 10px;
+  min-height: 54px;
+}
+.dswui .chat-topics footer button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+}
+.dswui .chat-topics button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}

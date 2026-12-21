@@ -36,16 +36,6 @@ from agent_app.config import (
 )
 from icarus.core.models.messages import ImagePart, Message, TextPart, Usage
 from icarus.core.runtime_update import RuntimeUpdate
-from agent_app.plugins.memory.mem0_http_adapter import Mem0HttpAdapter
-from agent_app.plugins.memory.models import MemoryRecallResult
-
-
-@pytest.fixture
-def empty_memory_backend(monkeypatch):
-    async def recall(self, query, **kwargs):
-        return MemoryRecallResult((), query)
-
-    monkeypatch.setattr(Mem0HttpAdapter, "arecall", recall)
 
 
 def make_config(data_dir):
@@ -57,12 +47,6 @@ def make_config(data_dir):
         openai_base_url="https://openai.example.com",
         anthropic_base_url="https://anthropic.example.com",
         icarus_data_dir=data_dir,
-        runtime={
-            "plugin_config": {
-                "memory": {"user_id": "test-user", "agent_id": "test-agent"},
-                "knowledge": {"knowledge_base": "test-kb"},
-            }
-        },
         model_settings=ModelSettings(thinking=model, perception=model),
     )
 
@@ -231,6 +215,24 @@ def test_agent_runtime显式unload允许仅剩plugin后台工作(tmp_path):
     result, reasons = asyncio.run(run())
     assert result.status == "unloaded"
     assert reasons == ["manual_unload"]
+
+
+def test_agent_rejects_rebinding_busy_chat(tmp_path):
+    from agent_app.application.errors import SessionChannelError
+
+    async def run():
+        config = make_config(tmp_path / 'data')
+        factory = RuntimeFactory()
+        runtime = AgentRuntime(config_loader=lambda: config, session_factory=factory)
+        await runtime.start()
+        try:
+            session_id = await runtime.create_session(tmp_path, 'busy')
+            factory.created[0].busy = True
+            with pytest.raises(SessionChannelError, match='正在执行'):
+                await runtime.set_session_channel(tmp_path, session_id, None)
+        finally:
+            await runtime.stop()
+    asyncio.run(run())
 
 
 def test_agent_runtime显式unload仍拒绝活动agent_task(tmp_path):
@@ -658,7 +660,7 @@ def test_agent_runtime用户消息落库失败后取消task并锁存session(tmp_
     assert entry.lifecycle == "failed"
 
 
-def test_agent_runtime真实session提交不重入锁且终态回到ready(tmp_path, empty_memory_backend):
+def test_agent_runtime真实session提交不重入锁且终态回到ready(tmp_path):
     async def run():
         config = make_config(tmp_path / "data")
         runtime = AgentRuntime(config_loader=lambda: config)
@@ -717,7 +719,7 @@ def test_agent_runtime真实session提交不重入锁且终态回到ready(tmp_pa
     assert task.lifecycle == "completed"
 
 
-def test_agent_runtime真实session在接受task前导入resource(tmp_path, empty_memory_backend):
+def test_agent_runtime真实session在接受task前导入resource(tmp_path):
     async def run():
         config = make_config(tmp_path / "data")
         incoming = config.icarus_data_dir / "incoming" / "client"
@@ -760,7 +762,7 @@ def test_agent_runtime真实session在接受task前导入resource(tmp_path, empt
     assert assets[0].read_bytes().startswith(b"\x89PNG")
 
 
-def test_agent_runtime持久化公共历史并在终态checkpoint(tmp_path, empty_memory_backend):
+def test_agent_runtime持久化公共历史并在终态checkpoint(tmp_path):
     async def run():
         config = make_config(tmp_path / "data")
         runtime = AgentRuntime(config_loader=lambda: config)
@@ -804,7 +806,8 @@ def test_agent_runtime持久化公共历史并在终态checkpoint(tmp_path, empt
     ]
     assert records[0].task_id == accepted.task_id
     assert records[0].payload["text"] == "visible prompt"
-    assert records[3].payload == {"step": 1, "text": "done"}
+    assert records[0].payload["submission_id"] == "history-submit"
+    assert records[3].payload == {"step": 1, "text": "done", "has_tool_calls": False}
     assert [item.sequence for item in records] == list(range(1, 7))
     assert cursor == 6
     assert "model prompt" in blackboard
@@ -1278,14 +1281,20 @@ def test_session_title_generated_once_and_persisted_without_changing_conversatio
         assert generated == [text]
         after, after_cursor = await runtime.get_session_history(tmp_path, 'title')
         assert before == after and cursor == after_cursor
+        assert await runtime.rename_session(tmp_path, 'title', '  手动\n标题  ') == '手动 标题'
+        assert await runtime.generate_session_title(tmp_path, 'title') == '手动 标题'
+        renamed, renamed_cursor = await runtime.get_session_history(tmp_path, 'title')
+        assert renamed == before and renamed_cursor == cursor
+        with pytest.raises(ValueError):
+            await runtime.rename_session(tmp_path, 'title', ' ')
         await runtime.stop()
         reopened = AgentRuntime(config_loader=lambda: config, session_factory=factory)
         await reopened.start()
         summary = (await reopened.list_session_summaries(tmp_path))[0]
-        assert summary.title == '项目文档整理'
+        assert summary.title == '手动 标题'
         assert summary.first_user_input == '请整理项目文档 并说明使用方法'
         assert summary.created_at <= summary.updated_at
-        assert await reopened.generate_session_title(tmp_path, 'title') == '项目文档整理'
+        assert await reopened.generate_session_title(tmp_path, 'title') == '手动 标题'
         assert generated == [text]
         await reopened.stop()
     asyncio.run(run())

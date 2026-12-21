@@ -9,7 +9,7 @@
     "max_steps": 1024,
     "tool_execution": {
       "default_timeout_seconds": 120.0,
-      "default_output_tokens": 3000
+      "default_output_tokens": 25000
     }
   },
   "runtime": {
@@ -17,18 +17,12 @@
     "plugin_config": {
       "prompt": {
         "max_prompt_tokens": 12288,
-        "max_section_tokens": 8192
+        "max_section_tokens": 8192,
+        "required_contributors": ["persona"]
       },
-      "memory": {
-        "user_id": "removel",
-        "agent_id": "icarus"
-      },
-      "relationship": {
-        "endpoint": "http://127.0.0.1:8767",
-        "timeout_seconds": 10
-      },
-      "knowledge": {
-        "knowledge_base": "icarus-project"
+      "persona": {
+        "evolution_enabled": false,
+        "jev_enabled": false
       }
     },
     "required_plugin_ids": [
@@ -41,9 +35,9 @@
       "blackboard",
       "runtime-update",
       "mcp",
-      "memory",
-      "knowledge",
-      "process"
+      "icarus-mem",
+      "process",
+      "persona"
     ]
   },
   "mcpServers": {

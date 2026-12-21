@@ -1,0 +1,14 @@
+Name: icarus.backend.event.api
+Host: 127.0.0.1
+Port: 18092
+Timeout: 7000
+EventRPC:
+  Endpoints: [127.0.0.1:18091]
+  NonBlock: true
+  Timeout: 6000
+  Middlewares:
+    Duration: false
+DevServer:
+  Enabled: false
+Middlewares:
+  Log: false

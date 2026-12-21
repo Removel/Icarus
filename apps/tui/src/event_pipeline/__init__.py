@@ -2,18 +2,19 @@
 
 from apps.tui.src.event_pipeline.actions import (
     AppendAssistantDelta,
-    AppendThinkingDelta,
     AppendError,
+    AppendThinkingDelta,
     AppendToolStarted,
-    AppendUserMessage,
     AppendUserCorrection,
-    CompleteThinking,
+    AppendUserMessage,
     CompleteAssistantMessage,
+    CompleteThinking,
     FinishTurn,
     SetRuntimeStatus,
     ShowNotification,
     UiAction,
     UpdateToolCompleted,
+    UpdateWebSources,
 )
 from apps.tui.src.event_pipeline.dispatcher import (
     ProjectorRegistry,
@@ -36,6 +37,7 @@ __all__ = [
     "ShowNotification",
     "UiAction",
     "UpdateToolCompleted",
+    "UpdateWebSources",
     "UpdateProjector",
     "create_default_projector_registry",
 ]

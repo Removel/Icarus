@@ -1,0 +1,196 @@
+name: CI quality gates
+run-name: CI ${{ github.event_name }} / ${{ github.ref_name }} / ${{ github.sha }}
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [feature, main]
+  push:
+    branches: [feature, main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      expected: ${{ steps.select.outputs.expected }}
+      go_targets: ${{ steps.select.outputs.go_targets }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - id: select
+        name: Select expected checks from the complete Git diff
+        run: python scripts/ci/changes.py
+
+  syntax:
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.23'
+          cache: false
+      - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+      - run: actionlint
+      - run: python scripts/ci/checks.py compile
+      - run: python scripts/ci/checks.py shell
+      - run: python scripts/ci/checks.py diff
+
+  repository-control:
+    needs: [changes, syntax]
+    if: contains(fromJSON(needs.changes.outputs.expected), 'repository-control')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: python -c "from pathlib import Path; Path('.env').touch()"
+      - run: bash apps/agent/scripts/install.sh --dev
+      - run: make test-cli
+        env:
+          PYTEST_ADDOPTS: --junitxml=test-results/control.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: repository-control-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  agent:
+    needs: [changes, syntax]
+    if: contains(fromJSON(needs.changes.outputs.expected), 'agent')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: '3.12'
+          # Linux installs with pip in apps/agent/.venv and never creates a uv cache.
+          enable-cache: ${{ runner.os == 'Windows' }}
+      - name: Use an empty local configuration for offline tests
+        run: python -c "from pathlib import Path; Path('.env').touch()"
+      - name: Agent memory, runtime and tool regressions
+        if: runner.os == 'Windows'
+        run: >-
+          uv run --no-project --with-editable ./apps/agent --with-requirements apps/agent/requirements-dev.txt
+          python apps/agent/scripts/test-contracts.py
+          -q --junitxml=test-results/agent.xml
+      - name: Agent application suite on Linux
+        if: runner.os == 'Linux'
+        run: |
+          bash apps/agent/scripts/install.sh --dev
+          make test-agent
+        env:
+          PYTEST_ADDOPTS: --junitxml=test-results/agent-full.xml
+      - name: Agent type contracts
+        if: runner.os == 'Linux'
+        run: make typecheck-agent
+      - name: Verify installed Agent wheel and resources
+        if: runner.os == 'Linux'
+        run: make check-package-agent
+      - run: python -m compileall -q apps/agent/src packages
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: agent-${{ matrix.os }}
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  tui:
+    needs: [changes, syntax]
+    if: contains(fromJSON(needs.changes.outputs.expected), 'tui')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: python -c "from pathlib import Path; Path('.env').touch()"
+      - run: bash apps/tui/scripts/install.sh --dev
+      - run: make test-tui
+        env:
+          PYTEST_ADDOPTS: --junitxml=test-results/tui.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: tui-test-results
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  go:
+    needs: [changes, syntax]
+    if: contains(fromJSON(needs.changes.outputs.expected), 'go')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.changes.outputs.go_targets) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: go version
+      - run: make test-${{ matrix.target }}
+
+  webui:
+    needs: [changes, syntax]
+    if: contains(fromJSON(needs.changes.outputs.expected), 'webui')
+    uses: ./.github/workflows/webui.yml
+
+  ci-required:
+    name: ci-required
+    if: always()
+    needs: [changes, syntax, repository-control, agent, tui, go, webui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Require every selected task to succeed
+        env:
+          EXPECTED_TASKS: ${{ needs.changes.outputs.expected }}
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: python scripts/ci/check_results.py

@@ -17,10 +17,10 @@
 本文以当前 Manifest、Factory 和测试生成的冻结运行图为准。
 
 Blackboard 的多 Region 状态板、Region owner、`input / output / state`、只读
-`blackboard_list / blackboard_read` 和完整 Agent Run 历史已经实现。当前标准运行图尚无
-Region owner，因此 Registry 为空，不阻塞普通输入；MemoryPlugin 接入后会注册第一阶段唯一的
-required Region。完整设计见 `apps/agent/docs/spec/2026-08-15-plugin-eventbus-blackboard/arch.md`，Memory Region 接入见
-`apps/agent/docs/spec/2026-09-15-memory-knowledge-plugin/arch.md`。
+`blackboard_list / blackboard_read` 和完整 Agent Run 历史已经实现。`SessionRuntime` 将
+`icarus-mem` 插件声明的 `memory` 区域注册到 Blackboard。详见
+[Blackboard 设计](../2026-08-15-plugin-eventbus-blackboard/arch.md) 和
+[记忆上下文编排](../2026-12-14-memory-context-orchestration/arch.md)。
 
 ## 当前 Runtime 组件
 
