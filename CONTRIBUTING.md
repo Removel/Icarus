@@ -90,10 +90,13 @@ approval, branch, architecture, or data-protection rules.
 
 ## Branches and changes
 
-`feature` is the integration branch. Application branches synchronize from it and merge
-back into it. Split changes by logical feature or application layer, keep implementation
-and tests together, and separate documentation-only changes when practical. Do not mix
-unrelated refactors or experiment artifacts into a feature change.
+Application branches synchronize from `feature` and merge back into it. Prepare releases on
+`feature`, merge directly into `main`, and tag the released commit on `main`. Bring any
+release-only changes back to `feature` before starting the next development cycle.
+
+Split changes by logical feature or application layer, keep implementation and tests together,
+and separate documentation-only changes when practical. Do not mix unrelated refactors or
+experiment artifacts into a feature change.
 
 Create branches, commit, amend, rebase, or push only when explicitly authorized. Run
 relevant verification before an authorized commit. Never overwrite other developers'

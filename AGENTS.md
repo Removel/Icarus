@@ -101,10 +101,9 @@ App-owned build files, dependencies, locks, and environments stay in the applica
 - Before starting application work, synchronize with the intended remote's `feature`; before
   opening a PR, verify that the branch contains that baseline and identify the target remote.
   Do not assume `origin/feature` and `upstream/feature` are the same.
-- `feature` is the development integration branch; `dev` prepares the next release; the production
-  branch holds the deployed release. The current remotes name the production branch `main`
-  (the role also referred to as `master`); verify the actual name instead of creating or renaming it.
-- Promote application work through `feat/<app-name>` -> `feature` -> `dev` -> `main`.
+- Promote application work through `feat/<app-name>` -> `feature` -> `main`. Prepare releases
+  on `feature` and tag the released commit on `main`. Sync any release-only changes back to
+  `feature` before the next development cycle.
   These conventions do not authorize automatic merges or other Git mutations.
 - Split commits by logical feature or architectural layer.
 - Keep implementation and its tests together.

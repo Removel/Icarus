@@ -4,7 +4,7 @@
 
 ## 何时检查
 
-`ci.yml` 监听目标为 `feature`、`dev`、`main` 的 PR、这些分支的 push 及手动运行。没有 workflow 级路径过滤。重复运行按 PR 编号或 ref 取消旧任务。`webui.yml` 只接受 `workflow_call` 和手动运行。
+`ci.yml` 监听目标为 `feature` 或 `main` 的 PR、这两个分支的 push 及手动运行。没有 workflow 级路径过滤。重复运行按 PR 编号或 ref 取消旧任务。`webui.yml` 只接受 `workflow_call` 和手动运行。
 
 `changes` 取完整 Git 历史，由 [changes.py](../../../scripts/ci/changes.py) 计算影响范围。PR 比较 base 和 head 的 merge-base 到 head，检查的是 GitHub 的测试合并提交；push 比较 before 和 after。重命名保留新旧两条路径。手动运行、新分支、无法取得基线、共享输入和未知路径均执行全量检查。
 
