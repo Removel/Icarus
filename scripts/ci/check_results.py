@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 
-TASKS = {"syntax", "repository-control", "backend", "tui", "services", "webui", "images"}
+TASKS = {"syntax", "repository-control", "agent", "tui", "go", "webui"}
 
 
 def failures(expected: list[str], results: dict) -> list[str]:

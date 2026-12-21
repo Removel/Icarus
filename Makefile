@@ -4,7 +4,7 @@ APP ?=
 REPO_ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 CLI := "$(REPO_ROOT)/icarus"
 
-.PHONY: build init start stop restart status install install-dev install-commands install-agent install-tui agent agent-logs tui webui-up webui-down webui-logs test test-cli test-agent typecheck-agent check-package-agent test-tui test-backend test-icarus-mem test-webui
+.PHONY: build init start stop restart status install install-dev install-commands install-agent install-tui agent agent-logs tui webui-up webui-down webui-logs test test-cli test-agent typecheck-agent check-package-agent test-tui test-backend test-icarus-mem test-sdk test-webui
 
 build:
 	bash "$(REPO_ROOT)/cli/build.sh"
@@ -62,6 +62,10 @@ test-backend:
 
 test-icarus-mem:
 	go -C "$(REPO_ROOT)/apps/icarus-mem" test ./...
+
+test-sdk:
+	GOWORK=off go -C "$(REPO_ROOT)/sdk/go" test -mod=readonly ./...
+	go -C "$(REPO_ROOT)/templates/service-go" test -mod=readonly ./...
 
 test-webui:
 	"$(REPO_ROOT)/apps/agent/.venv/bin/python" "$(REPO_ROOT)/apps/webui/scripts/test.py" $(ARGS)

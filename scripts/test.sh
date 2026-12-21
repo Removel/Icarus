@@ -11,5 +11,5 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 "$repo_root/apps/agent/.venv/bin/python" "$repo_root/apps/webui/scripts/test.py"
 
 cd "$repo_root"
-make test-backend test-icarus-mem
+make test-backend test-icarus-mem test-sdk
 git diff --check

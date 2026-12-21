@@ -51,44 +51,6 @@ def test_generated_assets_and_test_caches_stay_untracked():
     assert set(git("check-ignore", "--no-index", *paths).splitlines()) == set(paths)
 
 
-def test_service_workflow_covers_root_control_and_runs_the_app_entrypoints():
-    import yaml
-
-    doc = yaml.safe_load((ROOT / ".github/workflows/apps.yml").read_text())
-    assert doc["permissions"] == {"contents": "read"}
-    events = doc.get("on", doc.get(True))
-    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    assert ci["jobs"]["repository-control"]["uses"] == "./.github/workflows/control.yml"
-    assert ci["jobs"]["services"]["with"]["skip_control"] is True
-    job = doc["jobs"]["contracts"]
-    assert events["workflow_call"]["inputs"]["apps"]["default"] == '["backend","icarus-mem"]'
-    assert "fromJSON" in job["strategy"]["matrix"]["app"]
-    runs = "\n".join(step.get("run", "") for step in job["steps"])
-    assert "make test-${{ matrix.app }}" in runs
-    assert "go" in runs
-    assert "continue-on-error" not in job
-
-
-def test_image_workflow_builds_app_owned_inputs_without_publishing():
-    import json
-    import yaml
-
-    doc = yaml.safe_load((ROOT / ".github/workflows/images.yml").read_text())
-    assert doc["permissions"] == {"contents": "read"}
-    job = doc["jobs"]["build"]
-    events = doc.get("on", doc.get(True))
-    apps = json.loads(events["workflow_call"]["inputs"]["apps"]["default"])
-    assert set(apps) == {"webui"}
-    assert "fromJSON" in job["strategy"]["matrix"]["app"]
-    for app in apps:
-        assert (ROOT / "apps" / app).is_dir()
-    build_steps = [step for step in job["steps"]
-                   if step.get("uses", "").startswith("docker/build-push-action@")]
-    assert build_steps
-    assert build_steps[0]["with"]["push"] is False
-    assert all("docker push" not in str(step) for step in job["steps"])
-
-
 def test_new_workflows_never_run_fork_code_with_write_permissions():
     import yaml
 

@@ -30,6 +30,15 @@ def test_gate_rejects_every_required_non_success(state):
     assert gate_module().failures(["syntax", "tui"], results)
 
 
+def test_gate_requires_selected_go_matrix_and_agent_jobs():
+    gate = gate_module()
+    expected = ["syntax", "go", "agent"]
+    results = {name: {"result": "success"} for name in ["changes", *expected]}
+    assert gate.failures(expected, results) == []
+    results["go"]["result"] = "skipped"
+    assert gate.failures(expected, results) == ["go: expected success, got skipped"]
+
+
 def test_gate_rejects_failed_detector_even_when_downstream_is_skipped():
     assert gate_module().failures([], {"changes": {"result": "failure"}})
 

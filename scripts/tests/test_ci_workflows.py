@@ -1,54 +1,81 @@
 """Checks for CI wiring whose absence silently drops validation."""
 
 from pathlib import Path
+import re
 
 import yaml
-import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github/workflows"
 
 
 def workflow(name):
-    return yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
-def test_services_cover_go_modules_through_the_unified_entrypoint():
-    doc = workflow("apps.yml")
+def runs(job):
+    return "\n".join(step.get("run", "") for step in job["steps"])
+
+
+def test_only_ci_handles_branch_events_and_no_application_images_are_built():
+    for path in WORKFLOWS.glob("*.yml"):
+        doc = workflow(path.name)
+        events = doc.get("on", doc.get(True))
+        assert "schedule" not in events, path.name
+        if path.name != "ci.yml":
+            assert not {"push", "pull_request"}.intersection(events), path.name
+        for job in doc["jobs"].values():
+            for step in job.get("steps", []):
+                assert not step.get("uses", "").startswith("docker/"), path.name
+                assert not re.search(r"\bdocker (?:buildx?\b|push\b)", step.get("run", "")), path.name
+
+
+def test_unified_gate_runs_without_path_filters_and_waits_for_every_task():
+    doc = workflow("ci.yml")
     events = doc.get("on", doc.get(True))
-    assert "icarus-mem" in events["workflow_call"]["inputs"]["apps"]["default"]
-    assert workflow("ci.yml")["jobs"]["services"]["uses"] == "./.github/workflows/apps.yml"
-    assert "icarus-mem" in str(doc["jobs"]["contracts"])
+    for event in ("push", "pull_request"):
+        assert events[event] == {"branches": ["feature", "dev", "main"]}
+    assert "workflow_dispatch" in events
+    jobs = doc["jobs"]
+    gate = jobs["ci-required"]
+    assert gate["if"] == "always()"
+    assert set(gate["needs"]) == set(jobs) - {"ci-required"}
+    assert "python scripts/ci/check_results.py" in runs(gate)
+    for task in ("repository-control", "agent", "tui", "go", "webui"):
+        assert jobs[task]["if"] == f"contains(fromJSON(needs.changes.outputs.expected), '{task}')"
+    assert "make test-cli" in runs(jobs["repository-control"])
+    assert "make test-tui" in runs(jobs["tui"])
 
 
-@pytest.mark.parametrize("name", [
-    "apps.yml", "backend-contracts.yml", "images.yml", "lint.yml",
-    "webui.yml", "tui.yml", "control.yml",
-])
-def test_execution_workflows_have_no_duplicate_automatic_triggers(name):
-    doc = workflow(name)
-    events = doc.get("on", doc.get(True))
-    assert set(events) == {"workflow_call", "workflow_dispatch"}
-    callers = workflow("ci.yml")["jobs"].values()
-    assert any(job.get("uses") == f"./.github/workflows/{name}" for job in callers)
+def test_go_matrix_runs_selected_make_targets_independently():
+    job = workflow("ci.yml")["jobs"]["go"]
+    assert job["strategy"]["fail-fast"] is False
+    assert job["strategy"]["matrix"]["target"] == "${{ fromJSON(needs.changes.outputs.go_targets) }}"
+    assert "make test-${{ matrix.target }}" in runs(job)
 
 
-def test_tui_has_a_real_application_test_job():
-    path = ROOT / ".github/workflows/tui.yml"
-    assert path.is_file(), "TUI must run its suite, not only compile"
-    runs = "\n".join(step.get("run", "") for step in workflow("tui.yml")["jobs"]["test"]["steps"])
-    assert "make test-tui" in runs
+def test_agent_uv_cache_is_limited_to_the_runner_that_uses_uv():
+    steps = workflow("ci.yml")["jobs"]["agent"]["steps"]
+    setup = next(step for step in steps if step.get("uses", "").startswith("astral-sh/setup-uv@"))
+    contracts = next(step for step in steps if step.get("run", "").startswith("uv run "))
+    assert contracts["if"] == "runner.os == 'Windows'"
+    assert setup["with"].get("enable-cache", "auto") == "${{ " + contracts["if"] + " }}"
 
 
-def test_backend_verifies_wheel_and_keeps_test_selection_in_the_app():
-    runs = "\n".join(step.get("run", "") for step in workflow("backend-contracts.yml")["jobs"]["agent"]["steps"])
-    assert "make check-package-agent" in runs
-    assert "apps/agent/scripts/test-contracts.py" in runs
-    assert "apps/agent/test/" not in runs
+def test_agent_verifies_wheel_and_keeps_test_selection_in_the_app():
+    commands = runs(workflow("ci.yml")["jobs"]["agent"])
+    assert "make test-agent" in commands
+    assert "make typecheck-agent" in commands
+    assert "make check-package-agent" in commands
+    assert "apps/agent/scripts/test-contracts.py" in commands
+    assert "apps/agent/test/" not in commands
 
 
 def test_webui_fast_checks_precede_browser_install_and_tests():
+    assert workflow("ci.yml")["jobs"]["webui"]["uses"] == "./.github/workflows/webui.yml"
     doc = workflow("webui.yml")
+    assert "workflow_call" in doc.get("on", doc.get(True))
     steps = doc["jobs"]["check"]["steps"]
     fast = next(i for i, step in enumerate(steps) if "pnpm lint" in step.get("run", ""))
     browser = next(i for i, step in enumerate(steps) if "playwright install" in step.get("run", ""))
@@ -76,49 +103,15 @@ def test_webui_shards_preserve_all_results_and_gate_complete_coverage():
 
 
 def test_syntax_checks_use_full_git_history_and_shared_checked_commands():
-    steps = workflow("lint.yml")["jobs"]["syntax"]["steps"]
-    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+    job = workflow("ci.yml")["jobs"]["syntax"]
+    checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["fetch-depth"] == 0
-    runs = "\n".join(step.get("run", "") for step in steps)
-    assert "scripts/ci/checks.py shell" in runs
-    assert "scripts/ci/checks.py diff" in runs
-
-
-def test_unified_gate_runs_without_path_filters_and_waits_for_every_task():
-    doc = workflow("ci.yml")
-    events = doc.get("on", doc.get(True))
-    assert "paths" not in events["pull_request"]
-    assert "paths" not in events["push"]
-    jobs = doc["jobs"]
-    gate = jobs["ci-required"]
-    assert gate["if"] == "always()"
-    assert set(gate["needs"]) == set(jobs) - {"ci-required"}
-    assert any(step.get("run") == "python scripts/ci/check_results.py" for step in gate["steps"])
-    assert jobs["images"]["needs"] == ["changes", "syntax", "backend", "services", "webui"]
-
-
-def test_release_requires_identity_and_ci_before_loading_and_smoking_images():
-    doc = workflow("publish-images.yml")
-    assert doc["concurrency"]["group"] == "publish-runtime-images"
-    assert doc["concurrency"]["cancel-in-progress"] is False
-    assert doc["jobs"]["verify"]["uses"] == "./.github/workflows/ci.yml"
-    assert doc["jobs"]["verify"]["with"]["full"] is True
-    build = doc["jobs"]["build"]
-    assert set(build["needs"]) == {"identity", "verify"}
-    steps = build["steps"]
-    index = next(i for i, step in enumerate(steps) if "smoke_image.py" in step.get("run", ""))
-    push = next(i for i, step in enumerate(steps) if "docker push" in step.get("run", ""))
-    assert index < push
-    image = next(step for step in steps if step.get("uses", "").startswith("docker/build-push-action@"))
-    assert image["with"]["load"] is True
-    assert image["with"]["push"] is False
-    assert "release.py promote" in str(doc["jobs"]["merge"]["steps"])
+    assert "scripts/ci/checks.py shell" in runs(job)
+    assert "scripts/ci/checks.py diff" in runs(job)
 
 
 def test_external_actions_are_immutable_and_dependency_updates_target_feature():
-    import re
-
-    for path in (ROOT / ".github/workflows").glob("*.yml"):
+    for path in WORKFLOWS.glob("*.yml"):
         doc = workflow(path.name)
         for job in doc["jobs"].values():
             for step in job.get("steps", []):

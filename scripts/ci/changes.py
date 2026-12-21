@@ -9,15 +9,14 @@ from pathlib import Path
 import subprocess
 
 
-ALL_TASKS = ("syntax", "repository-control", "backend", "tui", "services", "webui", "images")
-SERVICE_APPS = ("backend", "icarus-mem")
-IMAGE_APPS = ("webui",)
+ALL_TASKS = ("syntax", "repository-control", "agent", "tui", "go", "webui")
+GO_TARGETS = ("backend", "icarus-mem", "sdk")
 CONSUMERS = {
-    "agent": {"backend", "tui", "webui"},
-    "backend": {"services", "backend"},
-    "icarus-mem": {"services", "backend"},
+    "agent": {"agent", "tui", "webui"},
+    "backend": {"agent"},
+    "icarus-mem": {"agent"},
     "tui": {"tui"},
-    "webui": {"webui", "images"},
+    "webui": {"webui"},
 }
 
 
@@ -40,39 +39,37 @@ def changed_paths(raw: bytes) -> list[str]:
 
 def select_tasks(paths: list[str], *, full: bool = False) -> dict:
     tasks = {"syntax"}
-    services = set()
-    images = set()
+    go_targets = set()
     reasons = []
     for path in paths:
         # Markdown and JSON inside source trees can be runtime resources.
         if path.startswith("docs/") or path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "LICENSE"}:
             reasons.append(f"documentation: {path}")
             continue
+        if path.startswith(("sdk/go/", "templates/service-go/")) or path in {"templates/go.work", "templates/go.work.sum"}:
+            go_targets.add("sdk")
+            reasons.append(f"Go SDK and service template: {path}")
+            continue
         parts = path.split("/")
         if len(parts) >= 3 and parts[0] == "apps" and parts[1] in CONSUMERS:
             app = parts[1]
             tasks.update(CONSUMERS[app])
-            if app in SERVICE_APPS:
-                services.add(app)
-            if app in IMAGE_APPS:
-                images.add(app)
+            if app in GO_TARGETS:
+                go_targets.add(app)
             reasons.append(f"application {app}: {path}")
         else:
             full = True
             reasons.append(f"shared or unclassified input; full verification: {path}")
     if full:
         tasks.update(ALL_TASKS)
-        services.update(SERVICE_APPS)
-        images.update(IMAGE_APPS)
-    result = {
+        go_targets.update(GO_TARGETS)
+    if go_targets:
+        tasks.add("go")
+    return {
         "expected": [task for task in ALL_TASKS if task in tasks],
-        "service_apps": [app for app in SERVICE_APPS if app in services],
-        "images": [app for app in IMAGE_APPS if app in images],
+        "go_targets": [target for target in GO_TARGETS if target in go_targets],
         "reasons": reasons or ["full verification" if full else "no changed files"],
     }
-    for task in ALL_TASKS:
-        result["run_" + task.replace("-", "_")] = task in tasks
-    return result
 
 
 def git(*args: str) -> bytes:
