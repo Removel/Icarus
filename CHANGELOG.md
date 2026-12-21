@@ -4,7 +4,7 @@ All notable changes to Icarus are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses semantic versioning. The first public source release is `v0.1.0`.
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-21
 
 Icarus now ships as a single-host Linux package. Conversations can share a topic's memory, and external services can report events or offer tools to the Agent.
 
