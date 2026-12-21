@@ -1,3 +1,4 @@
+from argparse import Namespace
 from pathlib import Path
 import os
 import shutil
@@ -104,8 +105,45 @@ def test_stale_pid_does_not_signal_an_unrelated_process(cfg):
             other.terminate()
 
 
+def test_status_after_interrupted_init_reports_middleware(cfg, monkeypatch, capsys):
+    from cli import runtime
+    runtime.prepare_secrets(cfg)
+
+    def compose(config, keys, command, *args, **kwargs):
+        assert command == 'ps'
+        return 'postgres running healthy\n'
+
+    monkeypatch.setattr(runtime, 'compose', compose)
+    assert runtime.run(cfg, Namespace(command='status')) == 1
+    output = capsys.readouterr().out
+    assert '初始化未完成' in output and './icarus init' in output
+    assert 'postgres: running healthy' in output and 'redis: stopped' in output
+
+
+def test_stop_after_interrupted_init_preserves_credentials(cfg, monkeypatch):
+    from cli import runtime
+    keys = runtime.prepare_secrets(cfg)
+    secrets = cfg.data / 'secrets.json'
+    before = secrets.read_bytes()
+    calls = []
+    monkeypatch.setattr(runtime, 'compose', lambda config, saved, *args: calls.append((config, saved, args)))
+    assert runtime.run(cfg, Namespace(command='stop', service='agent')) == 0
+    assert not calls
+    assert runtime.run(cfg, Namespace(command='stop')) == 0
+    assert calls == [(cfg, keys, ('stop',))]
+    assert secrets.read_bytes() == before
+    assert not (cfg.data / 'run/initialized').exists()
+
+
+def test_interrupted_init_still_blocks_start_and_restart(cfg):
+    from cli.runtime import prepare_secrets, run
+    prepare_secrets(cfg)
+    for action in ('start', 'restart'):
+        with pytest.raises(RuntimeError, match='./icarus init'):
+            run(cfg, Namespace(command=action))
+
+
 def test_changed_ports_do_not_stop_live_process_before_reinit(cfg):
-    from argparse import Namespace
     from cli.runtime import launch, owned_pid, terminate, run
     (cfg.data / 'run/initialized').write_text('{}')
     (cfg.data / 'secrets.json').write_text('{}')

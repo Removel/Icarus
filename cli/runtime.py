@@ -166,12 +166,20 @@ def start(cfg, keys, names):
         print(f'WebUI: {cfg.origin}')
 
 
-def status(cfg, keys, names):
-    healthy = True
+def status(cfg, keys, names, *, initialized):
+    if not initialized:
+        print('初始化未完成，请重新执行 ./icarus init')
+    healthy = initialized
     if names == APPS:
+        middleware = ('postgres', 'redis', 'nats', 'falkordb')
         rows = compose(cfg, keys, 'ps', '--format', '{{.Service}} {{.State}} {{.Health}}', capture=True)
+        if not initialized:
+            states = dict(line.split(maxsplit=1) for line in rows.splitlines() if line.strip())
+            for name in middleware:
+                print(f'{name}: {states.get(name, "stopped")}')
+            return 1
         print(rows.strip() or '中间件未运行')
-        healthy = len([line for line in rows.splitlines() if line.endswith('running healthy')]) == 4
+        healthy = len([line for line in rows.splitlines() if line.endswith('running healthy')]) == len(middleware)
     for name in names:
         pid = owned_pid(cfg, name)
         ok = pid and ready(cfg, name)
@@ -199,13 +207,20 @@ def run(cfg, args):
             if any(owned_pid(cfg, n) for n in APPS):
                 raise RuntimeError('升级或重新初始化前请先执行 ./icarus stop')
             return init(cfg)
-        if not (cfg.data / 'run/initialized').exists():
+        marker = cfg.data / 'run/initialized'
+        initialized = marker.exists()
+        if action in ('start', 'restart') and not initialized:
             raise RuntimeError('请先执行 ./icarus init')
-        keys = json.loads((cfg.data / 'secrets.json').read_text())
+        secrets = cfg.data / 'secrets.json'
+        if not secrets.exists():
+            if initialized or (cfg.data / 'data/postgres').exists():
+                raise RuntimeError('缺少 secrets.json，请从备份恢复')
+            raise RuntimeError('初始化未完成，请重新执行 ./icarus init')
+        keys = json.loads(secrets.read_text())
         if action == 'status':
-            return status(cfg, keys, names)
+            return status(cfg, keys, names, initialized=initialized)
         if action in ('start', 'restart'):
-            if json.loads((cfg.data / 'run/initialized').read_text()) != cfg.ports:
+            if json.loads(marker.read_text()) != cfg.ports:
                 raise RuntimeError('端口配置有变化，先停止服务并重新执行 ./icarus init')
             if not (cfg.data / 'data/postgres').is_dir():
                 raise RuntimeError('数据目录缺少 PostgreSQL，未创建空数据库')
