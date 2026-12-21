@@ -3,9 +3,9 @@ run-name: CI ${{ github.event_name }} / ${{ github.ref_name }} / ${{ github.sha 
 on:
   workflow_dispatch:
   pull_request:
-    branches: [feature, dev, main]
+    branches: [feature, main]
   push:
-    branches: [feature, dev, main]
+    branches: [feature, main]
 permissions:
   contents: read
 concurrency:

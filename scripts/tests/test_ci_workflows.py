@@ -35,7 +35,7 @@ def test_unified_gate_runs_without_path_filters_and_waits_for_every_task():
     doc = workflow("ci.yml")
     events = doc.get("on", doc.get(True))
     for event in ("push", "pull_request"):
-        assert events[event] == {"branches": ["feature", "dev", "main"]}
+        assert events[event] == {"branches": ["feature", "main"]}
     assert "workflow_dispatch" in events
     jobs = doc["jobs"]
     gate = jobs["ci-required"]
